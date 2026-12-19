@@ -32,12 +32,12 @@ app:
 	codesign --force --options runtime --sign "$(SIGN)" $(BUNDLE)
 	@echo "Built $(BUNDLE) for $(ARCHS), signed with: $(SIGN)"
 
-## Copy the app to /Applications and start it
+## Copy the app to /Applications and start it. An installed copy is updated in place, so the
+## approval for root access and launch at login stays with it.
 install: app
-	-pkill -x $(APP)
-	rm -rf "$(INSTALL_DIR)/$(APP).app"
+	-pkill -x $(APP) && while pgrep -x $(APP) >/dev/null; do sleep 0.1; done
 	ditto $(BUNDLE) "$(INSTALL_DIR)/$(APP).app"
-	open "$(INSTALL_DIR)/$(APP).app"
+	open "$(INSTALL_DIR)/$(APP).app" || (sleep 1 && open "$(INSTALL_DIR)/$(APP).app")
 
 ## Lift every block, turn off root access and launch at login, then remove the app
 uninstall:

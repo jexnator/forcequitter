@@ -31,25 +31,59 @@ public enum Verdict: String, Codable, Sendable {
     case block
 }
 
+/// Why a program is still running after a termination run.
+public enum Obstacle: String, Codable, Sendable {
+    /// It belongs to another user and the caller is not root. The root helper can end it.
+    case privilege
+    /// The kernel refused the signal although the sender was entitled to send it. That is the work
+    /// of an Endpoint Security client: security products use one to protect themselves.
+    case shielded
+    /// It is a system extension. macOS starts and supervises these itself.
+    case systemExtension
+    /// It died, and something out of reach started it again.
+    case revived
+    /// The root helper was needed and did not answer.
+    case unreachable
+
+    /// Classifies what is left of a target.
+    /// - Parameters:
+    ///   - refused: Processes that answered the signal with EPERM.
+    ///   - sender: The user who sent the signals.
+    static func of(_ survivors: [ProcessEntry], refused: Set<pid_t>, sender: uid_t) -> Obstacle? {
+        guard !survivors.isEmpty else { return nil }
+        if survivors.allSatisfy({ Location.isSystemExtension($0.path) }) { return .systemExtension }
+        let denied = survivors.filter { refused.contains($0.pid) }
+        // Unix permissions explain a refusal only if the sender is not root and the process is not its own.
+        if denied.contains(where: { sender == 0 || $0.uid == sender }) { return .shielded }
+        return denied.isEmpty ? .revived : .privilege
+    }
+}
+
 /// Result of one termination run.
 public struct Outcome: Codable, Sendable {
     /// Signals delivered.
     public var killed = 0
-    /// Processes the caller may not signal: owned by another user or shielded by the system.
+    /// Processes that refused the signal and are still running.
     public var denied: [pid_t] = []
     /// Processes of the target still alive when the run ended.
     public var remaining = 0
     /// launchd jobs unloaded (and disabled when blocking).
     public var services: [LaunchdService] = []
+    /// Why something is still running; nil if nothing is.
+    public var obstacle: Obstacle?
+    /// Who shields the program, if `obstacle` is `.shielded` and it could be worked out.
+    public var guardian: String?
 
     public init() {}
 
-    /// Folds in the result of a second, more privileged run over the same target.
+    /// Folds in the result of a second, privileged run over the same target.
     public mutating func merge(_ other: Outcome) {
         killed += other.killed
         denied = other.denied
         remaining = other.remaining
         services += other.services.filter { !services.contains($0) }
+        // A helper from an older build does not classify. Whatever refused it, refused root.
+        obstacle = other.obstacle ?? (other.remaining == 0 ? nil : other.denied.isEmpty ? .revived : .shielded)
     }
 }
 
@@ -58,8 +92,8 @@ public enum Terminator {
     private static let rounds = 6
     private static let settle: useconds_t = 30_000
 
-    /// Runs with the caller's privileges. Processes that need more end up in `Outcome.denied`,
-    /// so the same call can be repeated by the root helper.
+    /// Runs with the caller's privileges. If processes of another user remain, `Outcome.obstacle`
+    /// says so, and the same call can be repeated by the root helper.
     public static func run(_ target: Target, _ verdict: Verdict) -> Outcome {
         var outcome = Outcome()
         guard target.isValid else { return outcome }
@@ -91,12 +125,13 @@ public enum Terminator {
             usleep(settle)
         }
 
-        var alive = Set(family(of: target, in: ProcessTable.snapshot()).map(\.pid))
+        var survivors = family(of: target, in: ProcessTable.snapshot())
         // After a plain kill, a fresh instance started by launchd is the expected result, not a survivor.
-        if verdict == .kill { alive.formIntersection(signalled.union(denied)) }
+        if verdict == .kill { survivors.removeAll { !signalled.contains($0.pid) && !denied.contains($0.pid) } }
         outcome.killed = signalled.count
-        outcome.denied = denied.intersection(alive).sorted()
-        outcome.remaining = alive.count
+        outcome.denied = survivors.map(\.pid).filter(denied.contains).sorted()
+        outcome.remaining = survivors.count
+        outcome.obstacle = Obstacle.of(survivors, refused: denied, sender: getuid())
         return outcome
     }
 

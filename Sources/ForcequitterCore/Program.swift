@@ -38,6 +38,8 @@ public struct Program: Identifiable, Equatable, Sendable {
     /// Ending these would end the login session.
     public var isProtected: Bool { processes.contains { Location.isCritical($0.path) } }
     public var runsAsRoot: Bool { processes.contains { $0.uid == 0 } }
+    /// Started and supervised by macOS; it can only be switched off in System Settings.
+    public var isSystemExtension: Bool { Location.isSystemExtension(id) }
 
     public init(id: String, name: String, kind: Kind, processes: [ProcessEntry]) {
         self.id = id

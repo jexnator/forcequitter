@@ -72,7 +72,8 @@ Forcequitter only acts on what you tick. It never ends or blocks anything on its
 
 | **Limit**                        | **Description**                                                                                                                                              |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Shielded Processes**           | Software that protects itself through the system, such as security products with tamper protection, cannot be killed even as root. Forcequitter reports that it resists. |
+| **Shielded Processes**           | Security software with an Endpoint Security client can veto every signal to its own processes, also from root. Forcequitter names who vetoes, tags the program as protected and stops trying. It does not work around the veto. |
+| **System Extensions**            | Network filters, VPN tunnels and drivers are started and supervised by macOS. They are tagged in the list and switched off under _Login Items & Extensions_ in System Settings. |
 | **The Login Session**            | `launchd`, `kernel_task`, `WindowServer` and `loginwindow` are shown with a lock and never ended.                                                              |
 | **macOS Itself**                 | System software can be force quit, and macOS restarts what it needs. It cannot be blocked.                                                                    |
 | **Stop on Start, Not Before**    | A blocked program is ended right after it starts. Vetoing the start itself needs an entitlement that Apple grants to security vendors only.                    |

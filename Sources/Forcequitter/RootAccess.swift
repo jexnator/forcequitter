@@ -67,12 +67,18 @@ enum Engine {
         }
     }
 
-    /// Ends a target with the user's privileges first and hands whatever resisted to the root helper.
+    /// Ends a target with the user's privileges first. Only what belongs to another user goes to
+    /// the root helper; a program that is shielded would refuse root just the same.
     static func terminate(_ target: Target, _ verdict: Verdict, escalate: Bool) -> Outcome {
         var outcome = Terminator.run(target, verdict)
-        if escalate, !outcome.denied.isEmpty, let privileged = RootAccess.send(.terminate(target, verdict)) {
-            outcome.merge(privileged)
+        if escalate, outcome.obstacle == .privilege {
+            if let privileged = RootAccess.send(.terminate(target, verdict)) {
+                outcome.merge(privileged)
+            } else {
+                outcome.obstacle = .unreachable
+            }
         }
+        if outcome.obstacle == .shielded { outcome.guardian = Guardian.name(shielding: target) }
         return outcome
     }
 }

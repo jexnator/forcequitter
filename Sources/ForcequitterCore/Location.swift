@@ -24,6 +24,12 @@ public enum Location {
         bundleSuffixes.contains { path.hasSuffix($0) && path.count > $0.count }
     }
 
+    /// System extensions and driver extensions are started and supervised by macOS itself.
+    public static func isSystemExtension(_ path: String) -> Bool {
+        let root = root(of: path)
+        return root.hasSuffix(".systemextension") || root.hasSuffix(".dext")
+    }
+
     public static func isSystem(_ path: String) -> Bool {
         systemPrefixes.contains { path.hasPrefix($0) } && !path.hasPrefix("/usr/local/")
     }

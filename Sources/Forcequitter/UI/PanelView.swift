@@ -61,10 +61,13 @@ private struct Header: View {
                     .tracking(-0.2)
                     .foregroundStyle(headline.isWarning ? Theme.accent : Theme.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    // Long program names shrink first and lose their middle last.
+                    .minimumScaleFactor(0.62)
+                    .truncationMode(.middle)
                 HStack(spacing: 6) {
                     if let detail = headline.detail {
                         Text(detail).foregroundStyle(Theme.tertiary).lineLimit(2).multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if let url = headline.reopen {
                         Button("Reopen") { model.reopen(url) }.buttonStyle(.plain).foregroundStyle(Theme.accent)
@@ -72,8 +75,8 @@ private struct Header: View {
                 }
                 .font(.system(size: 12))
             }
-            // Fixed height: the list below never jumps when the message changes.
-            .frame(height: 56, alignment: .top)
+            // Fixed height with room for two lines of detail: the list below never jumps when the message changes.
+            .frame(height: 64, alignment: .top)
             .frame(maxWidth: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: headline)
             .accessibilityElement(children: .combine)

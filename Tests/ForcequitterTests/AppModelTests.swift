@@ -192,6 +192,65 @@ struct AppModelTests {
         #expect(model.selection == Set(apps.map(\.id)))
     }
 
+    @Test func aFailedKillIsExplainedByItsCause() {
+        let agent = program("Shield Agent", "/Library/Shield/Shield Agent.app/Contents/MacOS/Shield Agent", .agent)
+        func outcome(_ obstacle: Obstacle?, guardian: String? = nil, services: [LaunchdService] = []) -> Outcome {
+            var outcome = Outcome()
+            outcome.remaining = 1
+            outcome.obstacle = obstacle
+            outcome.guardian = guardian
+            outcome.services = services
+            return outcome
+        }
+        func notice(_ outcome: Outcome, _ verdict: Verdict = .quit, root: RootAccess.State = .on, lostFrontend: Bool = false) -> AppModel.Notice {
+            AppModel.notice(for: [.init(program: agent, outcome: outcome, lostFrontend: lostFrontend)], verdict, root: root)
+        }
+        let job = LaunchdService(domain: "gui/501", label: "com.shield.agent")
+
+        let shielded = notice(outcome(.shielded, guardian: "Shield Corp"))
+        #expect(shielded.title == "Shield Agent is protected.")
+        #expect(shielded.detail == "Shield Corp vetoes the kill. Only its own uninstaller can stop it.")
+        #expect(shielded.isWarning)
+        // Blocking it still switched off its launchd job, and the message says what that is worth.
+        #expect(notice(outcome(.shielded, guardian: "Shield Corp", services: [job]), .block).detail
+            == "Shield Corp vetoes the kill. Its launch job is off from the next login.")
+        #expect(notice(outcome(.shielded)).detail == "A security extension vetoes the kill. Only its own uninstaller can stop it.")
+        #expect(notice(outcome(.shielded, guardian: Guardian.system)).detail == "macOS does not let anyone end it.")
+
+        let sysext = notice(outcome(.systemExtension))
+        #expect(sysext.title == "Shield Agent is a system extension.")
+        #expect(sysext.detail == "macOS runs it. Switch it off under Login Items & Extensions.")
+
+        #expect(notice(outcome(.privilege), root: .off).detail == "It runs as root. Unlock root access at the top right.")
+        #expect(notice(outcome(.privilege), root: .unavailable).detail == "It runs as root, and this build has no root access.")
+        // A helper that stays silent is our problem, not a shield, and must not be reported as one.
+        #expect(notice(outcome(.unreachable)).title == "Shield Agent resists.")
+        #expect(notice(outcome(.unreachable)).detail == "The root helper did not answer. Turn root access off and on again.")
+        #expect(notice(outcome(.revived)).detail == "Something keeps restarting it. Block it to keep it out.")
+        #expect(notice(outcome(.revived), .block).detail == "Something keeps restarting it.")
+
+        // The interface went, the rest stayed: both halves are reported.
+        var rest = outcome(.privilege)
+        rest.remaining = 2
+        let partial = notice(rest, root: .off, lostFrontend: true)
+        #expect(partial.title == "Shield Agent left the menu bar.")
+        #expect(partial.detail == "2 processes remain in the background. They run as root. Unlock root access at the top right.")
+    }
+
+    @Test func aShieldedProgramIsMarkedInBothLists() {
+        let agent = program("Shield Agent", "/Library/Shield/Shield Agent.app/Contents/MacOS/Shield Agent", .agent)
+        let extensionProcess = program("com.shield.filter", "/Library/SystemExtensions/0B3F/com.shield.filter.systemextension/Contents/MacOS/com.shield.filter", .process)
+        let rule = BlockRule(target: agent.target, name: agent.name, bundleID: nil)
+        let shield = AppModel.Diagnosis(obstacle: .shielded, guardian: "Shield Corp")
+        let model = AppModel(fixture: .init(programs: [agent, extensionProcess], rules: [rule], diagnoses: [agent.id: shield], tab: .background))
+
+        #expect(model.diagnoses[agent.id]?.label == "Protected by Shield Corp")
+        #expect(model.diagnoses[agent.id]?.explanation.contains("Only its own uninstaller") == true)
+        #expect(extensionProcess.isSystemExtension && !agent.isSystemExtension)
+        #expect(AppModel.Diagnosis(obstacle: .systemExtension, guardian: nil).label == "System extension, off only in System Settings")
+        #expect(AppModel.Diagnosis(obstacle: .shielded, guardian: nil).label == "Protected")
+    }
+
     @Test func theHeadlineExplainsEachState() {
         let empty = AppModel(fixture: .init(tab: .blocked))
         #expect(empty.headline.title == "Nothing is blocked.")

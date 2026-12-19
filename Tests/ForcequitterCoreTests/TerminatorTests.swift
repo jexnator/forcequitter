@@ -8,7 +8,9 @@ import TestSupport
         let fixture = try Fixture()
         defer { fixture.remove() }
         let process = try fixture.launch("parent")
-        #expect(eventually { fixture.running.count == 2 })
+        _ = eventually { fixture.running.count == 2 }
+        // Spelled out, so a failure shows which process was missing or extra.
+        #expect(fixture.running.map(\.path).sorted() == ["/bin/sleep", fixture.executable])
 
         let outcome = Terminator.run(fixture.target, .quit)
 

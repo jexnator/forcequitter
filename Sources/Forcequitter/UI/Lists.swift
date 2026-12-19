@@ -17,8 +17,8 @@ struct ProgramList: View {
                         ForEach(sections) { section in
                             if let title = section.title { SectionTitle(title) }
                             ForEach(section.programs) { program in
-                                ProgramRow(program: program, isTicked: model.selection.contains(program.id),
-                                           isCursor: model.cursor == program.id) {
+                                ProgramRow(program: program, diagnosis: model.diagnoses[program.id],
+                                           isTicked: model.selection.contains(program.id), isCursor: model.cursor == program.id) {
                                     model.toggle(program, extending: NSEvent.modifierFlags.contains(.shift))
                                 }
                                     .id(program.id)
@@ -48,7 +48,8 @@ struct BlockedList: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(rules) { rule in
-                        BlockedRow(rule: rule, isRunning: model.isRunning(rule), hasRoot: model.root == .on) { model.unblock(rule) }
+                        BlockedRow(rule: rule, isRunning: model.isRunning(rule), diagnosis: model.diagnoses[rule.id],
+                                   hasRoot: model.root == .on) { model.unblock(rule) }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -60,6 +61,7 @@ struct BlockedList: View {
 
 private struct ProgramRow: View {
     let program: Program
+    let diagnosis: AppModel.Diagnosis?
     let isTicked: Bool
     let isCursor: Bool
     let action: () -> Void
@@ -67,6 +69,12 @@ private struct ProgramRow: View {
     var body: some View {
         Button(action: action) {
             Row(path: program.id, title: program.name, detail: detail, isLit: isTicked || isCursor) {
+                // What cannot be ended says so up front, instead of failing again on every try.
+                if let diagnosis {
+                    Tag("protected").help(diagnosis.explanation)
+                } else if program.isSystemExtension {
+                    Tag("extension").help("A system extension. macOS restarts it; switch it off under Login Items & Extensions.")
+                }
                 if program.runsAsRoot { Tag("root") }
                 Tick(isOn: isTicked, isLocked: program.isProtected)
             }
@@ -91,6 +99,7 @@ private struct ProgramRow: View {
 private struct BlockedRow: View {
     let rule: BlockRule
     let isRunning: Bool
+    let diagnosis: AppModel.Diagnosis?
     let hasRoot: Bool
     let unblock: () -> Void
 
@@ -108,10 +117,12 @@ private struct BlockedRow: View {
             .buttonStyle(Pressable())
             .accessibilityLabel("Unblock \(rule.name)")
         }
+        .help(diagnosis?.explanation ?? "")
     }
 
     private var detail: String {
-        if isRunning { return "Still running: " + (hasRoot ? "macOS shields it" : "it needs root access") }
+        if let diagnosis { return diagnosis.label }
+        if isRunning { return hasRoot ? "Still running" : "Still running: it needs root access" }
         // The year only matters for rules older than the current one.
         let isRecent = Calendar.current.isDate(rule.since, equalTo: Date(), toGranularity: .year)
         let since = "since " + rule.since.formatted(isRecent ? .dateTime.day().month() : .dateTime.month().year())

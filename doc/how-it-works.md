@@ -5,6 +5,7 @@ Forcequitter ends a program the way macOS runs it: as a set of processes that la
 - [What Counts as a Program](#what-counts-as-a-program)
 - [The Three Verdicts](#the-three-verdicts)
 - [Termination Sequence](#termination-sequence)
+- [When a Program Resists](#when-a-program-resists)
 - [The Sentinel](#the-sentinel)
 - [Files on Disk](#files-on-disk)
 
@@ -62,6 +63,22 @@ sequenceDiagram
 ```
 
 Several rounds are needed because watchdog processes restart each other: whatever appears after one round dies in the next. The helper receives a path and a verdict, never process IDs, and works out the processes itself.
+
+## When a Program Resists
+
+If something is still running after the last round, Forcequitter works out why and says so instead of trying again.
+
+| **Finding**          | **How it is told**                                                                                   | **What ends the program**                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| **Runs as root**     | The signal is refused by a process of another user, and the sender is not root                         | [Root access](root-access.md)                              |
+| **Protected**        | The signal is refused although Unix permissions allow it: by your own process, or when root sends it   | The product's own uninstaller or its management console    |
+| **System extension** | The executable lives in a `.systemextension` or `.dext` bundle                                         | _Login Items & Extensions_ in System Settings              |
+| **Restarted**        | It died and is back, started by something outside the program                                          | Block it, or end what restarts it                          |
+| **Helper silent**    | Root was needed and the helper did not answer                                                          | Turn root access off and on again                          |
+
+A refusal that Unix permissions do not explain comes from an Endpoint Security client: a root process with Apple's entitlement `com.apple.developer.endpoint-security.client` may veto signals. Security products protect their own processes this way. Forcequitter looks for such a client signed by the same team as the program and shows the name on its certificate.
+
+A protected program is tried once. Its row carries a `protected` tag, and the sentinel leaves it alone until Forcequitter restarts or root access changes. Blocking it still disables its launchd job, which takes effect at the next login unless the product re-enables it. Forcequitter does not attempt to get around the veto.
 
 ## The Sentinel
 

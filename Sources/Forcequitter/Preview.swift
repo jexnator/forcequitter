@@ -76,16 +76,26 @@ enum Preview {
     private static let scenes: [(String, AppModel.Fixture)] = {
         let apps = running.filter { $0.kind == .app }
         let huddle = apps[1]
+        let vpn = running.first { $0.name == "Tunnel VPN" }!
+        let guarded = AppModel.Diagnosis(obstacle: .shielded, guardian: "Tunnel Labs Inc.")
         return [
             ("apps", .init(programs: running, selection: [huddle.id, apps[4].id])),
-            ("background", .init(programs: running, root: .on, tab: .background, selection: [running.first { $0.name == "Tunnel VPN" }!.id])),
+            ("background", .init(programs: running, root: .on, tab: .background, selection: [vpn.id])),
             ("system", .init(programs: running, tab: .system)),
             ("search", .init(programs: running, tab: .background, query: "sync")),
             ("gone", .init(programs: running.filter { $0.id != huddle.id },
                            notice: .init(title: "Huddle is gone.", reopen: URL(fileURLWithPath: huddle.id)))),
             ("resists", .init(programs: running, tab: .background,
                               notice: .init(title: "Tunnel VPN resists.", detail: "It runs as root. Unlock root access at the top right.", isWarning: true))),
-            ("blocked", .init(programs: running.filter { $0.name != "huddle-updater" }, rules: rules, tab: .blocked)),
+            ("protected", .init(programs: running, diagnoses: [vpn.id: guarded], root: .on, tab: .background,
+                                notice: .init(title: "Tunnel VPN is protected.",
+                                              detail: "Tunnel Labs Inc. vetoes the kill. Its launch job is off from the next login.", isWarning: true))),
+            // The longest headline the app can produce has to stay readable.
+            ("protected-long", .init(programs: running, root: .on, tab: .background,
+                                     notice: .init(title: "Meridian Endpoint Security Tools is protected.",
+                                                   detail: "Meridian Systems GmbH vetoes the kill. Only its own uninstaller can stop it.", isWarning: true))),
+            ("blocked", .init(programs: running.filter { $0.name != "huddle-updater" }, rules: rules, diagnoses: [vpn.id: guarded],
+                              root: .on, tab: .blocked)),
             ("blocked-empty", .init(programs: running, tab: .blocked)),
         ]
     }()
@@ -141,6 +151,7 @@ enum Preview {
             program("/opt/homebrew/bin/fish", .process, processes: 2),
             program("/Library/Application Support/Huddle/huddle-updater", .process),
             program("/Library/Application Support/PrintPilot/telemetryd", .process, root: true),
+            program("/Library/SystemExtensions/0B3F/com.tunnel.filter.systemextension/Contents/MacOS/com.tunnel.filter", .process, root: true),
             app("\(core)/ControlCenter.app", .system, name: "Control Center"),
             app("\(core)/Dock.app", .system),
             program("/sbin/launchd", .system, root: true),

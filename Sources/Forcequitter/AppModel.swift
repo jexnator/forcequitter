@@ -29,10 +29,41 @@ final class AppModel: ObservableObject {
         var reopen: URL?
     }
 
+    /// What stands between a program and its end, once that is known to be final. Its row says so,
+    /// and the sentinel stops trying where trying is pointless.
+    struct Diagnosis: Equatable {
+        let obstacle: Obstacle
+        let guardian: String?
+
+        /// Short form for a list row.
+        var label: String {
+            obstacle == .systemExtension ? "System extension, off only in System Settings"
+                : "Protected" + (guardian.map { " by \($0)" } ?? "")
+        }
+
+        /// Long form for the tooltip.
+        var explanation: String {
+            if obstacle == .systemExtension {
+                return "macOS starts and supervises system extensions itself. Switch this one off under Login Items & Extensions in System Settings, or remove the app it belongs to."
+            }
+            if guardian == Guardian.system { return "macOS does not let anyone end this process, root included." }
+            return "\(guardian ?? "A security extension") vetoes every signal to this program, also from root. Only its own uninstaller or its management console can switch it off."
+        }
+    }
+
+    /// One program of an action, with what became of it.
+    struct Report {
+        let program: Program
+        let outcome: Outcome
+        /// Its interface is gone although other processes of it remain.
+        var lostFrontend = false
+    }
+
     /// Fixed content for previews and screenshots.
     struct Fixture {
         var programs: [Program] = []
         var rules: [BlockRule] = []
+        var diagnoses: [Program.ID: Diagnosis] = [:]
         var root = RootAccess.State.off
         var tab = Tab.apps
         var query = ""
@@ -46,6 +77,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var root: RootAccess.State
     @Published private(set) var launchesAtLogin: Bool
     @Published private(set) var notice: Notice?
+    @Published private(set) var diagnoses: [Program.ID: Diagnosis] = [:]
     @Published private(set) var isBusy = false
     /// Counts finished actions; the mark turns once for each.
     @Published private(set) var pulse = 0
@@ -95,6 +127,7 @@ final class AppModel: ObservableObject {
         launchesAtLogin = fixture == nil && SMAppService.mainApp.status == .enabled
         if let fixture {
             programs = fixture.programs
+            diagnoses = fixture.diagnoses
             tab = fixture.tab
             query = fixture.query
             selection = fixture.selection
@@ -377,11 +410,12 @@ final class AppModel: ObservableObject {
         cursor = nil
         let escalate = root == .on
         Task {
-            var results: [(Program, Outcome)] = []
+            var results: [Report] = []
             for (program, bundleID) in victims {
                 let target = program.target
                 let outcome = await Engine.run { Engine.terminate(target, verdict, escalate: escalate) }
-                results.append((program, outcome))
+                results.append(Report(program: program, outcome: outcome))
+                record(outcome, for: program.id)
                 guard verdict == .block else { continue }
                 if let index = rules.firstIndex(where: { $0.id == program.id }) {
                     rules[index].services += outcome.services.filter { !rules[index].services.contains($0) }
@@ -399,6 +433,13 @@ final class AppModel: ObservableObject {
                 UserDefaults.standard.set(true, forKey: "hasActed")
             }
             await refresh()
+            // A program that had an interface and is now listed without one has left the menu bar,
+            // whatever else of it is still running.
+            for index in results.indices where results[index].outcome.remaining > 0 {
+                let before = results[index].program
+                let now = programs.first { $0.id == before.id }
+                results[index].lostFrontend = (before.kind == .app || before.kind == .agent) && now?.kind == .process
+            }
             isBusy = false
             pulse += 1
             // On a Force Touch trackpad the kill is felt, not just seen.
@@ -409,12 +450,14 @@ final class AppModel: ObservableObject {
 
     /// Ends a blocked program that showed up again and counts the attempt.
     private func strike(_ target: Target, rule id: String) {
-        guard rules.contains(where: { $0.id == id }) else { return }
+        // A program that is known to be shielded is left alone: another signal changes nothing.
+        guard rules.contains(where: { $0.id == id }), diagnoses[id] == nil else { return }
         let escalate = root == .on
         Task {
             let outcome = await Engine.run { Engine.terminate(target, .block, escalate: escalate) }
             // The rule may have been lifted while the kill was running.
             guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
+            record(outcome, for: id)
             let name = rules[index].name
             rules[index].services += outcome.services.filter { !rules[index].services.contains($0) }
             if outcome.remaining == 0 {
@@ -458,11 +501,20 @@ final class AppModel: ObservableObject {
         let state = RootAccess.state
         if state != root {
             // Root just arrived: judge again what was out of reach before.
+            diagnoses.removeAll()
             if state == .on { sentinel.watch(rules.map(\.target)) }
             root = state
         }
         let atLogin = SMAppService.mainApp.status == .enabled
         if atLogin != launchesAtLogin { launchesAtLogin = atLogin }
+    }
+
+    /// Remembers an obstacle that no further attempt will change, and forgets it once the program is gone.
+    private func record(_ outcome: Outcome, for id: Program.ID) {
+        switch outcome.obstacle {
+        case .shielded?, .systemExtension?: diagnoses[id] = Diagnosis(obstacle: outcome.obstacle!, guardian: outcome.guardian)
+        default: diagnoses[id] = nil
+        }
     }
 
     private func save() {
@@ -503,10 +555,11 @@ final class AppModel: ObservableObject {
             .compactMap { NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier }.first
     }
 
-    private static func notice(for results: [(Program, Outcome)], _ verdict: Verdict, root: RootAccess.State) -> Notice {
-        let stubborn = results.filter { $0.1.remaining > 0 }
-        guard let (program, outcome) = stubborn.first else {
-            guard results.count == 1, let program = results.first?.0 else {
+    /// Puts the result of an action into one headline and one line of explanation.
+    static func notice(for results: [Report], _ verdict: Verdict, root: RootAccess.State) -> Notice {
+        let stubborn = results.filter { $0.outcome.remaining > 0 }
+        guard let first = stubborn.first else {
+            guard results.count == 1, let program = results.first?.program else {
                 return Notice(title: "\(results.count) programs \(verdict == .block ? "stay out" : "are gone").")
             }
             if verdict == .block {
@@ -517,17 +570,50 @@ final class AppModel: ObservableObject {
             }
             return Notice(title: "\(program.name) is gone.", reopen: program.kind == .app ? URL(fileURLWithPath: program.id) : nil)
         }
-        let detail: String
-        if outcome.denied.isEmpty {
-            detail = "Something keeps restarting it. Block it to keep it out."
-        } else {
-            switch root {
-            case .on: detail = "macOS shields it, even from root."
-            case .unavailable: detail = "It runs as root, and this build has no root access."
-            default: detail = "It runs as root. Unlock root access at the top right."
-            }
+        guard stubborn.count == 1 else {
+            return Notice(title: "\(stubborn.count) programs resist.", detail: reason(first.outcome, root: root, plural: false), isWarning: true)
         }
-        return Notice(title: stubborn.count == 1 ? "\(program.name) resists." : "\(stubborn.count) programs resist.",
-                      detail: detail, isWarning: true)
+        let name = first.program.name, outcome = first.outcome
+        if first.lostFrontend {
+            let count = outcome.remaining == 1 ? "1 process remains" : "\(outcome.remaining) processes remain"
+            return Notice(title: "\(name) left the menu bar.",
+                          detail: "\(count) in the background. " + reason(outcome, root: root, plural: outcome.remaining > 1), isWarning: true)
+        }
+        var detail = reason(outcome, root: root, plural: false)
+        let title: String
+        switch outcome.obstacle {
+        case .shielded?:
+            title = "\(name) is protected."
+            if outcome.guardian != Guardian.system {
+                // Blocking still disabled its launchd job; the running copy just cannot be ended.
+                detail += verdict == .block && !outcome.services.isEmpty ? " Its launch job is off from the next login."
+                    : " Only its own uninstaller can stop it."
+            }
+        case .systemExtension?:
+            title = "\(name) is a system extension."
+        default:
+            title = "\(name) resists."
+            if outcome.obstacle == .revived || outcome.obstacle == nil, verdict != .block { detail += " Block it to keep it out." }
+        }
+        return Notice(title: title, detail: detail, isWarning: true)
+    }
+
+    /// Why a program is still there, in a sentence.
+    private static func reason(_ outcome: Outcome, root: RootAccess.State, plural: Bool) -> String {
+        let (it, runs, them) = plural ? ("They", "run", "them") : ("It", "runs", "it")
+        switch outcome.obstacle {
+        case .shielded?:
+            guard let guardian = outcome.guardian else { return "A security extension vetoes the kill." }
+            return guardian == Guardian.system ? "macOS does not let anyone end \(them)." : "\(guardian) vetoes the kill."
+        case .systemExtension?:
+            return "macOS runs \(them). Switch \(them) off under Login Items & Extensions."
+        case .unreachable?:
+            return "The root helper did not answer. Turn root access off and on again."
+        case .privilege?:
+            return root == .unavailable ? "\(it) \(runs) as root, and this build has no root access."
+                : "\(it) \(runs) as root. Unlock root access at the top right."
+        case .revived?, nil:
+            return "Something keeps restarting \(them)."
+        }
     }
 }
