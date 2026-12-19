@@ -1,0 +1,70 @@
+# Forcequitter build: SwiftPM plus the tools that ship with Xcode. No other dependencies.
+
+APP         := Forcequitter
+HELPER_ID   := ch.jexnator.forcequitter.helper
+BUNDLE      := build/$(APP).app
+CONTENTS    := $(BUNDLE)/Contents
+INSTALL_DIR ?= /Applications
+
+# Architectures to build, e.g. `make ARCHS="arm64 x86_64"` for a universal app.
+ARCHS       ?= $(shell uname -m)
+ARCH_FLAGS  := $(foreach arch,$(ARCHS),--arch $(arch))
+
+# Signs with the first identity in the keychain and falls back to ad hoc ("-").
+# Root access only works with a real identity, see README. Override with `make IDENTITY="..."`.
+IDENTITY    ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk -F'"' 'NF > 2 { print $$2; exit }')
+SIGN        := $(if $(IDENTITY),$(IDENTITY),-)
+
+.PHONY: app install uninstall test test-system assets clean
+
+## Build, bundle and sign build/Forcequitter.app
+app:
+	swift build -c release $(ARCH_FLAGS) --product $(APP)
+	swift build -c release $(ARCH_FLAGS) --product $(APP)Helper
+	rm -rf $(BUNDLE)
+	mkdir -p $(CONTENTS)/MacOS $(CONTENTS)/Resources $(CONTENTS)/Library/LaunchDaemons
+	cp "$$(swift build -c release $(ARCH_FLAGS) --show-bin-path)"/{$(APP),$(APP)Helper} $(CONTENTS)/MacOS/
+	strip -x $(CONTENTS)/MacOS/*
+	cp Resources/Info.plist $(CONTENTS)/
+	cp Resources/AppIcon.icns $(CONTENTS)/Resources/
+	cp Resources/$(HELPER_ID).plist $(CONTENTS)/Library/LaunchDaemons/
+	codesign --force --options runtime --sign "$(SIGN)" --identifier $(HELPER_ID) $(CONTENTS)/MacOS/$(APP)Helper
+	codesign --force --options runtime --sign "$(SIGN)" $(BUNDLE)
+	@echo "Built $(BUNDLE) for $(ARCHS), signed with: $(SIGN)"
+
+## Copy the app to /Applications and start it
+install: app
+	-pkill -x $(APP)
+	rm -rf "$(INSTALL_DIR)/$(APP).app"
+	ditto $(BUNDLE) "$(INSTALL_DIR)/$(APP).app"
+	open "$(INSTALL_DIR)/$(APP).app"
+
+## Lift every block, turn off root access and launch at login, then remove the app
+uninstall:
+	-"$(INSTALL_DIR)/$(APP).app/Contents/MacOS/$(APP)" --reset
+	-pkill -x $(APP)
+	rm -rf "$(INSTALL_DIR)/$(APP).app"
+
+## Unit and integration tests
+test:
+	swift test
+
+## Also runs the tests that load a throwaway job into the caller's launchd session
+test-system:
+	FORCEQUITTER_SYSTEM_TESTS=1 swift test
+
+## Regenerate the app icon and the README screenshots from the real views
+assets:
+	swift build
+	.build/debug/$(APP) --render build/render
+	rm -rf build/AppIcon.iconset && mkdir -p build/AppIcon.iconset
+	for size in 16 32 128 256 512; do \
+		sips -z $$size $$size build/render/icon.png --out build/AppIcon.iconset/icon_$${size}x$${size}.png >/dev/null; \
+		sips -z $$((size * 2)) $$((size * 2)) build/render/icon.png --out build/AppIcon.iconset/icon_$${size}x$${size}@2x.png >/dev/null; \
+	done
+	iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
+	cp build/render/{demo.gif,apps-dark.png,background-light.png,blocked-dark.png,menubar.png} doc/img/
+	sips -z 256 256 build/render/icon.png --out doc/img/icon.png >/dev/null
+
+clean:
+	rm -rf .build build

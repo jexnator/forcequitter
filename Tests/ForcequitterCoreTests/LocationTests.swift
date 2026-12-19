@@ -1,0 +1,44 @@
+import Testing
+@testable import ForcequitterCore
+
+@Suite struct LocationTests {
+    @Test(arguments: [
+        ("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Brave Browser.app"),
+        ("/Applications/A.app/Contents/Frameworks/B.framework/Helpers/C.app/Contents/MacOS/C", "/Applications/A.app"),
+        ("/Applications/A.app/Contents/XPCServices/S.xpc/Contents/MacOS/S", "/Applications/A.app"),
+        ("/Library/SystemExtensions/1F/com.vendor.ext.systemextension/Contents/MacOS/com.vendor.ext", "/Library/SystemExtensions/1F/com.vendor.ext.systemextension"),
+        ("/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/W.xpc/Contents/MacOS/W", "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/W.xpc"),
+        ("/System/Library/Frameworks/CoreServices.framework/Versions/A/Support/mds", "/System/Library/Frameworks/CoreServices.framework/Versions/A/Support/mds"),
+        ("/opt/homebrew/bin/fish", "/opt/homebrew/bin/fish"),
+        ("/Users/me/.app/tool", "/Users/me/.app/tool"),
+    ])
+    func rootIsTheOutermostBundle(path: String, root: String) {
+        #expect(Location.root(of: path) == root)
+    }
+
+    @Test func systemLocations() {
+        #expect(Location.isSystem("/System/Library/CoreServices/Finder.app"))
+        #expect(Location.isSystem("/usr/libexec/logd"))
+        #expect(Location.isSystem("/sbin/launchd"))
+        #expect(!Location.isSystem("/usr/local/bin/tool"))
+        #expect(!Location.isSystem("/Applications/Safari.app"))
+        #expect(!Location.isSystem("/Library/Application Support/Vendor/agent"))
+        #expect(!Location.isSystem("/Systemic/tool"))
+    }
+
+    @Test func criticalProcessesAreSystemOnly() {
+        #expect(Location.isCritical("/sbin/launchd"))
+        #expect(Location.isCritical("/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"))
+        #expect(Location.isCritical("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer"))
+        #expect(!Location.isCritical("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"))
+        // A third party cannot gain protection by borrowing a name.
+        #expect(!Location.isCritical("/Applications/Evil.app/Contents/MacOS/loginwindow"))
+    }
+
+    @Test func names() {
+        #expect(Location.name(of: "/Applications/Brave Browser.app") == "Brave Browser")
+        #expect(Location.name(of: "/opt/homebrew/bin/fish") == "fish")
+        #expect(Location.name(of: "/Library/X/com.vendor.ext.systemextension") == "com.vendor.ext")
+        #expect(Location.name(of: "/usr/bin/some.tool") == "some.tool")
+    }
+}
