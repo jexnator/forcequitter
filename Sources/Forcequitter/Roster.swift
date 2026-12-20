@@ -1,5 +1,6 @@
 import Battery
 import Boost
+import Capture
 import Displays
 import Fans
 import Launcher
@@ -18,6 +19,7 @@ enum Roster {
         BatteryModule.manifest,
         FansModule.manifest,
         BoostModule.manifest,
+        CaptureModule.manifest,
         ToolsModule.manifest,
         LauncherModule.manifest,
     ]

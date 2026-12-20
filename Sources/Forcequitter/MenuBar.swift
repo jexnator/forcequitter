@@ -27,6 +27,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         super.init()
         shell.host.onFlash = { [weak self] in self?.flash() }
         shell.host.onReveal = { [weak self] in self?.open() }
+        shell.host.onDismiss = { [weak self] in self?.close() }
         shell.close = { [weak self] in self?.close() }
         shell.registerShortcut = { [weak self] in self?.hotkey.set($0) ?? false }
         if let shortcut = shell.shortcut, !hotkey.set(shortcut) { shell.clearShortcut() }

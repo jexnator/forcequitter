@@ -15,6 +15,7 @@ public final class ModuleHost {
     /// Set by the shell: light up the status item, bring the panel back, say something in the header.
     @ObservationIgnored public var onFlash: @MainActor () -> Void = {}
     @ObservationIgnored public var onReveal: @MainActor () -> Void = {}
+    @ObservationIgnored public var onDismiss: @MainActor () -> Void = {}
     @ObservationIgnored public var onAnnounce: @MainActor (Headline) -> Void = { _ in }
 
     /// False for a host that keeps its state to itself and never touches the machine,
@@ -71,6 +72,11 @@ public final class ModuleHost {
     /// commands that have no screen of their own to report on.
     public func announce(_ title: String, detail: String? = nil, isAlert: Bool = false) {
         onAnnounce(Headline(title: title, detail: detail, isAlert: isAlert))
+    }
+
+    /// Puts the panel away, for work that needs the screen to itself.
+    public func dismiss() {
+        onDismiss()
     }
 
     /// Brings the panel back after a system dialog took its place.

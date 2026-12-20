@@ -2,6 +2,7 @@
 import AppKit
 import Battery
 import Boost
+import Capture
 import DesignKit
 import Displays
 import Fans
@@ -52,6 +53,11 @@ enum Preview {
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }
+        scenes += CapturePreview.scenes.map { scene in
+            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest])
+            shell.open(scene.manifest.id)
+            return (scene.name, shell)
+        }
         scenes += ToolsPreview.scenes.map { scene in
             let shell = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest, scene.manifest])
             shell.open(scene.manifest.id)
@@ -62,6 +68,13 @@ enum Preview {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 let suffix = appearance == .darkAqua ? "dark" : "light"
                 write(render(PanelView(shell: shell), size: Theme.panelSize, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
+            }
+        }
+        // The editor is a window of its own.
+        if let editor = CapturePreview.editor() {
+            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                write(render(editor, size: CGSize(width: 900, height: 640), appearance: appearance),
+                      to: directory.appending(path: "editor-\(appearance == .darkAqua ? "dark" : "light").png"))
             }
         }
         // The same panel as a short film for the README.

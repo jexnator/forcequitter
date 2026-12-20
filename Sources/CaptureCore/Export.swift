@@ -1,0 +1,83 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Captures as files: every picture goes to disk the moment it is taken, so the app never keeps
+/// more than small previews in memory.
+public enum Export {
+    private static let prefix = "Capture "
+
+    /// The folder captures go to. Inside Pictures, which an app may write to without asking.
+    public static var folder: URL {
+        (FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser)
+            .appending(path: "Forcequitter", directoryHint: .isDirectory)
+    }
+
+    /// "Capture 2026-12-20 at 17.50.12": sorts by time in any file list and needs no escaping.
+    static func name(at date: Date, in zone: TimeZone = .current) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = zone
+        format.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        return prefix + format.string(from: date)
+    }
+
+    /// The picture as PNG, marked with its density so that it opens at the size it had on screen.
+    public static func png(_ image: CGImage, scale: CGFloat) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        let density = 72 * max(scale, 1)
+        CGImageDestinationAddImage(destination, image, [kCGImagePropertyDPIWidth: density, kCGImagePropertyDPIHeight: density] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    /// Writes the picture into the folder and returns where it went. Never overwrites: a second
+    /// capture within the same second gets a number.
+    public static func save(_ image: CGImage, scale: CGFloat, to folder: URL = folder, at date: Date = Date()) throws -> URL {
+        guard let data = png(image, scale: scale) else { throw CocoaError(.fileWriteUnknown) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = name(at: date)
+        for copy in 1...99 {
+            let url = folder.appending(path: copy == 1 ? "\(name).png" : "\(name) \(copy).png")
+            do {
+                try data.write(to: url, options: .withoutOverwriting)
+                return url
+            } catch CocoaError.fileWriteFileExists {
+                continue
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+
+    /// The newest captures in the folder, newest first.
+    public static func recent(in folder: URL = folder, limit: Int = 12) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        // The name carries the time, so sorting by name is sorting by age. Captures of the same
+        // second are told apart by the number after it.
+        let stamped = files.compactMap { url -> (url: URL, moment: String, copy: Int)? in
+            let stem = url.deletingPathExtension().lastPathComponent, length = prefix.count + 22
+            guard url.pathExtension == "png", stem.hasPrefix(prefix), stem.count >= length else { return nil }
+            let rest = stem.dropFirst(length).trimmingCharacters(in: .whitespaces)
+            guard rest.isEmpty || Int(rest) != nil else { return nil }
+            return (url, String(stem.prefix(length)), Int(rest) ?? 1)
+        }
+        return Array(stamped.sorted { ($0.moment, $0.copy) > ($1.moment, $1.copy) }.map(\.url).prefix(limit))
+    }
+
+    /// The whole picture with its density, for editing and pinning.
+    public static func load(_ url: URL) -> Shot? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let density = properties?[kCGImagePropertyDPIWidth] as? Double ?? 72
+        return Shot(image: image, scale: max((density / 72).rounded(), 1))
+    }
+
+    /// A small preview, decoded straight to that size without ever holding the full picture.
+    public static func thumbnail(of url: URL, side: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side,
+                                        kCGImageSourceCreateThumbnailWithTransform: true]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
