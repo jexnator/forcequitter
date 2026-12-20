@@ -100,12 +100,17 @@ import Testing
         #expect(Command.ranked(all, for: "xyz").isEmpty)
     }
 
-    @Test func aFixedHostIgnoresTheMachine() throws {
+    @Test func aHostOfItsOwnNeverTouchesTheMachine() throws {
         let host = ModuleHost(root: .needsApproval, launchesAtLogin: true)
+        // Reading the machine would turn this into whatever this Mac happens to be set to.
         host.refresh()
+        #expect(host.root == .needsApproval && host.launchesAtLogin)
+        // It does as it is told, and only in memory: nothing gets registered with macOS.
         host.setRoot(true)
         try host.setLaunchesAtLogin(false)
-        #expect(host.root == .needsApproval && host.launchesAtLogin)
+        #expect(host.root == .on && !host.launchesAtLogin)
+        host.setRoot(false)
+        #expect(host.root == .off)
         host.acknowledge()
         #expect(host.beat == 1)
     }

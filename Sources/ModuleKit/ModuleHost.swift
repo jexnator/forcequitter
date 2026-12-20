@@ -16,7 +16,8 @@ public final class ModuleHost {
     @ObservationIgnored public var onFlash: @MainActor () -> Void = {}
     @ObservationIgnored public var onReveal: @MainActor () -> Void = {}
 
-    /// False for hosts with fixed state, as previews and tests use them.
+    /// False for a host that keeps its state to itself and never touches the machine,
+    /// as previews and tests use it.
     @ObservationIgnored private let isLive: Bool
 
     /// The host of the running app.
@@ -26,7 +27,8 @@ public final class ModuleHost {
         launchesAtLogin = SMAppService.mainApp.status == .enabled
     }
 
-    /// A host that stays as described, whatever the machine says.
+    /// A host that starts out as described and only changes when it is told to. It neither reads
+    /// the machine nor registers anything with macOS.
     public init(root: RootAccess.State, launchesAtLogin: Bool = false) {
         isLive = false
         self.root = root
@@ -43,12 +45,12 @@ public final class ModuleHost {
     }
 
     public func setRoot(_ isOn: Bool) {
-        guard isLive else { return }
+        guard isLive else { return root = isOn ? .on : .off }
         root = isOn ? RootAccess.enable() : RootAccess.disable()
     }
 
     public func setLaunchesAtLogin(_ isOn: Bool) throws {
-        guard isLive else { return }
+        guard isLive else { return launchesAtLogin = isOn }
         defer { launchesAtLogin = SMAppService.mainApp.status == .enabled }
         if isOn { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
     }

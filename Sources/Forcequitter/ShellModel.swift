@@ -273,15 +273,8 @@ final class ShellModel {
 
     // MARK: The app's own settings
 
-    /// The lock in the header: explains the state, and turns root access on if it is off.
-    func rootPressed() {
-        if host.root == .on {
-            show(Headline(title: "Root access is on.", detail: "Turn it off under Modules and settings."))
-        } else {
-            switchRoot()
-        }
-    }
-
+    /// The lock in the header and its twin under Modules and settings: one press turns root access
+    /// on, the next one turns it off again.
     func switchRoot() {
         switch host.root {
         case .unavailable:

@@ -184,14 +184,18 @@ struct ShellTests {
 
     @Test func theShellSpeaksUpAboutRootAccess() {
         let unsigned = Preview.shell([ProcessesPreview.scenes[0].manifest], root: .unavailable)
-        unsigned.rootPressed()
+        unsigned.switchRoot()
         #expect(unsigned.headline.title == "This build has no root access." && unsigned.headline.isAlert)
         #expect(!unsigned.commands.contains { $0.id == "shell.root" })
 
+        // The lock is a switch: one press turns root access off, the next one turns it on again.
         let unlocked = Preview.shell([ProcessesPreview.scenes[0].manifest], root: .on)
-        unlocked.rootPressed()
-        #expect(unlocked.headline.title == "Root access is on.")
         #expect(unlocked.commands.contains { $0.title == "Turn off root access" })
+        unlocked.switchRoot()
+        #expect(unlocked.host.root == .off && unlocked.headline.title == "Root access is off.")
+        #expect(unlocked.commands.contains { $0.title == "Turn on root access…" })
+        unlocked.switchRoot()
+        #expect(unlocked.host.root == .on && unlocked.headline.title == "Root access is on.")
         // What the shell had to say goes away with the panel.
         unlocked.panelDidClose()
         unlocked.panelDidOpen()

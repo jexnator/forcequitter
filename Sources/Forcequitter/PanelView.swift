@@ -59,7 +59,7 @@ private struct Header: View {
                         if shell.overlay == .modules && shell.registry.current != nil { Image(systemName: "xmark") } else { MenuGlyph() }
                     }
                     Spacer()
-                    Orb(root.symbol, label: root.label, tint: shell.host.root == .on ? Theme.accent : Theme.primary, action: shell.rootPressed)
+                    Orb(root.symbol, label: root.label, tint: shell.host.root == .on ? Theme.accent : Theme.primary, action: shell.switchRoot)
                 }
                 Mark()
                     .frame(width: 34, height: 34)
@@ -108,9 +108,9 @@ private struct Header: View {
 
     private var root: (symbol: String, label: String) {
         switch shell.host.root {
-        case .on: ("lock.open.fill", "Root access is on")
-        case .needsApproval: ("lock.badge.clock.fill", "Root access waits for approval")
-        case .off: ("lock.fill", "Turn on root access")
+        case .on: ("lock.open.fill", "Root access is on. Click to turn it off")
+        case .needsApproval: ("lock.badge.clock.fill", "Root access waits for your approval in System Settings")
+        case .off: ("lock.fill", "Root access is off. Click to turn it on")
         case .unavailable: ("lock.slash.fill", "Root access is not available in this build")
         }
     }
