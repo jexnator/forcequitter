@@ -50,6 +50,24 @@ public struct Level: Equatable, Sendable {
     }
 }
 
+/// The way to the backlight of a display that macOS looks after itself.
+public struct Backlight: Sendable {
+    /// Where it stands between 0 and 1; nil if that cannot be read.
+    public var level: @Sendable (CGDirectDisplayID) -> Double?
+    /// Moves it; false if macOS did not take it.
+    public var set: @Sendable (CGDirectDisplayID, Double) -> Bool
+
+    public init(level: @escaping @Sendable (CGDirectDisplayID) -> Double?, set: @escaping @Sendable (CGDirectDisplayID, Double) -> Bool) {
+        self.level = level
+        self.set = set
+    }
+
+    /// The real one.
+    public static let system = Backlight(level: { NativeBrightness.level(of: $0) }, set: { NativeBrightness.set($1, of: $0) })
+    /// No way at all: the display is left to macOS.
+    public static let none = Backlight(level: { _ in nil }, set: { _, _ in false })
+}
+
 /// Decides what a key press acts on.
 public enum KeyRouting {
     /// A brightness key acts on the display under the pointer, unless macOS handles that one itself.
@@ -66,15 +84,30 @@ public enum KeyRouting {
         public let passesOn: Bool
     }
 
-    /// - Parameter together: One press moves every display, wherever the pointer is. The key is
-    ///   then handed on as well, so that the Mac's own panel takes the same step from macOS.
+    /// - Parameters:
+    ///   - together: One press moves every display, wherever the pointer is.
+    ///   - reachesNative: Forcequitter can move the backlight of the displays macOS looks after.
+    ///     Then every display takes its step here and the key ends here. Which display macOS
+    ///     would move for a key depends on the keyboard it came from and on the macOS version,
+    ///     and "together" must not depend on either. Without that way the key is handed on, so
+    ///     that macOS takes the step for its own panel as well as it will.
     /// - Returns: Nil if the key is none of Forcequitter's business and simply passes.
-    public static func brightness(under pointer: CGDirectDisplayID?, in monitors: [Monitor], together: Bool) -> BrightnessRoute? {
+    public static func brightness(under pointer: CGDirectDisplayID?, in monitors: [Monitor], together: Bool, reachesNative: Bool = false) -> BrightnessRoute? {
         guard together else {
             return brightnessTarget(under: pointer, in: monitors).map { BrightnessRoute(targets: [$0], passesOn: false) }
         }
         let own = monitors.filter { $0.reach != .native }
-        return own.isEmpty ? nil : BrightnessRoute(targets: own, passesOn: own.count < monitors.count)
+        guard !own.isEmpty else { return nil }
+        if reachesNative { return BrightnessRoute(targets: monitors, passesOn: false) }
+        return BrightnessRoute(targets: own, passesOn: own.count < monitors.count)
+    }
+
+    /// One press of a brightness key for a backlight between 0 and 1: on to the next of the
+    /// sixteen notches macOS itself uses, also from a place between two of them.
+    public static func backlight(from level: Double, up: Bool, fine: Bool = false) -> Double {
+        let notches = Double(Level.steps * (fine ? 4 : 1)), place = min(max(level, 0), 1) * notches
+        let next = up ? (place + 0.001).rounded(.down) + 1 : (place - 0.001).rounded(.up) - 1
+        return min(max(next / notches, 0), 1)
     }
 
     /// A volume key acts on a display only if the sound goes there and macOS cannot set its volume.
@@ -85,6 +118,29 @@ public enum KeyRouting {
         if let named = candidates.first(where: { monitor in monitor.name.map { output.localizedCaseInsensitiveContains($0) } == true }) { return named }
         // The names do not always agree; a single candidate is still unmistakable.
         return candidates.count == 1 ? candidates[0] : nil
+    }
+
+    /// What one press of a volume key acts on.
+    public struct VolumeRoute: Equatable, Sendable {
+        /// The displays whose own volume Forcequitter steps.
+        public let targets: [Monitor]
+        /// The key also travels on to macOS, which steps the device the sound goes to.
+        public let passesOn: Bool
+    }
+
+    /// - Parameters:
+    ///   - output: Name of the device the sound goes to, if that is a display whose volume macOS
+    ///     cannot set; nil while macOS can set the volume itself.
+    ///   - together: One press also moves the volume every display has of its own.
+    /// - Returns: Nil if the key is none of Forcequitter's business and simply passes.
+    public static func volume(for output: String?, in monitors: [Monitor], together: Bool) -> VolumeRoute? {
+        // The sound goes to a display macOS cannot turn up or down: the keys are that display's alone.
+        if let target = volumeTarget(for: output, in: monitors) { return VolumeRoute(targets: [target], passesOn: false) }
+        guard together else { return nil }
+        let own = monitors.filter { $0.reach == .channel && $0.readings[.volume] != nil }
+        // macOS takes its own step only where it can: handing it a key it cannot act on would
+        // just bring up its crossed-out sign.
+        return own.isEmpty ? nil : VolumeRoute(targets: own, passesOn: output == nil)
     }
 
     /// One press of a volume key on a scale from 0 to `maximum`.

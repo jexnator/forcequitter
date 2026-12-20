@@ -29,8 +29,26 @@ struct DisplaysModelTests {
     private var old: Monitor { Monitor(screen: Screen(id: 3, identity: lcd, width: 1280, height: 1024), reach: .shade) }
     private let names: [CGDirectDisplayID: String] = [1: "Built-in", 2: "Wide", 3: "Old"]
 
-    private func model(_ monitors: [Monitor], shades: [CGDirectDisplayID: Double] = [:], usesKeys: Bool = false, keysAllowed: Bool = true) -> DisplaysModel {
-        DisplaysModel(context: context(), fixture: .init(monitors: monitors, names: names, shades: shades, usesKeys: usesKeys, keysAllowed: keysAllowed, userName: "Ada"))
+    private func model(_ monitors: [Monitor], shades: [CGDirectDisplayID: Double] = [:], usesKeys: Bool = false, keysAllowed: Bool = true,
+                       backlight: Backlight = .none) -> DisplaysModel {
+        DisplaysModel(context: context(), fixture: .init(monitors: monitors, names: names, shades: shades, usesKeys: usesKeys, keysAllowed: keysAllowed,
+                                                         userName: "Ada", backlight: backlight))
+    }
+
+    /// The backlight of a panel that exists only here.
+    private final class Panel: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Double?
+        var isDeaf = false
+        init(_ level: Double?) { value = level }
+        var level: Double? { lock.withLock { value } }
+        var backlight: Backlight {
+            Backlight(level: { [self] _ in level }, set: { [self] _, level in
+                guard !isDeaf else { return false }
+                lock.withLock { value = level }
+                return true
+            })
+        }
     }
 
     @Test func theHeadlineSaysHowEachDisplayIsReached() {
@@ -106,10 +124,61 @@ struct DisplaysModelTests {
         #expect(model.brightnessKey(up: true, pointer: nil))
         #expect(model.monitors[0].readings[.brightness]?.current == 64 && model.shade(of: old) == 0)
 
-        try #require(model.commands(matching: "").first { $0.title == "Brightness keys: the display under the pointer" }).run()
+        try #require(model.commands(matching: "").first { $0.title == "Keys: one display at a time" }).run()
         #expect(!model.movesTogether)
         // Without the keys the switch is not offered at all.
         #expect(!self.model([wide()]).commands(matching: "").contains { $0.id == "displays.together" })
+    }
+
+    @Test func togetherAlsoMovesTheMacsOwnPanelWithoutLeavingItToMacOS() {
+        let panel = Panel(0.4375)
+        let model = model([wide(70), old, builtin], usesKeys: true, backlight: panel.backlight)
+        // One display at a time: on the Mac's own panel the key is macOS's business, and nothing is touched.
+        #expect(!model.brightnessKey(up: true, pointer: builtin.id) && panel.level == 0.4375)
+        model.toggleTogether()
+        // Together: all three take the step here, each in its own way, and the key ends here,
+        // whichever display the pointer is on and whichever keyboard the key came from.
+        #expect(model.brightnessKey(up: false, pointer: builtin.id))
+        #expect(panel.level == 0.375 && model.monitors[0].readings[.brightness]?.current == 64 && model.shade(of: old) > 0.05)
+        #expect(model.brightnessKey(up: true, pointer: 999) && panel.level == 0.4375 && model.monitors[0].readings[.brightness]?.current == 70)
+        #expect(model.brightnessKey(up: true, pointer: nil, isPress: false) && panel.level == 0.4375, "the release moves nothing")
+        // A quarter step with the same keys as on the Mac.
+        #expect(model.brightnessKey(up: true, fine: true, pointer: nil) && panel.level == 0.453125)
+
+        // A Mac that does not say where its panel stands: the key is handed on, and macOS takes the step as before.
+        let silent = self.model([wide(70), builtin], usesKeys: true, backlight: .none)
+        silent.toggleTogether()
+        #expect(!silent.brightnessKey(up: false, pointer: 999) && silent.monitors[0].readings[.brightness]?.current == 64)
+        // A panel that does not take the value: the other displays still move.
+        let deaf = Panel(0.5)
+        deaf.isDeaf = true
+        let stubborn = self.model([wide(70), builtin], usesKeys: true, backlight: deaf.backlight)
+        stubborn.toggleTogether()
+        #expect(stubborn.brightnessKey(up: false, pointer: 999) && deaf.level == 0.5 && stubborn.monitors[0].readings[.brightness]?.current == 64)
+    }
+
+    @Test func theVolumeKeysMoveADisplaysOwnVolumeWhenAskedTo() {
+        let model = model([wide(70), old], usesKeys: true)
+        func volume() -> Int? { model.monitors[0].readings[.volume]?.current }
+        let start = volume()
+        // macOS sets the volume itself and the displays are not asked to follow: the key passes untouched.
+        #expect(start != nil && !model.volumeKey(.volumeUp, output: nil) && volume() == start)
+        // The sound goes to the display, which macOS cannot turn up: the key acts there and ends here.
+        #expect(model.volumeKey(.volumeUp, output: "Wide") && volume() == start.map { $0 + 3 })
+        #expect(model.volumeKey(.volumeDown, output: "Wide") && volume() == start)
+        // The release changes nothing and is treated like the press.
+        #expect(model.volumeKey(.volumeDown, output: "Wide", isPress: false) && volume() == start)
+
+        model.toggleTogether()
+        // Together: the display's own volume follows, and the key travels on to macOS as well.
+        #expect(!model.volumeKey(.volumeUp, output: nil) && volume() == start.map { $0 + 3 })
+        #expect(!model.volumeKey(.volumeDown, output: nil, isPress: false) && volume() == start.map { $0 + 3 })
+        // Mute follows what macOS is about to do, so the two never end up one silent and one loud.
+        #expect(!model.volumeKey(.mute, output: nil, isMuted: false) && volume() == 0)
+        #expect(!model.volumeKey(.mute, output: nil, isMuted: false) && volume() == 0, "macOS mutes, and the display is silent already")
+        #expect(!model.volumeKey(.mute, output: nil, isMuted: true) && volume() == start.map { $0 + 3 })
+        // On its own the display toggles between silence and where it was.
+        #expect(model.volumeKey(.mute, output: "Wide") && volume() == 0 && model.volumeKey(.mute, output: "Wide") && volume() == start.map { $0 + 3 })
     }
 
     @Test func thePaletteSetsABrightnessReadFromTheQuery() throws {

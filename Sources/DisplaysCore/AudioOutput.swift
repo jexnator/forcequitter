@@ -22,6 +22,15 @@ public enum AudioOutput {
         return status == noErr ? name as String : nil
     }
 
+    /// Whether the device the sound goes to is muted right now. Nil if it cannot be muted.
+    public static func isMuted() -> Bool? {
+        guard let device = number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice), device != kAudioObjectUnknown else { return nil }
+        var value: UInt32 = 0
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value != 0 : nil
+    }
+
     private static func number(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
         var value: UInt32 = 0
         var address = address(selector), size = UInt32(MemoryLayout<UInt32>.size)

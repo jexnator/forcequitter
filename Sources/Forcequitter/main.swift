@@ -1,4 +1,5 @@
 import AppKit
+import DisplaysCore
 import FansCore
 import RadarCore
 import ForcequitterKit
@@ -33,6 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 print(report)
             }
+            exit(EXIT_SUCCESS)
+        }
+        if CommandLine.arguments.contains("--check-displays") {
+            print(checkDisplays())
             exit(EXIT_SUCCESS)
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--check-access") {
@@ -73,6 +78,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         registry?.shutDown()
+    }
+
+    /// The connected displays, how each one is reached and where its settings stand:
+    /// `Forcequitter --check-displays`. Reads only.
+    private func checkDisplays() -> String {
+        // The survey answers on a queue of its own; a check has nothing else to do but wait for it.
+        final class Answer: @unchecked Sendable { var monitors: [Monitor] = [] }
+        let done = DispatchSemaphore(value: 0), answer = Answer()
+        Task.detached {
+            answer.monitors = await Monitors().survey()
+            done.signal()
+        }
+        done.wait()
+        return answer.monitors.map { monitor in
+            let readings = monitor.readings.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.key) \($0.value.current)/\($0.value.maximum)" }
+            let place = monitor.screen.isNative ? "built in" : "external"
+            return "\(monitor.name ?? "Display \(monitor.id)") (\(place)): \(monitor.reach)" + (readings.isEmpty ? "" : ", " + readings.joined(separator: ", "))
+        }.joined(separator: "\n")
     }
 
     /// What macOS lets this app do right now, one line per permission: `Forcequitter --check-access`.

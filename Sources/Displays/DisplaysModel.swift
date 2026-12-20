@@ -19,6 +19,8 @@ public final class DisplaysModel {
         var movesTogether = false
         var keysAllowed = true
         var userName = "jexnator"
+        /// Stands in for the backlight of the Mac's own panel. Without one, nothing is touched.
+        var backlight = Backlight.none
     }
 
     private(set) var monitors: [Monitor] = []
@@ -34,6 +36,7 @@ public final class DisplaysModel {
 
     @ObservationIgnored private let context: ModuleContext
     @ObservationIgnored private let engine: Monitors
+    @ObservationIgnored private let backlight: Backlight
     @ObservationIgnored private let fixture: Fixture?
     @ObservationIgnored private let store: Store<DisplaySettings>
     @ObservationIgnored private var settings = DisplaySettings()
@@ -54,6 +57,8 @@ public final class DisplaysModel {
         self.context = context
         self.fixture = fixture
         self.engine = engine
+        // A fixture never reaches the real panel of the Mac it is shown or tested on.
+        backlight = fixture?.backlight ?? .system
         store = Store(file: context.directory.appending(path: "displays.json"))
         let name = fixture?.userName ?? NSFullUserName().split(separator: " ").first.map(String.init)
         greeting = name.map { "How bright, \($0)?" } ?? "How bright?"
@@ -184,6 +189,13 @@ public final class DisplaysModel {
     /// One press of a brightness key: through the display's own range first, then into the shade.
     func step(_ monitor: Monitor, up: Bool, fine: Bool = false) {
         guard let monitor = monitors.first(where: { $0.id == monitor.id }) else { return }
+        if monitor.reach == .native {
+            // The Mac's own panel: its backlight goes on to the next notch from where it stands now.
+            guard let level = backlight.level(monitor.id) else { return }
+            let next = KeyRouting.backlight(from: level, up: up, fine: fine)
+            if next != level, backlight.set(monitor.id, next) { sign("sun.max", next, on: monitor) }
+            return
+        }
         let reading = monitor.readings[.brightness]
         let before = Level(brightness: reading?.current ?? 0, maximum: reading?.maximum ?? 0, shade: shade(of: monitor))
         let after = before.stepped(up: up, fine: fine)
@@ -214,8 +226,42 @@ public final class DisplaysModel {
     /// One press of a brightness key, as the tap sees it.
     /// - Returns: Whether the key was dealt with here for good and must not travel on.
     func brightnessKey(up: Bool, fine: Bool = false, pointer: CGDirectDisplayID?, isPress: Bool = true) -> Bool {
-        guard let route = KeyRouting.brightness(under: pointer, in: monitors, together: movesTogether) else { return false }
+        // Only asked while every display is to move: whether the Mac's own panel says where it stands.
+        let reachesNative = movesTogether && monitors.filter { $0.reach == .native }.allSatisfy { backlight.level($0.id) != nil }
+        guard let route = KeyRouting.brightness(under: pointer, in: monitors, together: movesTogether, reachesNative: reachesNative) else { return false }
         if isPress { route.targets.forEach { step($0, up: up, fine: fine) } }
+        return !route.passesOn
+    }
+
+    /// One press of a volume key or of mute, as the tap sees it.
+    /// - Parameters:
+    ///   - output: Name of the device the sound goes to, if that is a display whose volume macOS cannot set.
+    ///   - isMuted: Whether macOS has the sound muted right now, before it sees this key; nil if it cannot tell.
+    /// - Returns: Whether the key was dealt with here for good and must not travel on.
+    func volumeKey(_ key: MediaKey, fine: Bool = false, output: String?, isMuted: Bool? = nil, isPress: Bool = true) -> Bool {
+        guard let route = KeyRouting.volume(for: output, in: monitors, together: movesTogether) else { return false }
+        guard isPress else { return !route.passesOn }
+        for monitor in route.targets {
+            guard let reading = monitors.first(where: { $0.id == monitor.id })?.readings[.volume] else { continue }
+            let volume: Int
+            if key == .mute {
+                // Displays have no mute that can be relied on. Zero and back does the same everywhere.
+                // Where macOS takes the key as well, the display follows what macOS is about to do,
+                // so that the two never end up one silent and one loud.
+                let silences = route.passesOn ? !(isMuted ?? (reading.current == 0)) : reading.current > 0
+                if silences {
+                    if reading.current > 0 { muted[monitor.id] = reading.current }
+                    volume = 0
+                } else {
+                    volume = reading.current > 0 ? reading.current : muted[monitor.id] ?? reading.maximum / 4
+                    muted[monitor.id] = nil
+                }
+            } else {
+                volume = KeyRouting.volume(from: reading.current, maximum: reading.maximum, up: key == .volumeUp, fine: fine)
+            }
+            set(.volume, of: monitor, to: Double(volume) / Double(reading.maximum))
+            sign(volume == 0 ? "speaker.slash" : "speaker.wave.2", Double(volume) / Double(reading.maximum), on: monitor)
+        }
         return !route.passesOn
     }
 
@@ -252,21 +298,8 @@ public final class DisplaysModel {
             let pointer = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }?.displayID
             return brightnessKey(up: key == .brightnessUp, fine: fine, pointer: pointer, isPress: isPress)
         case .volumeUp, .volumeDown, .mute:
-            guard let monitor = KeyRouting.volumeTarget(for: AudioOutput.displayWithoutVolume(), in: monitors),
-                  let reading = monitor.readings[.volume] else { return false }
-            guard isPress else { return true }
-            let volume: Int
-            if key == .mute {
-                // Displays have no mute that can be relied on. Zero and back does the same everywhere.
-                volume = reading.current > 0 ? 0 : muted[monitor.id] ?? reading.maximum / 4
-                muted[monitor.id] = reading.current > 0 ? reading.current : nil
-            } else {
-                volume = KeyRouting.volume(from: reading.current, maximum: reading.maximum, up: key == .volumeUp, fine: fine)
-            }
-            set(.volume, of: monitor, to: Double(volume) / Double(reading.maximum))
-            sign(volume == 0 ? "speaker.slash" : "speaker.wave.2", Double(volume) / Double(reading.maximum), on: monitor)
+            return volumeKey(key, fine: fine, output: AudioOutput.displayWithoutVolume(), isMuted: AudioOutput.isMuted(), isPress: isPress)
         }
-        return true
     }
 
     private func sign(_ symbol: String, _ fraction: Double, on monitor: Monitor) {

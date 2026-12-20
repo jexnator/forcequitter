@@ -156,6 +156,16 @@ import TestSupport
         #expect(KeyRouting.brightness(under: 2, in: [dell, shaded], together: true) == .init(targets: [dell, shaded], passesOn: false))
         // Only the Mac's own panel: the key is none of our business.
         #expect(KeyRouting.brightness(under: 1, in: [native], together: true) == nil)
+        #expect(KeyRouting.brightness(under: 1, in: [native], together: true, reachesNative: true) == nil)
+        // With a way to the Mac's own panel every display takes its step here, and the key ends
+        // here: which display macOS would move must not decide whether they move together.
+        #expect(KeyRouting.brightness(under: 2, in: all, together: true, reachesNative: true) == .init(targets: all, passesOn: false))
+        #expect(KeyRouting.brightness(under: 1, in: all, together: false, reachesNative: true) == nil)
+        // The backlight goes from notch to notch, also from a place between two.
+        #expect(KeyRouting.backlight(from: 0.4375, up: true) == 0.5 && KeyRouting.backlight(from: 0.4375, up: false) == 0.375)
+        #expect(KeyRouting.backlight(from: 0.45, up: true) == 0.5 && KeyRouting.backlight(from: 0.45, up: false) == 0.4375)
+        #expect(KeyRouting.backlight(from: 1, up: true) == 1 && KeyRouting.backlight(from: 0, up: false) == 0 && KeyRouting.backlight(from: 0.0625, up: false) == 0)
+        #expect(KeyRouting.backlight(from: 0.5, up: true, fine: true) == 0.515625 && KeyRouting.backlight(from: 7, up: false) == 0.9375)
 
         // Volume keys only when the sound goes to a display macOS cannot turn down.
         #expect(KeyRouting.volumeTarget(for: nil, in: all) == nil)
@@ -165,6 +175,18 @@ import TestSupport
         let second = Monitor(screen: Screen(id: 5, identity: identity), reach: .channel, readings: [.volume: Reading(current: 1, maximum: 10)], name: "LG HDR 4K")
         #expect(KeyRouting.volumeTarget(for: "DisplayPort", in: all + [second]) == nil)
         #expect(KeyRouting.volumeTarget(for: "LG HDR 4K", in: all + [second])?.id == 5)
+
+        // The sound goes to a display without a volume of its own: its keys, and nobody else's.
+        #expect(KeyRouting.volume(for: "MERIDIAN 34W", in: all, together: false) == .init(targets: [dell], passesOn: false))
+        #expect(KeyRouting.volume(for: "MERIDIAN 34W", in: all + [second], together: true) == .init(targets: [dell], passesOn: false))
+        // macOS sets the volume itself: the key is its business, unless every display is to follow.
+        #expect(KeyRouting.volume(for: nil, in: all, together: false) == nil)
+        #expect(KeyRouting.volume(for: nil, in: all + [second], together: true) == .init(targets: [dell, second], passesOn: true))
+        // Together, and it is not clear which display the sound goes to: all of them, and macOS
+        // is spared a key it could do nothing with.
+        #expect(KeyRouting.volume(for: "DisplayPort", in: all + [second], together: true) == .init(targets: [dell, second], passesOn: false))
+        // No display has a volume to set.
+        #expect(KeyRouting.volume(for: nil, in: [native, mute, shaded], together: true) == nil)
     }
 
     @Test func aShadeIsRememberedPerDisplay() throws {
