@@ -28,6 +28,11 @@ let package = Package(
         .executableTarget(name: "Forcequitter", dependencies: ["ForcequitterKit", "DesignKit", "ModuleKit"] + modules.map { .target(name: $0.name) }),
         .executableTarget(name: "ForcequitterHelper",
                           dependencies: ["ForcequitterKit"] + modules.filter(\.privileged).map { .target(name: $0.name + "Core") }),
+        // The widget extension. macOS starts it through the entry point of app extensions, which is
+        // why it is linked with one flag the package manager has no name for.
+        .executableTarget(name: "ForcequitterWidgets", dependencies: ["TelemetryCore"],
+                          swiftSettings: [.unsafeFlags(["-application-extension"])],
+                          linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
         .target(name: "TestSupport", dependencies: ["ProcessesCore", "Hardware"], path: "Tests/TestSupport"),
         .testTarget(name: "ForcequitterKitTests", dependencies: ["ForcequitterKit"]),
         .testTarget(name: "HardwareTests", dependencies: ["Hardware", "TestSupport"]),

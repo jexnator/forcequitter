@@ -3,9 +3,10 @@ import Testing
 
 /// Rules of the architecture that the compiler cannot check, checked against the sources.
 @Suite struct LintTests {
-    /// Folders that may use clocks and system hooks directly: the kits that hand them out,
-    /// the shell and the helper. Everything else is a module.
-    private let exempt: Set<String> = ["ModuleKit", "ForcequitterKit", "DesignKit", "Forcequitter", "ForcequitterHelper"]
+    /// Folders that may use clocks and system hooks directly: the kits that hand them out, the
+    /// shell, the helper, and the widget extension, which is a process of its own that macOS starts
+    /// for one refresh and ends again. Everything else is a module.
+    private let exempt: Set<String> = ["ModuleKit", "ForcequitterKit", "DesignKit", "Forcequitter", "ForcequitterHelper", "ForcequitterWidgets"]
 
     /// What a module must not reach for: it would run or linger outside its ledger.
     private let clocks = ["Timer.", "Timer(", "makeTimerSource", "DispatchSourceTimer", "CFRunLoopTimer", "Task.sleep", "Thread.sleep",

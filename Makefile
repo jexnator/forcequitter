@@ -4,6 +4,7 @@ APP         := Forcequitter
 HELPER_ID   := ch.jexnator.forcequitter.helper
 BUNDLE      := build/$(APP).app
 CONTENTS    := $(BUNDLE)/Contents
+WIDGETS     := $(CONTENTS)/PlugIns/$(APP)Widgets.appex
 INSTALL_DIR ?= /Applications
 
 # Architectures to build, e.g. `make ARCHS="arm64 x86_64"` for a universal app.
@@ -21,13 +22,18 @@ SIGN        := $(if $(IDENTITY),$(IDENTITY),-)
 app:
 	swift build -c release $(ARCH_FLAGS) --product $(APP)
 	swift build -c release $(ARCH_FLAGS) --product $(APP)Helper
+	swift build -c release $(ARCH_FLAGS) --product $(APP)Widgets
 	rm -rf $(BUNDLE)
-	mkdir -p $(CONTENTS)/MacOS $(CONTENTS)/Resources $(CONTENTS)/Library/LaunchDaemons
+	mkdir -p $(CONTENTS)/MacOS $(CONTENTS)/Resources $(CONTENTS)/Library/LaunchDaemons $(WIDGETS)/Contents/MacOS
 	cp "$$(swift build -c release $(ARCH_FLAGS) --show-bin-path)"/{$(APP),$(APP)Helper} $(CONTENTS)/MacOS/
-	strip -x $(CONTENTS)/MacOS/*
+	cp "$$(swift build -c release $(ARCH_FLAGS) --show-bin-path)"/$(APP)Widgets $(WIDGETS)/Contents/MacOS/
+	strip -x $(CONTENTS)/MacOS/* $(WIDGETS)/Contents/MacOS/*
+	cp Resources/Widgets-Info.plist $(WIDGETS)/Contents/Info.plist
 	cp Resources/Info.plist $(CONTENTS)/
 	cp Resources/AppIcon.icns $(CONTENTS)/Resources/
 	cp Resources/$(HELPER_ID).plist $(CONTENTS)/Library/LaunchDaemons/
+	# What is nested is signed first. macOS only loads a widget extension that lives in the sandbox.
+	codesign --force --options runtime --sign "$(SIGN)" --entitlements Resources/Widgets.entitlements $(WIDGETS)
 	codesign --force --options runtime --sign "$(SIGN)" --identifier $(HELPER_ID) $(CONTENTS)/MacOS/$(APP)Helper
 	codesign --force --options runtime --sign "$(SIGN)" $(BUNDLE)
 	@echo "Built $(BUNDLE) for $(ARCHS), signed with: $(SIGN)"
