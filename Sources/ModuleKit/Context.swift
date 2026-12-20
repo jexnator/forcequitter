@@ -31,8 +31,11 @@ public final class ModuleContext {
     public let directory: URL
 
     private struct Sample {
+        let id: Int
         let period: TimeInterval
         let note: String
+        /// Runs whether or not the module can be seen, for readings the menu bar shows.
+        let isConstant: Bool
         let work: @MainActor () -> Void
         var cancel: (@MainActor () -> Void)?
     }
@@ -51,10 +54,22 @@ public final class ModuleContext {
     }
 
     /// Repeats `work` while the module can be seen, and never otherwise. The only clock a module gets.
-    /// - Parameter note: Says what runs, in words the list of modules can show.
-    public func sample(every seconds: TimeInterval, _ note: String, _ work: @escaping @MainActor () -> Void) {
-        guard !isRevoked else { return }
-        samples.append(Sample(period: seconds, note: note, work: work, cancel: isWatched ? pulse.every(seconds, work) : nil))
+    /// - Parameters:
+    ///   - note: Says what runs, in words the list of modules can show.
+    ///   - always: Keeps it running while the module is out of sight. Only for what the user asked
+    ///     to see elsewhere, such as a reading in the menu bar; the pulse still rests while no
+    ///     display is on.
+    @discardableResult
+    public func sample(every seconds: TimeInterval, _ note: String, always: Bool = false, _ work: @escaping @MainActor () -> Void) -> Hold {
+        guard !isRevoked else { return Hold {} }
+        let id = nextID
+        nextID += 1
+        samples.append(Sample(id: id, period: seconds, note: note, isConstant: always, work: work,
+                              cancel: isWatched || always ? pulse.every(seconds, work) : nil))
+        return Hold { [weak self] in
+            guard let self, let index = samples.firstIndex(where: { $0.id == id }) else { return }
+            samples.remove(at: index).cancel?()
+        }
     }
 
     /// Enters something event-driven the module keeps alive (a kernel queue, an observer), so that
@@ -116,7 +131,7 @@ public final class ModuleContext {
     func watch(_ isWatched: Bool) {
         guard isWatched != self.isWatched else { return }
         self.isWatched = isWatched
-        for index in samples.indices {
+        for index in samples.indices where !samples[index].isConstant {
             samples[index].cancel?()
             samples[index].cancel = isWatched ? pulse.every(samples[index].period, samples[index].work) : nil
         }
@@ -126,6 +141,7 @@ public final class ModuleContext {
     func revoke() {
         watch(false)
         isRevoked = true
+        samples.forEach { $0.cancel?() }
         samples.removeAll()
         holds.values.forEach { $0.hold.release() }
     }

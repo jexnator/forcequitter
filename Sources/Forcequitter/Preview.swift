@@ -7,6 +7,7 @@ import ModuleKit
 import Observation
 import Processes
 import SwiftUI
+import Telemetry
 import Tools
 import UniformTypeIdentifiers
 
@@ -25,6 +26,11 @@ enum Preview {
         var scenes = ProcessesPreview.scenes.map { scene in (scene.name, shell([scene.manifest], root: scene.root)) }
         scenes += DisplaysPreview.scenes.map { scene in
             let shell = shell([ProcessesPreview.scenes[0].manifest, scene.manifest])
+            shell.open(scene.manifest.id)
+            return (scene.name, shell)
+        }
+        scenes += TelemetryPreview.scenes.map { scene in
+            let shell = shell([ProcessesPreview.scenes[0].manifest, scene.manifest, DisplaysPreview.scenes[0].manifest])
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }

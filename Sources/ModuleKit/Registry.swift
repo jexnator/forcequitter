@@ -100,6 +100,11 @@ public final class Registry {
         running.flatMap { live[$0.id]?.module.states ?? [] }
     }
 
+    /// What the modules want shown in the menu bar.
+    public var indicators: [Indicator] {
+        running.flatMap { live[$0.id]?.module.indicators ?? [] }
+    }
+
     /// The kill switch for Forcequitter itself: ends every running intervention.
     public func revertAll() {
         states.forEach { $0.end() }

@@ -112,3 +112,40 @@ public struct EmptyState: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+/// A rounded surface that groups what belongs together.
+public struct Card<Content: View>: View {
+    private let content: Content
+
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    public var body: some View {
+        content
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
+    }
+}
+
+/// A line through values between 0 and 1, oldest on the left.
+public struct Sparkline: Shape {
+    private let values: [Double]
+
+    public init(_ values: [Double]) {
+        self.values = values
+    }
+
+    public func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard values.count > 1 else { return path }
+        for (index, value) in values.enumerated() {
+            let point = CGPoint(x: rect.minX + rect.width * CGFloat(index) / CGFloat(values.count - 1),
+                                y: rect.maxY - rect.height * CGFloat(min(max(value, 0), 1)))
+            if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+        }
+        return path
+    }
+}

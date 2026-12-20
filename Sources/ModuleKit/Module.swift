@@ -157,6 +157,17 @@ public struct ActiveState: Identifiable {
     }
 }
 
+/// A reading for the menu bar, shown next to the mark: a few characters that are worth a glance.
+public struct Indicator: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let text: String
+
+    public init(id: String, text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
 /// The contract between a feature area and the shell.
 ///
 /// A module is created when it is switched on and released when it is switched off. In between it
@@ -185,6 +196,8 @@ public protocol ForcequitterModule: AnyObject {
     var prompt: String { get }
     var actions: [Action] { get }
     var states: [ActiveState] { get }
+    /// What the module wants shown in the menu bar right now. Empty unless the user asked for it.
+    var indicators: [Indicator] { get }
 
     /// The content between header and composer.
     func view() -> AnyView
@@ -216,6 +229,7 @@ public extension ForcequitterModule {
     var prompt: String { "Search" }
     var actions: [Action] { [] }
     var states: [ActiveState] { [] }
+    var indicators: [Indicator] { [] }
 
     func view() -> AnyView { AnyView(EmptyView()) }
     func commands(matching query: String) -> [Command] { [] }

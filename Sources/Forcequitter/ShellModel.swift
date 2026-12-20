@@ -116,6 +116,11 @@ final class ShellModel {
         registry.panel(isOpen: isOpen, isCovered: overlay != nil)
     }
 
+    /// No display is on, or one is on again. While none is, the clock of the modules rests.
+    func rest(_ isResting: Bool) {
+        pulse.isResting = isResting
+    }
+
     /// Brings a module on screen.
     func open(_ id: ModuleID) {
         overlay = nil

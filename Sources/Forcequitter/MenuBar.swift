@@ -30,6 +30,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         shell.close = { [weak self] in self?.close() }
         shell.registerShortcut = { [weak self] in self?.hotkey.set($0) ?? false }
         if let shortcut = shell.shortcut, !hotkey.set(shortcut) { shell.clearShortcut() }
+        // Nobody reads the menu bar while every display is off.
+        for (name, isResting) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.shell.rest(isResting) }
+            }
+        }
+        showIndicators()
         // A panel that was opened by starting the app again made the app active. It has to go when
         // the app stops being active, even if no other window takes the key status from it.
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -42,6 +49,20 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         button.action = #selector(clicked)
         // Like a real switch and like native menus, it acts when pressed, not when released.
         button.sendAction(on: [.leftMouseDown, .rightMouseUp])
+    }
+
+    /// Puts the readings the modules ask for to the left of the mark, and follows them as they change.
+    private func showIndicators() {
+        let text = withObservationTracking {
+            shell.registry.indicators.map(\.text).joined(separator: "  ")
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.showIndicators() }
+        }
+        guard let button = item.button, text != button.title.trimmingCharacters(in: .whitespaces) || text.isEmpty != (item.length == NSStatusItem.squareLength) else { return }
+        item.length = text.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        button.imagePosition = text.isEmpty ? .imageOnly : .imageRight
+        button.attributedTitle = NSAttributedString(string: text.isEmpty ? "" : text + " ",
+                                                    attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)])
     }
 
     @objc private func clicked() {

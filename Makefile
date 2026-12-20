@@ -53,10 +53,10 @@ test:
 test-system:
 	FORCEQUITTER_SYSTEM_TESTS=1 swift test
 
-## Also talks to the displays that are connected. Reads only; add FORCEQUITTER_HARDWARE_WRITES=1
+## Also talks to the displays that are connected and reads the sensors. Reads only; add FORCEQUITTER_HARDWARE_WRITES=1
 ## to let it dip the brightness for a moment and put it back
 test-hardware:
-	FORCEQUITTER_HARDWARE_TESTS=1 swift test --filter RealDisplayTests
+	FORCEQUITTER_HARDWARE_TESTS=1 swift test --filter "RealDisplayTests|RealSensorTests"
 
 ## Regenerate the app icon and the README screenshots from the real views
 assets:

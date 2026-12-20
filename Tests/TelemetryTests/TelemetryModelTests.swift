@@ -1,0 +1,202 @@
+import ForcequitterKit
+import Foundation
+import Hardware
+import Testing
+@testable import ModuleKit
+@testable import Telemetry
+@testable import TelemetryCore
+
+/// A machine whose readings and ports the test decides.
+private final class FakeMachine: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = Snapshot()
+    private var listening: [ListeningPort] = []
+    private var ended: [pid_t] = []
+    var refusesToEnd = false
+
+    var snapshot: Snapshot {
+        get { lock.withLock { current } }
+        set { lock.withLock { current = newValue } }
+    }
+
+    var ports: [ListeningPort] {
+        get { lock.withLock { listening } }
+        set { lock.withLock { listening = newValue } }
+    }
+
+    var endedPids: [pid_t] { lock.withLock { ended } }
+
+    var world: TelemetryModel.World {
+        .init(snapshot: { self.snapshot }, ports: { self.ports }, end: { pid in
+            self.lock.withLock {
+                guard !self.refusesToEnd else { return false }
+                self.ended.append(pid)
+                self.listening.removeAll { $0.pid == pid }
+                return true
+            }
+        })
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct TelemetryModelTests {
+    private let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
+    private let pulse = Pulse()
+
+    private func context() -> ModuleContext {
+        ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: pulse)
+    }
+
+    private func model(_ machine: FakeMachine, shown: Set<TelemetryModel.Reading> = [], isLive: Bool = false) -> TelemetryModel {
+        TelemetryModel(context: context(), world: machine.world, isLive: isLive, userName: "Ada", shown: shown)
+    }
+
+    private func reading(load: Double = 0.1, _ change: (inout Snapshot) -> Void = { _ in }) -> Snapshot {
+        var snapshot = Snapshot()
+        snapshot.cores = [load, load]
+        snapshot.memoryUsed = 8 << 30
+        snapshot.memoryTotal = 16 << 30
+        change(&snapshot)
+        return snapshot
+    }
+
+    private func settle(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func theHeadlinePutsTheWorstNewsFirst() {
+        let model = model(FakeMachine())
+        #expect(model.headline == Headline(title: "One moment, Ada.", detail: "Taking a first look at the machine."))
+        // Loads and rates need two looks.
+        model.take(reading())
+        #expect(!model.hasReadings)
+        model.take(reading { $0.temperatures = Temperatures(processor: 68.4); $0.fans = [Fan(speed: 0, minimum: 1200, maximum: 5779)] })
+        #expect(model.headline == Headline(title: "All calm, Ada.", detail: "Hottest core 68°. Fans are off."))
+
+        model.take(reading(load: 0.9) { $0.fans = [Fan(speed: 2412, minimum: 1200, maximum: 5779), Fan(speed: 1800, minimum: 1200, maximum: 6241)] })
+        #expect(model.headline == Headline(title: "Hard at work, Ada.", detail: "Fans at 2412 rpm."))
+        // A Mac without sensors or fans still has something true to say.
+        model.take(reading())
+        #expect(model.headline == Headline(title: "All calm, Ada.", detail: nil))
+
+        model.take(reading { $0.pressure = .warning; $0.swapUsed = 3 << 30 })
+        #expect(model.headline.title == "Memory is tight, Ada." && model.headline.isAlert && model.headline.detail == "3.0 GB are swapped out to disk.")
+        model.take(reading(load: 0.9) { $0.thermalState = .serious; $0.pressure = .critical })
+        #expect(model.headline.title == "Running hot, Ada." && model.headline.isAlert)
+    }
+
+    @Test func historiesFillWhileTheReadingsCome() {
+        let model = model(FakeMachine())
+        for load in [0.0, 0.2, 0.4, 0.8] { model.take(reading(load: load) { $0.graphics = load / 2; $0.received = load * 1000 }) }
+        // The first look counts for nothing: there was nothing to measure against.
+        #expect(model.load.values == [0.2, 0.4, 0.8] && model.graphics.values == [0.1, 0.2, 0.4] && model.traffic.values == [200, 400, 800])
+        #expect(model.now.load == 0.8)
+    }
+
+    @Test func theClockTicksOnScreenAndBeyondOnlyForTheMenuBar() async {
+        let machine = FakeMachine(), context = context()
+        let model = TelemetryModel(context: context, world: machine.world, isLive: true, userName: "Ada")
+        model.start()
+        // Switched on, nothing in the menu bar, panel closed: nothing runs.
+        #expect(!pulse.isRunning && context.notes.isEmpty && model.indicators.isEmpty)
+
+        context.watch(true)
+        model.attention(true)
+        #expect(pulse.period == 2 && context.notes == ["Reads the machine every 2 s"])
+        context.watch(false)
+        model.attention(false)
+        #expect(!pulse.isRunning)
+
+        // A reading goes into the menu bar: now the clock runs with the panel closed, and says why.
+        model.setShown(.processor, true)
+        #expect(pulse.isRunning && context.notes == ["Reads the machine every 2 s for the menu bar"])
+        machine.snapshot = reading(load: 0.07)
+        pulse.beat()
+        pulse.beat()
+        await settle { model.hasReadings }
+        #expect(model.indicators == [Indicator(id: "telemetry.processor", text: "\u{2007}\u{2007}7%")])
+        // While no display is on, nobody reads it, and nothing is read.
+        pulse.isResting = true
+        #expect(!pulse.isRunning && pulse.hasSubscribers)
+        pulse.isResting = false
+        #expect(pulse.isRunning)
+
+        // The choice is remembered, and taking the last reading out stops the clock again.
+        #expect(Store<TelemetryModel.Settings>(file: directory.appending(path: "telemetry.json")).load()?.shown == [.processor])
+        model.setShown(.processor, false)
+        #expect(!pulse.isRunning && context.notes.isEmpty)
+        context.revoke()
+        #expect(context.isClear)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    @Test func readingsForTheMenuBarKeepTheirWidth() {
+        let model = model(FakeMachine(), shown: [.processor, .memory, .heat, .network])
+        model.take(reading())
+        model.take(reading(load: 1) { $0.memoryUsed = 19_756_849_561; $0.temperatures = Temperatures(processor: 101.4); $0.received = 1_258_291 })
+        #expect(model.indicators.map(\.text) == ["100%", "18.4G", "101°", "↓1.2M"])
+        model.take(reading(load: 0.04) { $0.memoryUsed = 9 << 30; $0.temperatures = Temperatures(processor: 38); $0.received = 84_000 })
+        #expect(model.indicators.map(\.text) == ["\u{2007}\u{2007}4%", "\u{2007}9.0G", "\u{2007}38°", "↓\u{2007}82K"])
+        // A Mac that hands out no temperature has no such reading, instead of a made-up one.
+        model.take(reading())
+        #expect(model.indicators.map(\.id) == ["telemetry.processor", "telemetry.memory", "telemetry.network"])
+    }
+
+    @Test func portsAreListedSearchedAndEnded() async {
+        let machine = FakeMachine()
+        machine.ports = [ListeningPort(port: 3000, pid: 10, path: "/opt/homebrew/bin/node", isLocal: true),
+                         ListeningPort(port: 5432, pid: 11, path: "/opt/homebrew/bin/postgres", isLocal: true),
+                         ListeningPort(port: 8080, pid: 12, path: "/usr/bin/python3", isLocal: false)]
+        let model = model(machine)
+        model.area = .ports
+        await settle { model.ports.count == 3 }
+        #expect(model.headline.title == "3 ports are open." && model.isSearchable && model.prompt == "Search ports")
+        model.query = "80"
+        #expect(model.visiblePorts.map(\.port) == [8080])
+        model.query = "NODE"
+        #expect(model.visiblePorts.map(\.port) == [3000])
+        model.query = ""
+
+        model.end(machine.ports[0])
+        await settle { model.ports.count == 2 }
+        #expect(machine.endedPids == [10] && model.headline == Headline(title: "Port 3000 is free.", detail: "node was ended."))
+        machine.refusesToEnd = true
+        model.end(machine.ports[0])
+        await settle { model.headline.isAlert }
+        #expect(model.headline.title == "postgres holds on to port 5432." && model.ports.count == 2)
+        // The overview has nothing to search; typing there goes to the palette.
+        model.area = .overview
+        #expect(!model.isSearchable)
+    }
+
+    @Test func thePaletteEndsAListenerByItsPort() async throws {
+        #expect(TelemetryModel.port(in: "port 3000") == 3000 && TelemetryModel.port(in: ":8080") == 8080 && TelemetryModel.port(in: " Port 22 ") == 22)
+        for query in ["3000", "port", "port 99999", "port x", ":", "report 3000", "port 30 00"] {
+            #expect(TelemetryModel.port(in: query) == nil, "\(query)")
+        }
+        let machine = FakeMachine()
+        machine.ports = [ListeningPort(port: 3000, pid: 10, path: "/opt/homebrew/bin/node", isLocal: true)]
+        let model = model(machine)
+        model.area = .ports
+        await settle { !model.ports.isEmpty }
+        let answer = try #require(model.commands(matching: ":3000").first)
+        #expect(answer.isAnswer && answer.title == "End node on port 3000")
+        answer.run()
+        await settle { model.ports.isEmpty }
+        #expect(machine.endedPids == [10])
+        // A port nobody listens on is nobody's to end.
+        #expect(!model.commands(matching: "port 4000").contains { $0.isAnswer })
+
+        try #require(model.commands(matching: "").first { $0.title == "Show heat in the menu bar" }).run()
+        #expect(model.shown == [.heat] && model.commands(matching: "").contains { $0.title == "Take heat out of the menu bar" })
+    }
+
+    @Test func numbersAreWrittenTheWayTheyAreRead() {
+        #expect(Format.percent(0.214) == "21 %" && Format.degrees(67.6) == "68°")
+        #expect(Format.size(0) == "0 B" && Format.size(999) == "999 B" && Format.size(86_016) == "84 KB")
+        #expect(Format.size(1_258_291) == "1.2 MB" && Format.size(19_756_849_561) == "18.4 GB" && Format.size(150 * 1_048_576) == "150 MB")
+        #expect(Format.rate(1_258_291) == "1.2 MB/s")
+        #expect(Format.padded("7", to: 3) == "\u{2007}\u{2007}7" && Format.padded("1234", to: 3) == "1234")
+    }
+}

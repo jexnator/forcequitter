@@ -39,6 +39,38 @@ import Testing
         #expect(slow == 2)
     }
 
+    @Test func aClockForTheMenuBarRunsOutOfSightAndRestsWithTheDisplays() {
+        let context = context()
+        var seen = 0, always = 0
+        context.sample(every: 2, "Reads while on screen") { seen += 1 }
+        let constant = context.sample(every: 4, "Reads for the menu bar", always: true) { always += 1 }
+        // Out of sight, only what the user asked to see elsewhere runs.
+        #expect(pulse.period == 4 && context.notes == ["Reads for the menu bar"])
+        pulse.beat()
+        #expect(seen == 0 && always == 1)
+
+        context.watch(true)
+        #expect(pulse.period == 2 && context.notes == ["Reads while on screen", "Reads for the menu bar"])
+        context.watch(false)
+        #expect(pulse.period == 4)
+
+        // No display is on: nothing is read. The subscriptions wait and pick up again.
+        pulse.isResting = true
+        #expect(!pulse.isRunning && pulse.hasSubscribers)
+        pulse.beat()
+        #expect(always == 1)
+        pulse.isResting = false
+        #expect(pulse.period == 4)
+
+        // Given back early, or taken with everything else when the module is switched off.
+        constant.release()
+        #expect(!pulse.isRunning && context.notes.isEmpty)
+        context.sample(every: 1, "Reads for the menu bar", always: true) {}
+        #expect(pulse.isRunning)
+        context.revoke()
+        #expect(!pulse.isRunning && !pulse.hasSubscribers && context.isClear)
+    }
+
     @Test func delayedWorkRunsOnceAndNeverAfterTheModuleIsGone() async {
         let context = context()
         var fired = 0

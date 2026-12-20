@@ -2,6 +2,7 @@ import Displays
 import Launcher
 import ModuleKit
 import Processes
+import Telemetry
 import Tools
 
 /// Every module the app ships, in the order of the dock. This is the only place that knows them
@@ -9,6 +10,7 @@ import Tools
 enum Roster {
     static let modules: [ModuleManifest] = [
         ProcessesModule.manifest,
+        TelemetryModule.manifest,
         DisplaysModule.manifest,
         ToolsModule.manifest,
         LauncherModule.manifest,

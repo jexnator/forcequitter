@@ -20,6 +20,12 @@ public final class Pulse {
     // Only ever cancelled from deinit outside the main actor, which a dispatch source allows.
     private nonisolated(unsafe) var timer: DispatchSourceTimer?
 
+    /// Set while no display is on: nobody can see a reading then, so none is taken.
+    /// Subscriptions stay and pick up where they left off.
+    public var isResting = false {
+        didSet { if isResting != oldValue { retune() } }
+    }
+
     public init() {}
 
     deinit {
@@ -27,6 +33,8 @@ public final class Pulse {
     }
 
     public var isRunning: Bool { period != nil }
+    /// True if anything is subscribed, running or resting.
+    public var hasSubscribers: Bool { !subscribers.isEmpty }
 
     /// Calls `work` every `seconds` until the returned closure is called.
     public func every(_ seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
@@ -41,7 +49,7 @@ public final class Pulse {
     }
 
     private func retune() {
-        let shortest = subscribers.values.map(\.period).min()
+        let shortest = isResting ? nil : subscribers.values.map(\.period).min()
         guard shortest != period else { return }
         timer?.cancel()
         timer = nil
