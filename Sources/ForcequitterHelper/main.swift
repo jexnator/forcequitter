@@ -33,9 +33,11 @@ enum Helper {
         let sensors = SystemSensors()
         let fans = FanKeeper(bus: sensors, queue: queue)
         let battery = BatteryKeeper(drain: sensors.map { Drain(bus: $0) }, queue: queue)
+        let fence = FenceKeeper(queue: queue)
         queue.sync {
             fans.recover()
             battery.recover()
+            fence.recover()
         }
 
         var router = Router()
@@ -45,7 +47,7 @@ enum Helper {
         router.serve(FansCall.self) { fans.answer($0, from: $1) }
         router.serve(BatteryCall.self) { battery.answer($0, from: $1) }
         router.serve(LockdownCall.self) { $0.perform() }
-        router.serve(RadarCall.self) { $0.perform() }
+        router.serve(RadarCall.self) { fence.answer($0, from: $1) }
         let served = router.namespaces + [Hello.namespace]
         router.serve(Hello.self) { _ in Hello.Reply(version: Wire.version, user: getuid(), namespaces: served) }
         let routes = router

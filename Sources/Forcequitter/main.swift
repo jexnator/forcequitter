@@ -192,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Thread.sleep(forTimeInterval: 0.8)
         lines.append("Neighbours read from the kernel by the app itself: \(Neighbors.table().count).")
         lines.append("Neighbours read through the arp tool: \(Neighbors.parse(Tool.run("/usr/sbin/arp", ["-an"]) ?? "").count).")
-        let viaHelper = (try? RootAccess.send(RadarCall.neighbors).get()) ?? []
+        let viaHelper = (try? RootAccess.send(RadarCall.neighbors).get())?.neighbors ?? []
         lines.append("Neighbours read by the root helper: \(viaHelper.count).")
         var world = Radar.World()
         world.helper = { viaHelper }

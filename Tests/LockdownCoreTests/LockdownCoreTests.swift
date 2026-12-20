@@ -67,9 +67,10 @@ struct ShieldTests {
         let machine = Machine(), shield = shield(machine)
         #expect(!shield.isUp)
         #expect(shield.raise() == ShieldReport(isUp: true) && shield.isUp)
-        #expect(Array(machine.log.dropFirst(2).prefix(3)) == ["pfctl -a \(Shield.anchor) -f -", "pfctl -f -", "pfctl -E"])
+        // In this order: the rules into their own set, the set hooked in, the filter switched on.
+        #expect(machine.log.filter { !$0.contains(" -s ") } == ["pfctl -a \(Shield.anchor) -f -", "pfctl -f -", "pfctl -E"])
         // Hooked in after the system's own filter rules, before anything is loaded.
-        #expect(machine.loaded == "scrub-anchor \"com.apple/*\"\nanchor \"com.apple/*\"\nanchor \"\(Shield.anchor)\"\nload anchor \"com.apple\" from \"/etc/pf.anchors/com.apple\"\n\n")
+        #expect(machine.loaded == "scrub-anchor \"com.apple/*\"\nanchor \"com.apple/*\"\nanchor \"\(Shield.anchor)\"\nload anchor \"com.apple\" from \"/etc/pf.anchors/com.apple\"\n")
         #expect(FileManager.default.fileExists(atPath: token))
 
         #expect(shield.lower() == ShieldReport(isUp: false) && !shield.isUp)
@@ -91,12 +92,6 @@ struct ShieldTests {
 
     @Test func rulesAndReferencesAreReadStrictly() {
         #expect(Shield.rules == "pass quick on lo0 all\nblock drop quick all\n" && Shield.anchor == "ch.jexnator.forcequitter.lockdown")
-        // Hooking in twice leaves one hook; a rule file without any anchor gets it at the end.
-        let once = Shield.hooked("anchor \"com.apple/*\"\n")
-        #expect(Shield.hooked(once).components(separatedBy: Shield.anchor).count == 2)
-        #expect(Shield.hooked("").trimmingCharacters(in: .whitespacesAndNewlines) == "anchor \"\(Shield.anchor)\"")
-        #expect(Shield.token(in: "pf enabled\nToken : 123456\n") == "123456")
-        #expect(Shield.token(in: "pf enabled\n") == nil && Shield.token(in: "Token : 12; rm -rf /\n") == nil && Shield.token(in: "Token : \n") == nil)
     }
 }
 

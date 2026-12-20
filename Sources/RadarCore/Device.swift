@@ -100,8 +100,20 @@ public struct Device: Identifiable, Equatable, Sendable {
     public var kind: DeviceKind
     /// Never seen on this Mac before this look.
     public var isNew = false
+    /// The interface this Mac reaches it through, e.g. "en0".
+    public var interface = ""
+    /// How long it took to answer when asked whether it is there, in seconds. Nil if it kept
+    /// silent, as phones and well-shut computers do.
+    public var latency: TimeInterval?
+    /// The name the user gave it.
+    public var label: String?
+    /// When this Mac saw it for the first time.
+    public var firstSeen: Date?
+    /// The user shut it out of this Mac.
+    public var isBarred = false
 
-    public init(mac: String, ip: String, name: String? = nil, vendor: String? = nil, announcement: String? = nil, kind: DeviceKind = .unknown, isNew: Bool = false) {
+    public init(mac: String, ip: String, name: String? = nil, vendor: String? = nil, announcement: String? = nil, kind: DeviceKind = .unknown, isNew: Bool = false,
+                interface: String = "", latency: TimeInterval? = nil) {
         self.mac = mac
         self.ip = ip
         self.name = name
@@ -109,12 +121,17 @@ public struct Device: Identifiable, Equatable, Sendable {
         self.announcement = announcement
         self.kind = kind
         self.isNew = isNew
+        self.interface = interface
+        self.latency = latency
     }
 
-    /// What to call it: its own name, else its maker, else what it is.
+    /// What to call it: the user's name for it, else its own, else its maker, else what it is.
     public var title: String {
-        name ?? vendor.map { "\($0) device" } ?? kind.title
+        label ?? name ?? vendor.map { "\($0) device" } ?? kind.title
     }
+
+    /// Whether shutting it out makes sense: not this Mac, and not the way to everything else.
+    public var canBeBarred: Bool { kind != .thisMac && kind != .router }
 }
 
 /// Who built a device, looked up in a list of makers that is already on this Mac: the one that
@@ -151,23 +168,47 @@ public enum Vendors {
     }
 }
 
-/// The devices this Mac has seen before, so that a new one stands out.
+/// What this Mac knows about the devices it has seen: since when, what the user calls them, and
+/// which ones the user shut out. All of it by hardware address, which is what a device keeps.
 public struct Acquaintances: Codable, Equatable, Sendable {
     /// When each hardware address was first seen.
     public var firstSeen: [String: Date] = [:]
+    /// The names the user gave. Missing in files written before there were any.
+    public var labels: [String: String]?
+    /// The devices the user shut out of this Mac.
+    public var barred: [String]?
 
     public init() {}
 
-    /// Marks the devices that were never seen before and remembers them. On the very first look
-    /// everything would be new, which says nothing, so nothing is marked.
+    /// Marks the devices that were never seen before and remembers them, and hands every device
+    /// what is known about it. On the very first look everything would be new, which says
+    /// nothing, so nothing is marked.
     public mutating func meet(_ devices: [Device], at date: Date) -> [Device] {
         let isFirstLook = firstSeen.isEmpty
         return devices.map { device in
             var device = device
             device.isNew = !isFirstLook && firstSeen[device.mac] == nil && device.kind != .thisMac
             if firstSeen[device.mac] == nil { firstSeen[device.mac] = date }
+            device.firstSeen = firstSeen[device.mac]
+            device.label = labels?[device.mac]
+            device.isBarred = device.canBeBarred && barred?.contains(device.mac) == true
             return device
         }
+    }
+
+    /// Gives a device a name of the user's own. An empty one takes it away again.
+    public mutating func name(_ mac: String, _ label: String) {
+        let label = String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        var labels = self.labels ?? [:]
+        labels[mac] = label.isEmpty ? nil : label
+        self.labels = labels.isEmpty ? nil : labels
+    }
+
+    /// Shuts a device out, or lets it in again.
+    public mutating func bar(_ mac: String, _ isBarred: Bool) {
+        var barred = (self.barred ?? []).filter { $0 != mac }
+        if isBarred { barred.append(mac) }
+        self.barred = barred.isEmpty ? nil : barred
     }
 }
 
@@ -194,6 +235,8 @@ public enum Radar {
         public var wait: @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
         public var neighbors: @Sendable () -> [Neighbor] = { Neighbors.current() }
         public var names: @Sendable ([String]) -> [String: String] = { Probes.names(of: $0) }
+        /// How long each address takes to answer, in seconds; an address that keeps silent is left out.
+        public var echo: @Sendable ([String]) -> [String: TimeInterval] = { Echo.times(to: $0) }
         public var announcements: @Sendable () -> [String: String] = { Probes.announcements() }
         public var vendors: @Sendable ([String]) -> [String: String] = { Vendors.lookup($0) }
         /// Makes macOS put its question about the local network to the user.
@@ -233,31 +276,21 @@ public enum Radar {
         }
         let neighbors = table.filter { $0.interface == link.interface }
         let names = world.names(neighbors.map(\.ip))
+        // Asked last, when every device has just been spoken to: the answer then says how far
+        // away it is, not how long it took this Mac to find it.
+        let times = world.echo(neighbors.filter { !$0.isOwn && $0.ip != link.address }.map(\.ip))
         let vendors = world.vendors(neighbors.filter { !$0.hasPrivateAddress }.map(\.mac))
         var seen = Set<String>()
         return .devices(neighbors.filter { seen.insert($0.mac).inserted }.map { neighbor in
             let isGateway = neighbor.ip == link.gateway, isOwn = neighbor.isOwn || neighbor.ip == link.address
             let name = names[neighbor.ip], vendor = vendors[neighbor.mac], announcement = announcements[neighbor.ip]
             return Device(mac: neighbor.mac, ip: neighbor.ip, name: name, vendor: vendor, announcement: announcement,
-                          kind: DeviceKind.guess(from: [name, vendor, announcement], isGateway: isGateway, isOwn: isOwn, hasPrivateAddress: neighbor.hasPrivateAddress))
+                          kind: DeviceKind.guess(from: [name, vendor, announcement], isGateway: isGateway, isOwn: isOwn, hasPrivateAddress: neighbor.hasPrivateAddress),
+                          interface: neighbor.interface, latency: isOwn ? 0 : times[neighbor.ip])
         }
         .sorted { lhs, rhs in
             let order: (Device) -> Int = { $0.kind == .router ? 0 : $0.kind == .thisMac ? 1 : 2 }
             return (order(lhs), Link.number(lhs.ip) ?? 0) < (order(rhs), Link.number(rhs.ip) ?? 0)
         })
-    }
-}
-
-/// What the app may ask of the root helper for Radar: the neighbour table, and nothing else. The
-/// app only asks once the user has opened the local network to it.
-public enum RadarCall: HelperCall, Equatable {
-    case neighbors
-
-    public typealias Reply = [Neighbor]
-    public static let namespace = "radar"
-
-    /// Carries the call out. Runs inside the helper, as root.
-    public func perform() -> [Neighbor] {
-        Array(Neighbors.table().prefix(2048))
     }
 }

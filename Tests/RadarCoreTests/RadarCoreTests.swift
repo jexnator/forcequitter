@@ -1,5 +1,7 @@
 import Foundation
+import ForcequitterKit
 import Testing
+import TestSupport
 @testable import RadarCore
 
 struct NeighborTests {
@@ -13,6 +15,23 @@ struct NeighborTests {
     ? (192.168.64.3) at 52:54:0:12:34:56 on bridge100 ifscope [bridge]
     nonsense line
     """
+
+    private let others = """
+    Neighbor                                Linklayer Address  Netif Expire    St Flgs Prbs
+    fe80::1c2d:3eff:fe4f:5a6b%en0           44:df:65:1:2:3       en0 23h59m58s S  R
+    2a02:1210:1234:5600:8c2:1ff:fe00:9      28:24:ff:0:0:9       en0 23h58m12s S
+    fe80::aede:48ff:fe00:1122%en5           ae:de:48:0:11:22     en5 permanent R
+    ff02::fb%en0                            33:33:0:0:0:fb       en0 permanent R
+    fe80::9%en0                             (incomplete)         en0 expired   N
+    nonsense
+    """
+
+    @Test func theNewerAddressesOfADeviceAreReadTheSameWay() {
+        let neighbors = Neighbors.parseOthers(others)
+        #expect(neighbors.map(\.ip) == ["fe80::1c2d:3eff:fe4f:5a6b", "2a02:1210:1234:5600:8c2:1ff:fe00:9", "fe80::aede:48ff:fe00:1122"])
+        #expect(neighbors.map(\.mac) == ["44:df:65:01:02:03", "28:24:ff:00:00:09", "ae:de:48:00:11:22"] && neighbors.map(\.interface) == ["en0", "en0", "en5"])
+        #expect(neighbors.map(\.isOwn) == [false, false, true] && Neighbors.parseOthers("").isEmpty)
+    }
 
     @Test func theNeighbourTableIsReadAndOnlySingleDevicesCount() {
         let neighbors = Neighbors.parse(table)
@@ -117,6 +136,166 @@ struct DeviceTests {
         #expect(known.meet([router, guest], at: day.addingTimeInterval(7200)).allSatisfy { !$0.isNew })
         #expect(known.firstSeen[router.mac] == day, "the first time stays the first time")
     }
+
+    @Test func aDeviceKeepsTheNameItWasGivenAndStaysShutOut() throws {
+        var known = Acquaintances()
+        let router = Device(mac: "44:df:65:01:02:03", ip: "10.0.0.1", name: "gateway", kind: .router), tv = Device(mac: "28:24:ff:00:00:09", ip: "10.0.0.56", vendor: "Sony")
+        let day = Date(timeIntervalSince1970: 1_797_768_612)
+        #expect(known.meet([router, tv], at: day).map(\.title) == ["gateway", "Sony device"])
+        known.name(tv.mac, "  Living room TV  ")
+        known.bar(tv.mac, true)
+        known.bar(router.mac, true)
+        let met = known.meet([router, tv], at: day.addingTimeInterval(60))
+        #expect(met[1].title == "Living room TV" && met[1].label == "Living room TV" && met[1].isBarred && met[1].firstSeen == day)
+        #expect(!met[0].isBarred, "the way to everything else is never shut out, whatever the file says")
+        // It all survives being written down and read again, also under another address.
+        let again = try JSONDecoder().decode(Acquaintances.self, from: JSONEncoder().encode(known))
+        var copy = again
+        #expect(copy.meet([Device(mac: tv.mac, ip: "10.0.0.99")], at: day)[0].title == "Living room TV")
+        // An empty name takes the name away; letting a device in takes it off the list.
+        known.name(tv.mac, " ")
+        known.bar(tv.mac, false)
+        known.bar(router.mac, false)
+        #expect(known.labels == nil && known.barred == nil)
+        // A file from before there were names is read as it is.
+        let old = try JSONDecoder().decode(Acquaintances.self, from: Data(#"{"firstSeen":{"28:24:ff:00:00:09":788918400}}"#.utf8))
+        #expect(old.firstSeen.count == 1 && old.labels == nil && old.barred == nil)
+        // A name is cut at a length that still fits a row.
+        known.name(tv.mac, String(repeating: "x", count: 90))
+        #expect(known.labels?[tv.mac]?.count == 40)
+    }
+}
+
+struct EchoTests {
+    @Test func theQuestionIsWellFormedAndAnAnswerIsToldFromEverythingElse() {
+        let question = Echo.question(identifier: 0x1234, sequence: 7)
+        #expect(question.prefix(2) == [8, 0] && question[4...7] == [0x12, 0x34, 0, 7] && question.count == 20)
+        // A packet whose checksum is right sums up to nothing.
+        #expect(Echo.checksum(question) == 0 && Echo.checksum([8, 0, 0, 0, 0x12, 0x34, 0, 7]) == 0xE5C4)
+        #expect(Echo.checksum([0xFF]) == 0x00FF, "an odd byte at the end counts as the upper half of a word")
+        // With the header of the network layer in front, as macOS hands it over, and without.
+        let header = [UInt8](repeating: 0, count: 20).enumerated().map { $0.offset == 0 ? UInt8(0x45) : $0.element }
+        #expect(Echo.isAnswer((header + [0, 0, 0, 0, 0x12, 0x34, 0, 7])[...]) && Echo.isAnswer([0, 0, 0, 0, 0x12, 0x34, 0, 7][...]))
+        // A question, an error, or something cut short is no answer.
+        #expect(!Echo.isAnswer((header + [8, 0, 0, 0, 0x12, 0x34, 0, 7])[...]) && !Echo.isAnswer((header + [3, 1, 0, 0, 0, 0, 0, 0])[...]))
+        #expect(!Echo.isAnswer((header + [0, 0, 0])[...]) && !Echo.isAnswer([][...]))
+    }
+
+    @Test func thisMacAnswersItselfAndNonsenseIsNotAsked() {
+        let times = Echo.times(to: ["127.0.0.1"], rounds: 2, waiting: 0.5)
+        #expect((times["127.0.0.1"] ?? 9) < 0.25, "\(times)")
+        // Nothing to ask means nothing to wait for.
+        let start = Date()
+        #expect(Echo.times(to: []).isEmpty && Echo.times(to: ["not an address", "999.1.1.1", "; rm -rf /"]).isEmpty)
+        #expect(Date().timeIntervalSince(start) < 0.3)
+    }
+}
+
+struct ServiceTests {
+    @Test func aCloserLookFindsTheDoorsThatAreOpen() throws {
+        // A door of our own on this Mac, on a number the system picks, and one that is shut.
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(listener) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, length) == 0 && listen(listener, 4) == 0 && getsockname(listener, $0, &length) == 0 }
+        }
+        try #require(bound)
+        let open = Service(port: UInt16(bigEndian: address.sin_port), title: "Ours", scheme: "http"), shut = Service(port: 1, title: "Shut", scheme: nil)
+        #expect(Services.offered(by: "127.0.0.1", among: [shut, open], waiting: 0.5) == [open])
+        // An address that is none is not asked at all.
+        #expect(Services.offered(by: "not an address").isEmpty)
+    }
+
+    @Test func aServiceSaysHowItIsOpened() throws {
+        let web = try #require(Service.known.first { $0.port == 80 }), second = try #require(Service.known.first { $0.port == 8080 })
+        #expect(web.address(on: "10.0.0.7")?.absoluteString == "http://10.0.0.7" && second.address(on: "10.0.0.7")?.absoluteString == "http://10.0.0.7:8080")
+        #expect(Service.known.first { $0.port == 445 }?.address(on: "10.0.0.7")?.absoluteString == "smb://10.0.0.7")
+        #expect(Service.known.first { $0.port == 631 }?.address(on: "10.0.0.7") == nil, "printing is nothing to open")
+        // No door is on the list twice.
+        #expect(Set(Service.known.map(\.port)).count == Service.known.count)
+    }
+}
+
+@Suite(.serialized)
+struct FenceTests {
+    private let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    init() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    private func fence(_ machine: FakeFilter) -> Fence {
+        Fence(filter: PacketFilter(.radar, run: machine.run, base: { FakeFilter.base }, directory: directory))
+    }
+
+    @Test func onlySingleAddressesOfDevicesEverReachTheFilter() {
+        #expect(Barred(address: "10.0.0.56", interface: "en0").checked?.address == "10.0.0.56")
+        // Written anew from the number: what goes on is this Mac's own spelling.
+        #expect(Barred(address: "FE80::1C2D:3EFF:FE4F:5A6B%en0", interface: "en0").checked.map { "\($0.address) \($0.family)" } == "fe80::1c2d:3eff:fe4f:5a6b inet6")
+        #expect(Barred(address: "010.0.0.56", interface: "en0").checked?.address == "10.0.0.56")
+        for nonsense in ["10.0.0.0/8", "10.0.0.56; pass all", "any", "", "224.0.0.251", "127.0.0.1", "0.0.0.0", "ff02::fb", "::", "::1 }", "fe80::1%en1", "10.0.0.56\npass all"] {
+            #expect(Barred(address: nonsense, interface: "en0").checked == nil, "\(nonsense)")
+        }
+        for nonsense in ["", "en0; pass all", "0en", "en", "EN0", "en0 ", "averyveryverylonginterface0", "en0\n"] {
+            #expect(Barred(address: "10.0.0.56", interface: nonsense).checked == nil, "\(nonsense)")
+        }
+        // One entry that is not what it has to be, and there are no rules at all.
+        #expect(Fence.rules(for: [Barred(address: "10.0.0.56", interface: "en0"), Barred(address: "10.0.0.57; pass all", interface: "en0")]) == nil)
+        #expect(Fence.rules(for: []) == nil && Fence.rules(for: (1...65).map { Barred(address: "10.0.1.\($0)", interface: "en0") }) == nil)
+        // What this Mac starts gets out and its answers come back; everything else from the device is dropped.
+        #expect(Fence.rules(for: [Barred(address: "10.0.0.56", interface: "en0"), Barred(address: "fe80::1", interface: "en0")]) == """
+        pass out quick on en0 inet from any to 10.0.0.56 keep state
+        block drop in quick on en0 inet from 10.0.0.56 to any
+        pass out quick on en0 inet6 from any to fe80::1 keep state
+        block drop in quick on en0 inet6 from fe80::1 to any
+
+        """)
+    }
+
+    @Test func theFenceStandsForAsLongAsTheAppThatAskedForItIsThere() {
+        let machine = FakeFilter(), queue = DispatchQueue(label: "fence.test")
+        let keeper = FenceKeeper(fence: fence(machine), queue: queue, directory: directory) {
+            ([Neighbor(ip: "10.0.0.56", mac: "28:24:ff:00:00:09", interface: "en0")], [Neighbor(ip: "fe80::1", mac: "28:24:ff:00:00:09", interface: "en0")])
+        }
+        let app = Peer()
+        // The table is handed over as it is, both kinds of address.
+        let table = keeper.answer(.neighbors, from: app)
+        #expect(table?.neighbors.map(\.ip) == ["10.0.0.56"] && table?.others.map(\.ip) == ["fe80::1"] && table?.isFenced == false)
+
+        let tv = [Barred(address: "10.0.0.56", interface: "en0"), Barred(address: "fe80::1", interface: "en0")]
+        #expect(keeper.answer(.fence(tv), from: app) == RadarReply(isFenced: true) && machine.isEnabled && machine.rules(in: .radar).contains("from 10.0.0.56 to any"))
+        #expect(Lease.active == 1 && keeper.answer(.neighbors, from: app)?.isFenced == true)
+        // Another set replaces the first; nothing of the old one stays.
+        #expect(keeper.answer(.fence([Barred(address: "10.0.0.9", interface: "en0")]), from: app)?.isFenced == true)
+        #expect(!machine.rules(in: .radar).contains("10.0.0.56") && machine.rules(in: .radar).contains("10.0.0.9") && Lease.active == 1)
+        // What is not an address is refused, and the fence does not stay half up.
+        #expect(keeper.answer(.fence([Barred(address: "10.0.0.9; pass all", interface: "en0")]), from: app) == RadarReply(isFenced: false, didWork: false))
+        #expect(machine.rules(in: .radar).isEmpty && !machine.isEnabled && Lease.active == 0)
+        #expect(keeper.answer(.fence((1...65).map { Barred(address: "10.0.1.\($0)", interface: "en0") }), from: app) == nil)
+
+        // The app quits or crashes: the fence comes down with the connection.
+        #expect(keeper.answer(.fence(tv), from: app)?.isFenced == true && machine.isEnabled)
+        app.end()
+        #expect(machine.rules(in: .radar).isEmpty && !machine.isEnabled && machine.loaded == FakeFilter.base && Lease.active == 0)
+        // No address lifts it, and lifting what is not there is harmless.
+        let next = Peer()
+        #expect(keeper.answer(.fence(tv), from: next)?.isFenced == true)
+        #expect(keeper.answer(.fence([]), from: next) == RadarReply(isFenced: false) && !machine.isEnabled)
+        #expect(keeper.answer(.fence([]), from: next) == RadarReply(isFenced: false))
+        // A helper that died while the fence stood finds it at its next start and takes it down.
+        #expect(keeper.answer(.fence(tv), from: next)?.isFenced == true)
+        let reborn = FenceKeeper(fence: fence(machine), queue: queue, directory: directory) { ([], []) }
+        reborn.recover()
+        #expect(machine.rules(in: .radar).isEmpty && !machine.isEnabled)
+        next.end()
+        // Nothing else can be asked for under this name.
+        #expect((try? JSONDecoder().decode(RadarCall.self, from: Data(#"{"shell":{"_0":"pfctl -d"}}"#.utf8))) == nil)
+    }
 }
 
 struct RadarTests {
@@ -138,6 +317,8 @@ struct RadarTests {
         world.vendors = { macs in Dictionary(uniqueKeysWithValues: macs.filter { $0.hasPrefix("44") }.map { ($0, "Router Works") }) }
         world.ask = { _ in }
         world.isOpen = { _ in true }
+        // The router answers quickly, the speaker slowly, the phone not at all.
+        world.echo = { ips in ["10.0.0.1": 0.0021, "10.0.0.56": 0.048, "10.0.0.20": 9].filter { ips.contains($0.key) } }
         return (world, { log.knocks })
     }
 
@@ -154,6 +335,10 @@ struct RadarTests {
         #expect(devices[0].vendor == "Router Works" && devices[3].name == "kitchen" && devices[3].announcement == "Linux UPnP/1.0 Sonos/80.1")
         // A made-up address has no maker to look up.
         #expect(devices[2].vendor == nil)
+        // How long each took to answer; this Mac is not asked, and a device that keeps silent has no time.
+        #expect(devices.map(\.latency) == [0.0021, 0, nil, 0.048] && devices.allSatisfy { $0.interface == "en0" })
+        // Everything can be shut out but this Mac and the way to everything else.
+        #expect(devices.map(\.canBeBarred) == [false, false, true, true])
     }
 
     @Test func withoutANetworkOrWithoutPermissionThereIsNothingToShow() {

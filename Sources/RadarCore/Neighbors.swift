@@ -98,6 +98,26 @@ public enum Neighbors {
         }
     }
 
+    /// The neighbours by their newer kind of address, as the tool macOS ships for it lists them.
+    /// A device has such addresses next to its old one, and can be reached by either.
+    public static func others() -> [Neighbor] {
+        parseOthers(Tool.run("/usr/sbin/ndp", ["-an"]) ?? "")
+    }
+
+    /// Reads the lines of `ndp -an`: "fe80::1%en0  44:df:65:1:2:3  en0 23h59m58s S R".
+    static func parseOthers(_ text: String) -> [Neighbor] {
+        text.split(separator: "\n").compactMap { line in
+            let words = line.split(separator: " ").map(String.init)
+            guard words.count >= 3, words[0].contains(":") else { return nil }
+            // The interface is said twice for an address on the link; once is enough.
+            let address = String(words[0].split(separator: "%")[0])
+            let parts = words[1].split(separator: ":", omittingEmptySubsequences: false).map { $0.count == 1 ? "0" + $0 : String($0) }
+            guard parts.count == 6, parts.allSatisfy({ $0.count == 2 && UInt8($0, radix: 16) != nil }), let first = UInt8(parts[0], radix: 16), first & 1 == 0,
+                  Barred(address: address, interface: words[2]).checked != nil else { return nil }
+            return Neighbor(ip: address, mac: parts.joined(separator: ":").lowercased(), interface: words[2], isOwn: words.contains("permanent"))
+        }
+    }
+
     /// A plain IPv4 address of a single host.
     static func isHost(_ ip: String) -> Bool {
         let parts = ip.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }

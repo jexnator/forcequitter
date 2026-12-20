@@ -40,7 +40,7 @@ public final class RadarModel {
         var scan: @Sendable () async -> Look = {
             await background {
                 var world = Radar.World()
-                world.helper = { (try? RootAccess.send(RadarCall.neighbors).get()) ?? [] }
+                world.helper = { (try? RootAccess.send(RadarCall.neighbors).get())?.neighbors ?? [] }
                 return Radar.scan(world)
             }
         }
