@@ -19,6 +19,9 @@ import Testing
         // Runs inside the helper, never in the app: a bounded wait between attempts while macOS
         // lets go of the fans.
         "FansCore/FanControl.swift": ["Thread.sleep"],
+        // One bounded wait inside a look at the network the user asked for, off the main
+        // thread: the moment devices need to answer.
+        "RadarCore/Device.swift": ["Thread.sleep"],
     ]
 
     private var sources: [(file: String, lines: [Substring])] {

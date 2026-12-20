@@ -6,6 +6,7 @@ import Fans
 import Launcher
 import ModuleKit
 import Processes
+import Radar
 import Telemetry
 import Tools
 
@@ -20,6 +21,7 @@ enum Roster {
         FansModule.manifest,
         BoostModule.manifest,
         CaptureModule.manifest,
+        RadarModule.manifest,
         ToolsModule.manifest,
         LauncherModule.manifest,
     ]
