@@ -40,7 +40,7 @@ public enum Theme {
         startPoint: .top, endPoint: .bottom
     )
 
-    public static let panelSize = CGSize(width: 380, height: 640)
+    public static let panelSize = CGSize(width: 442, height: 640)
     public static let panelCorner: CGFloat = 26
 
     /// The voice of the app: a light, rounded sans. It ships with macOS, so no font file is bundled.

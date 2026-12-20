@@ -1,6 +1,7 @@
 import AppKit
 import CaptureCore
 import DesignKit
+import ModuleKit
 import SwiftUI
 
 /// One display as it looked at the moment of the capture.
@@ -72,6 +73,9 @@ private final class Session {
     private var canvas: (model: CanvasModel, view: CanvasView)?
     private let onDone: @MainActor (Stage.Outcome?) -> Void
     private let isQuick: Bool
+    /// Escape, taken from every app for as long as the stage is up. The stage covers every
+    /// display, so the way out must work whoever has the keyboard at that moment.
+    private lazy var escape = Hotkey { [weak self] in self?.backOut() }
 
     init(_ frozen: [Frozen], start: Stage.Start, windows: [WindowInfo], isQuick: Bool, onDone: @escaping @MainActor (Stage.Outcome?) -> Void) {
         self.onDone = onDone
@@ -87,7 +91,10 @@ private final class Session {
             panel.isReleasedWhenClosed = false
             panel.animationBehavior = .none
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            let view = StageView(shot: shot, display: screen.displayID, windows: windows) { [weak self] view, hole in self?.edit(hole, on: view) }
+            let view = StageView(shot: shot, display: screen.displayID, windows: windows) { [weak self] view, hole in
+                // No part chosen means: a right click, which is another way out.
+                if let hole { self?.edit(hole, on: view) } else { self?.finish(nil) }
+            }
             panel.contentView = view
             panel.onKey = { [weak self, weak view] event in
                 guard let self, let view else { return false }
@@ -102,6 +109,7 @@ private final class Session {
             onDone(nil)
             return
         }
+        escape.set(Shortcut(keyCode: 53, modifiers: 0, label: "Esc"))
         // The veil under the pointer takes the keys, without making this app the active one: the
         // window in front keeps looking the way it does while it is used.
         let pointer = NSEvent.mouseLocation
@@ -181,6 +189,16 @@ private final class Session {
         return true
     }
 
+    /// Escape: out of the text that is being typed, or out of the stage.
+    private func backOut() {
+        if let canvas, canvas.model.typing != nil {
+            canvas.model.cancelTyping()
+            canvas.view.window?.makeFirstResponder(canvas.view)
+        } else {
+            finish(nil)
+        }
+    }
+
     private func deliver(_ outcome: (Shot) -> Stage.Outcome) {
         guard let canvas, let image = canvas.model.rendered() else { return finish(nil) }
         finish(outcome(Shot(image: image, scale: canvas.model.shot.scale)))
@@ -188,6 +206,7 @@ private final class Session {
 
     func finish(_ outcome: Stage.Outcome?) {
         guard !panels.isEmpty || tools != nil else { return }
+        escape.set(nil)
         canvas?.view.close()
         canvas = nil
         if let tools {
@@ -229,13 +248,14 @@ private final class StageView: NSView {
 
     private let shot: Shot
     private let windows: [CGRect]
-    private let onChoose: @MainActor (StageView, CGRect) -> Void
+    private let onChoose: @MainActor (StageView, CGRect?) -> Void
     private let picture = CALayer(), veil = CAShapeLayer(), rim = CAShapeLayer(), label = CATextLayer()
     private var anchor: CGPoint?
     private var hole: CGRect?
     private var isChosen = false
 
-    init(shot: Shot, display: CGDirectDisplayID, windows: [WindowInfo], onChoose: @escaping @MainActor (StageView, CGRect) -> Void) {
+    /// - Parameter onChoose: A part of this display was chosen; nil if the user backed out.
+    init(shot: Shot, display: CGDirectDisplayID, windows: [WindowInfo], onChoose: @escaping @MainActor (StageView, CGRect?) -> Void) {
         self.shot = shot
         self.display = display
         self.onChoose = onChoose
@@ -344,6 +364,10 @@ private final class StageView: NSView {
         guard !isLocked else { return }
         window?.makeKey()
         anchor = point(of: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if !isLocked { onChoose(self, nil) }
     }
 
     override func mouseDragged(with event: NSEvent) {

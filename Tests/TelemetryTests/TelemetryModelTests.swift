@@ -115,7 +115,7 @@ struct TelemetryModelTests {
         pulse.beat()
         pulse.beat()
         await settle { model.hasReadings }
-        #expect(model.indicators == [Indicator(id: "telemetry.processor", text: "\u{2007}\u{2007}7%", gauge: .bars([0.07, 0.07], isMinor: [false, false]))])
+        #expect(model.indicators == [Indicator(id: "telemetry.processor", text: "\u{2007}7%", gauge: .bars([0.07, 0.07], isMinor: [false, false]))])
         // While no display is on, nobody reads it, and nothing is read.
         pulse.isResting = true
         #expect(!pulse.isRunning && pulse.hasSubscribers)
@@ -137,7 +137,7 @@ struct TelemetryModelTests {
         model.take(reading(load: 1) { $0.memoryUsed = 19_756_849_561; $0.temperatures = Temperatures(processor: 101.4); $0.received = 1_258_291 })
         #expect(model.indicators.map(\.text) == ["100%", "18.4G", "101°", "↓1.2M"])
         model.take(reading(load: 0.04) { $0.memoryUsed = 9 << 30; $0.temperatures = Temperatures(processor: 38); $0.received = 84_000 })
-        #expect(model.indicators.map(\.text) == ["\u{2007}\u{2007}4%", "\u{2007}9.0G", "\u{2007}38°", "↓\u{2007}82K"])
+        #expect(model.indicators.map(\.text) == ["\u{2007}4%", "\u{2007}9.0G", "38°", "↓\u{2007}82K"])
         // Each reading brings a gauge of its own kind, and says when it is out of the ordinary.
         model.take(reading(load: 0.95) { $0.memoryUsed = 12 << 30; $0.pressure = .warning; $0.temperatures = Temperatures(processor: 93); $0.isEfficiency = [true, false] })
         #expect(model.indicators.map(\.isAlert) == [true, true, true, false])

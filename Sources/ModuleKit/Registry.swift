@@ -100,6 +100,11 @@ public final class Registry {
         running.flatMap { live[$0.id]?.module.states ?? [] }
     }
 
+    /// Whether a module is changing something on the system right now.
+    public func isBusy(_ id: ModuleID) -> Bool {
+        live[id]?.module.states.isEmpty == false
+    }
+
     /// What the modules want shown in the menu bar.
     public var indicators: [Indicator] {
         running.flatMap { live[$0.id]?.module.indicators ?? [] }

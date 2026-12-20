@@ -63,11 +63,12 @@ extension TelemetryModel: ForcequitterModule {
         guard hasReadings else { return [] }
         return Reading.allCases.filter(shown.contains).compactMap { reading in
             let id = "telemetry.\(reading.rawValue)"
-            // Each reading keeps its width while its digits change, so the menu bar does not twitch.
+            // Each reading keeps its width through the values it usually has, so the menu bar does
+            // not twitch. Room is not kept for the rare third digit: that would be a gap all day.
             switch reading {
             case .processor:
                 let cores = Self.bars(now.cores, isMinor: now.isEfficiency)
-                return Indicator(id: id, text: Format.padded("\(Int((now.load * 100).rounded()))", to: 3) + "%", gauge: .bars(cores.values, isMinor: cores.isMinor),
+                return Indicator(id: id, text: Format.padded("\(Int((now.load * 100).rounded()))", to: 2) + "%", gauge: .bars(cores.values, isMinor: cores.isMinor),
                                  isAlert: now.load >= 0.9)
             case .memory:
                 return Indicator(id: id, text: Format.padded(String(format: "%.1f", Double(now.memoryUsed) / 1_073_741_824), to: 4) + "G",
@@ -75,7 +76,7 @@ extension TelemetryModel: ForcequitterModule {
             case .heat:
                 // A Mac that hands out no temperature has no such reading, instead of a made-up one.
                 guard let heat = now.temperatures.processor else { return nil }
-                return Indicator(id: id, text: Format.padded("\(Int(heat.rounded()))", to: 3) + "°", gauge: .column((heat - 30) / 70), isAlert: heat >= 90)
+                return Indicator(id: id, text: Format.padded("\(Int(heat.rounded()))", to: 2) + "°", gauge: .column((heat - 30) / 70), isAlert: heat >= 90)
             case .network:
                 return Indicator(id: id, text: "↓" + Format.padded(Format.brief(now.received), to: 4), gauge: .trace(Array(traffic.scaled().suffix(16))))
             }

@@ -2,27 +2,32 @@ import DesignKit
 import ModuleKit
 import SwiftUI
 
-/// The whole panel: header, the module on screen or what covers it, the composer and the dock,
-/// laid out like a phone screen.
+/// The whole panel. Which module is on screen is chosen in a rail down the left edge; the areas
+/// within it are chosen along the bottom, where the hand already is after typing.
 struct PanelView: View {
     let shell: ShellModel
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.panelCorner, style: .continuous)
-        // A dock with a single entry would say nothing.
-        let showsDock = shell.registry.dock.count > 1
-        VStack(spacing: 0) {
-            Header(shell: shell)
-            if shell.overlay == nil, let module = shell.registry.current, module.scopes.count > 1 { ScopeBar(module: module) }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Rows dissolve into the canvas instead of being cut off by the header and the capsule.
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
-                                             .init(color: .black, location: 0.96), .init(color: .clear, location: 1)],
-                                     startPoint: .top, endPoint: .bottom))
-            Composer(shell: shell)
-                .padding(.bottom, showsDock ? 0 : 12)
-            if showsDock { Dock(shell: shell) }
+        let module = shell.overlay == nil ? shell.registry.current : nil
+        HStack(spacing: 0) {
+            // A rail with a single entry would say nothing.
+            if shell.registry.dock.count > 1 { Rail(shell: shell) }
+            VStack(spacing: 0) {
+                Header(shell: shell)
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Rows dissolve into the canvas instead of being cut off by the header and the capsule.
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
+                                                 .init(color: .black, location: 0.96), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                Composer(shell: shell)
+                if let module, module.scopes.count > 1 {
+                    ScopeBar(module: module)
+                } else {
+                    Color.clear.frame(height: 12)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // One typeface family throughout: every system font below picks up the rounded design.
@@ -154,20 +159,20 @@ private struct StateChips: View {
     }
 }
 
-/// The sub-areas of the module on screen. The active one is lit.
+/// The areas of the module on screen, along the bottom. The active one is lit.
 private struct ScopeBar: View {
     let module: any ForcequitterModule
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(module.scopes) { scope in
                 let isOn = module.scope == scope.id
                 Button { module.scope = scope.id } label: {
                     Text(scope.title)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
+                        .padding(.horizontal, 16)
+                        .frame(height: 34)
                         .background(isOn ? Theme.highlight : .clear, in: Capsule())
                         .contentShape(Capsule())
                 }
@@ -176,51 +181,55 @@ private struct ScopeBar: View {
                 .accessibilityLabel(scope.title)
                 .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
             }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 2)
-        .animation(.easeOut(duration: 0.18), value: module.scope)
-    }
-}
-
-/// One entry per switched-on module. The module on screen spells out its name while there is room.
-private struct Dock: View {
-    let shell: ShellModel
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(labelled: true, inset: 11)
-            row(labelled: true, inset: 7)
-            row(labelled: false, inset: 7)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
         .padding(.bottom, 12)
-        .animation(.easeOut(duration: 0.18), value: shell.registry.active)
+        .animation(.easeOut(duration: 0.18), value: module.scope)
     }
+}
 
-    private func row(labelled: Bool, inset: CGFloat) -> some View {
-        HStack(spacing: 2) {
-            ForEach(Array(shell.registry.dock.enumerated()), id: \.element.id) { index, manifest in
-                let isOn = shell.registry.active == manifest.id && shell.overlay != .modules
-                Button { shell.open(manifest.id) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: manifest.symbol).font(.system(size: 15, weight: .medium)).frame(width: 18)
-                        if isOn && labelled { Text(manifest.title).font(.system(size: 13, weight: .medium)).fixedSize() }
+/// One entry per switched-on module, down the left edge. The module on screen is lit and marked
+/// in the signal colour; a dot says that a module is changing something on the Mac right now.
+private struct Rail: View {
+    let shell: ShellModel
+
+    static let width: CGFloat = 62
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 3) {
+                ForEach(Array(shell.registry.dock.enumerated()), id: \.element.id) { index, manifest in
+                    let isOn = shell.registry.active == manifest.id && shell.overlay != .modules
+                    Button { shell.open(manifest.id) } label: {
+                        // A symbol alone would have to be learnt; with its name it only has to be read.
+                        VStack(spacing: 3) {
+                            Image(systemName: manifest.symbol).font(.system(size: 15, weight: .medium)).frame(height: 18)
+                            Text(manifest.title).font(.system(size: 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
+                        .frame(width: 52, height: 44)
+                        .background(isOn ? Theme.highlight : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(alignment: .topTrailing) {
+                            if shell.registry.isBusy(manifest.id) { Circle().fill(Theme.accent).frame(width: 6, height: 6).padding(5) }
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
-                    .padding(.horizontal, isOn && labelled ? 14 : inset)
-                    .frame(height: 38)
-                    .background(isOn ? Theme.highlight : .clear, in: Capsule())
-                    .contentShape(Capsule())
+                    .buttonStyle(Pressable())
+                    .frame(width: Self.width)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Theme.signal).frame(width: 3, height: isOn ? 20 : 0).opacity(isOn ? 1 : 0)
+                    }
+                    .help(index < 9 ? "\(manifest.title) (⌘\(index + 1))" : manifest.title)
+                    .accessibilityLabel(manifest.title)
+                    .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
                 }
-                .buttonStyle(Pressable())
-                .help(index < 9 ? "\(manifest.title) (⌘\(index + 1))" : manifest.title)
-                .accessibilityLabel(manifest.title)
-                .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
             }
+            .padding(.vertical, 14)
+            .animation(.easeOut(duration: 0.18), value: shell.registry.active)
         }
-        .fixedSize()
+        .frame(width: Self.width)
+        .background(Theme.surface.opacity(0.6))
+        .overlay(alignment: .trailing) { Rectangle().fill(Theme.hairline).frame(width: 1) }
     }
 }

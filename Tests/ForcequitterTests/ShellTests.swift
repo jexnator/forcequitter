@@ -319,3 +319,18 @@ struct ShellTests {
         #expect(unlocked.headline.title == "Who has to go, jexnator?")
     }
 }
+
+@MainActor
+struct StatusStripTests {
+    @Test func aReadingIsSplitIntoSignNumberUnitAndTheRoomItKeeps() {
+        #expect(StatusStrip.parts(of: "34%") == ("", "34", "%", ""))
+        #expect(StatusStrip.parts(of: "\u{2007}7%") == ("", "7", "%", "\u{2007}"))
+        #expect(StatusStrip.parts(of: "17.5G") == ("", "17.5", "G", ""))
+        #expect(StatusStrip.parts(of: "↓\u{2007}82K") == ("↓", "82", "K", "\u{2007}"))
+        #expect(StatusStrip.parts(of: "91°") == ("", "91", "°", "") && StatusStrip.parts(of: "") == ("", "", "", ""))
+        // Nothing to show is no picture; something to show is one, at the screen's sharpness.
+        #expect(StatusStrip.image([], isDark: true, scale: 2) == nil)
+        let image = StatusStrip.image([Indicator(id: "a", text: "34%", gauge: .ring(0.5))], isDark: false, scale: 2)
+        #expect((image?.size.height ?? 0) == 18 && (image?.size.width ?? 0) > 30)
+    }
+}

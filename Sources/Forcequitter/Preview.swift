@@ -276,15 +276,15 @@ private struct StripSample: View {
     let isDark: Bool
 
     private static let indicators = [
-        Indicator(id: "processor", text: "\u{2007}34%", gauge: .bars([0.5, 0.3, 0.7, 0.9, 0.45, 0.2, 0.6, 0.35, 0.15, 0.25], isMinor: [true, true] + [Bool](repeating: false, count: 8))),
+        Indicator(id: "processor", text: "34%", gauge: .bars([0.5, 0.3, 0.7, 0.9, 0.45, 0.2, 0.6, 0.35, 0.15, 0.25], isMinor: [true, true] + [Bool](repeating: false, count: 8))),
         Indicator(id: "memory", text: "17.5G", gauge: .ring(0.55)),
-        Indicator(id: "heat", text: "\u{2007}91°", gauge: .column(0.87), isAlert: true),
+        Indicator(id: "heat", text: "91°", gauge: .column(0.87), isAlert: true),
         Indicator(id: "network", text: "↓1.2M", gauge: .trace([0.1, 0.12, 0.3, 0.9, 0.5, 0.2, 0.15, 0.4, 0.8, 1, 0.6, 0.3, 0.2, 0.45, 0.7, 0.5])),
     ]
 
     var body: some View {
         HStack(spacing: 0) {
-            StatusStrip(indicators: Self.indicators, isDark: isDark)
+            StatusStrip(indicators: Self.indicators, isDark: isDark, scale: 2)
             Image(nsImage: Mark.statusImage(lit: false)).renderingMode(.template).foregroundStyle(isDark ? .white : .black)
         }
         .frame(width: 330, height: 24)
