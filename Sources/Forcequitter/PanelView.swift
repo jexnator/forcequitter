@@ -4,35 +4,44 @@ import SwiftUI
 
 /// The whole panel. Which module is on screen is chosen in a rail down the left edge; the areas
 /// within it are chosen along the bottom, where the hand already is after typing.
+///
+/// Rail and bottom bar are one frame in the shape of an L, a shade behind the canvas. The canvas
+/// lies in its corner as the page, and whatever is chosen, a module or an area, is a tab of the
+/// page's own colour that grows out of it. So the two ways of moving read as one thing, and what
+/// is on the page is visibly the page of the tab it hangs on.
 struct PanelView: View {
     let shell: ShellModel
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.panelCorner, style: .continuous)
         let module = shell.overlay == nil ? shell.registry.current : nil
+        // A rail with a single entry would say nothing.
+        let hasRail = shell.registry.dock.count > 1
+        let hasAreas = (module?.scopes.count ?? 0) > 1
         HStack(spacing: 0) {
-            // A rail with a single entry would say nothing.
-            if shell.registry.dock.count > 1 { Rail(shell: shell) }
+            if hasRail { Rail(shell: shell) }
             VStack(spacing: 0) {
-                Header(shell: shell)
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // Rows dissolve into the canvas instead of being cut off by the header and the capsule.
-                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
-                                                 .init(color: .black, location: 0.96), .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                Composer(shell: shell)
-                if let module, module.scopes.count > 1 {
-                    ScopeBar(module: module)
-                } else {
-                    Color.clear.frame(height: 12)
+                VStack(spacing: 0) {
+                    Header(shell: shell)
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Rows dissolve into the canvas instead of being cut off by the header and the capsule.
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
+                                                     .init(color: .black, location: 0.96), .init(color: .clear, location: 1)],
+                                             startPoint: .top, endPoint: .bottom))
+                    Composer(shell: shell).padding(.bottom, 12)
                 }
+                .background(Theme.canvas)
+                // The page: round where it meets the frame, square where it meets the panel's edge.
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: hasRail ? 18 : 0, bottomLeadingRadius: hasRail && hasAreas ? 18 : 0,
+                                                  bottomTrailingRadius: hasAreas ? 18 : 0, style: .continuous))
+                if let module, hasAreas { AreaBar(module: module) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // One typeface family throughout: every system font below picks up the rounded design.
         .fontDesign(.rounded)
-        .background(Theme.canvas)
+        .background(hasRail || hasAreas ? Theme.frame : Theme.canvas)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
     }
@@ -159,22 +168,25 @@ private struct StateChips: View {
     }
 }
 
-/// The areas of the module on screen, along the bottom. The active one is lit.
-private struct ScopeBar: View {
+/// The areas of the module on screen, along the bottom of the frame. The one on screen is a tab
+/// of the page's colour that hangs from the page.
+private struct AreaBar: View {
     let module: any ForcequitterModule
 
+    static let height: CGFloat = 44
+
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 10) {
             ForEach(module.scopes) { scope in
                 let isOn = module.scope == scope.id
                 Button { module.scope = scope.id } label: {
                     Text(scope.title)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
                         .padding(.horizontal, 16)
                         .frame(height: 34)
-                        .background(isOn ? Theme.highlight : .clear, in: Capsule())
-                        .contentShape(Capsule())
+                        .background(isOn ? Theme.canvas : .clear, in: Tab(grows: .top))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(Pressable())
                 .help("\(scope.title) (⌃⇥ moves on)")
@@ -182,19 +194,19 @@ private struct ScopeBar: View {
                 .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(height: Self.height, alignment: .top)
         .animation(.easeOut(duration: 0.18), value: module.scope)
     }
 }
 
-/// One entry per switched-on module, down the left edge. The module on screen is lit and marked
-/// in the signal colour; a dot says that a module is changing something on the Mac right now.
+/// One entry per switched-on module, down the left side of the frame. The module on screen is a
+/// tab of the page's colour that grows out of the page, marked in the signal colour; a dot says
+/// that a module is changing something on the Mac right now.
 private struct Rail: View {
     let shell: ShellModel
 
-    static let width: CGFloat = 62
+    static let width: CGFloat = 68
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -208,28 +220,72 @@ private struct Rail: View {
                             Text(manifest.title).font(.system(size: 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
-                        .frame(width: 52, height: 44)
-                        .background(isOn ? Theme.highlight : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.leading, 7)
+                        .padding(.trailing, 3)
+                        .frame(width: Self.width - 5, height: 46)
+                        .background(isOn ? Theme.canvas : .clear, in: Tab(grows: .trailing))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Theme.signal).frame(width: 3, height: 18).padding(.leading, 3).opacity(isOn ? 1 : 0)
+                        }
                         .overlay(alignment: .topTrailing) {
-                            if shell.registry.isBusy(manifest.id) { Circle().fill(Theme.accent).frame(width: 6, height: 6).padding(5) }
+                            if shell.registry.isBusy(manifest.id) { Circle().fill(Theme.accent).frame(width: 6, height: 6).padding(.top, 6).padding(.trailing, 10) }
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(Pressable())
-                    .frame(width: Self.width)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(Theme.signal).frame(width: 3, height: isOn ? 20 : 0).opacity(isOn ? 1 : 0)
-                    }
+                    // Flush with the page, so that the tab and the page are one shape.
+                    .frame(width: Self.width, alignment: .trailing)
                     .help(index < 9 ? "\(manifest.title) (⌘\(index + 1))" : manifest.title)
                     .accessibilityLabel(manifest.title)
                     .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
                 }
             }
-            .padding(.vertical, 14)
+            .padding(.top, 22)
+            .padding(.bottom, 14)
             .animation(.easeOut(duration: 0.18), value: shell.registry.active)
         }
         .frame(width: Self.width)
-        .background(Theme.surface.opacity(0.6))
-        .overlay(alignment: .trailing) { Rectangle().fill(Theme.hairline).frame(width: 1) }
+    }
+}
+
+/// The shape of what is chosen in the frame: a tab that grows out of the page. Its far corners are
+/// round; where it meets the page it flares out in two small curves, so that tab and page are one
+/// outline without a notch.
+private struct Tab: Shape {
+    enum Side {
+        /// The page lies to the right: a tab in the rail.
+        case trailing
+        /// The page lies above: a tab in the bar along the bottom.
+        case top
+    }
+
+    let grows: Side
+    private let corner: CGFloat = 13
+    private let flare: CGFloat = 7
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        switch grows {
+        case .trailing:
+            path.move(to: CGPoint(x: rect.maxX, y: rect.minY - flare))
+            path.addQuadCurve(to: CGPoint(x: rect.maxX - flare, y: rect.minY), control: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX + corner, y: rect.minY))
+            path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.minY + corner), control: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - corner))
+            path.addQuadCurve(to: CGPoint(x: rect.minX + corner, y: rect.maxY), control: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX - flare, y: rect.maxY))
+            path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.maxY + flare), control: CGPoint(x: rect.maxX, y: rect.maxY))
+        case .top:
+            path.move(to: CGPoint(x: rect.minX - flare, y: rect.minY))
+            path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.minY + flare), control: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - corner))
+            path.addQuadCurve(to: CGPoint(x: rect.minX + corner, y: rect.maxY), control: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX - corner, y: rect.maxY))
+            path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.maxY - corner), control: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + flare))
+            path.addQuadCurve(to: CGPoint(x: rect.maxX + flare, y: rect.minY), control: CGPoint(x: rect.maxX, y: rect.minY))
+        }
+        path.closeSubpath()
+        return path
     }
 }

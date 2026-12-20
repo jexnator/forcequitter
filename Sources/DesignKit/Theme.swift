@@ -6,6 +6,9 @@ import SwiftUI
 /// colour clears WCAG AA on its background.
 public enum Theme {
     public static let canvas = Color(dark: 0x181818, light: 0xFAF9F5)
+    /// The frame around the canvas that holds the navigation: a shade behind it, so that the
+    /// canvas reads as the page and the frame as its binding.
+    public static let frame = Color(dark: 0x101010, light: 0xECEAE2)
     /// The search capsule.
     public static let surface = Color(dark: 0x1C1C1C, light: 0xFFFFFF)
     /// Round buttons inside the capsule.
@@ -40,7 +43,7 @@ public enum Theme {
         startPoint: .top, endPoint: .bottom
     )
 
-    public static let panelSize = CGSize(width: 442, height: 640)
+    public static let panelSize = CGSize(width: 448, height: 640)
     public static let panelCorner: CGFloat = 26
 
     /// The voice of the app: a light, rounded sans. It ships with macOS, so no font file is bundled.
