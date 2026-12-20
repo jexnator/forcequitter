@@ -1,7 +1,9 @@
 #if DEBUG
+import DesignKit
 import Foundation
 import ModuleKit
 import RadarCore
+import SwiftUI
 
 /// A network that exists on paper only, for screenshots. Debug builds only.
 @MainActor
@@ -25,11 +27,29 @@ public enum RadarPreview {
         Device(mac: "02:00:5e:10:00:39", ip: "192.0.2.57", vendor: "Tailspin Devices", kind: .unknown, isNew: true, interface: "en0", latency: 0.038),
     ]
 
-    /// Measurements of a line that has good and less good days.
-    static let speeds: [SpeedResult] = [312, 298, 305, 241, 318, 301, 287, 309].enumerated().map { index, down in
-        SpeedResult(date: Date(timeIntervalSince1970: 1_797_000_000 + Double(index) * 86_400), down: down * 1_000_000, up: 74_000_000, latency: 21,
-                    responsiveness: 940, megabytes: 420, interface: "en0")
+    /// Measurements of a line that has good and less good days. The last one carries
+    /// everything a measurement can say.
+    static let speeds: [SpeedResult] = [312, 298, 305, 241, 318, 301, 287, 309, 276, 322, 294, 308].enumerated().map { index, down in
+        var result = SpeedResult(date: Date(timeIntervalSince1970: 1_797_000_000 + Double(index) * 86_400), down: down * 1_000_000, up: 74_000_000, latency: 21,
+                                 responsiveness: 940, megabytes: 220, interface: "en0",
+                                 idle: Spread(median: 21, jitter: 2.4, worst: 27, count: 8), underDownload: Spread(median: 46, jitter: 9, worst: 88, count: 70),
+                                 underUpload: Spread(median: 118, jitter: 22, worst: 240, count: 60), endpoint: "defra1-edge-bx-011.aaplimg.com")
+        guard index == 11 else { return result }
+        result.link = LinkFacts(isWireless: true, rate: 1_200_000_000, signal: -48, noise: -92, channel: 36, band: "5 GHz", width: 80, standard: "Wi-Fi 6")
+        result.router = RouterProbe(idle: Spread(median: 1.9, jitter: 0.4, worst: 3.1, count: 4), loaded: Spread(median: 2.6, jitter: 0.9, worst: 5.2, count: 20), asked: 24, lost: 0)
+        result.trace = trace
+        return result
     }
+
+    /// A run that climbs, holds with a little weather, and then sends.
+    static let trace: SpeedTrace = {
+        let loading = (0..<24).map { index -> Double in
+            let ramp = min(Double(index) / 5, 1), weather = 1 + 0.06 * sin(Double(index) * 1.3) - (index == 15 ? 0.14 : 0)
+            return 308_000_000 * ramp * weather
+        }
+        let sending = (0..<22).map { index -> Double in 74_000_000 * min(Double(index) / 3, 1) * (1 + 0.04 * cos(Double(index) * 0.9)) }
+        return SpeedTrace(down: loading + [Double](repeating: 900_000, count: 22), up: [Double](repeating: 1_400_000, count: 24) + sending)
+    }()
 
     private static func scene(_ name: String, look: Look, setup: @escaping @MainActor @Sendable (RadarModel) -> Void = { _ in }) -> Scene {
         let real = RadarModule.manifest
@@ -43,6 +63,17 @@ public enum RadarPreview {
             setup(model)
             return model
         })
+    }
+
+    /// Everything a measurement says, at full length: for the eye of whoever changes it.
+    public static func speedSheet() -> AnyView {
+        var world = RadarModel.World()
+        world.scan = { .offline }
+        world.canMeasure = true
+        let context = ModuleContext(host: ModuleHost(root: .off), directory: FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-speed"), pulse: Pulse())
+        let model = RadarModel(context: context, world: world, isLive: false, seen: [], speeds: speeds)
+        model.area = .speed
+        return AnyView(SpeedView(model: model).frame(width: 380).background(Theme.canvas).fontDesign(.rounded))
     }
 
     public static let scenes: [Scene] = [
@@ -61,6 +92,11 @@ public enum RadarPreview {
         },
         scene("radar-blocked", look: .blocked),
         scene("radar-speed", look: .devices(devices)) { $0.area = .speed },
+        // In the middle of a run, on the way down.
+        scene("radar-speed-live", look: .devices(devices)) { model in
+            model.area = .speed
+            model.showRun(down: Array(trace.down.prefix(14)), up: Array(trace.up.prefix(14)))
+        },
     ]
 }
 #endif

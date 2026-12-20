@@ -28,6 +28,9 @@ private final class Bench: @unchecked Sendable {
     var tables: RadarReply?
     /// The packet filter takes no rule.
     var refuses = false
+    /// What the Mac says about its own link, and how long the router takes to answer.
+    var link: LinkFacts? = LinkFacts(isWireless: true, rate: 1_200_000_000, signal: -48, band: "5 GHz", standard: "Wi-Fi 6")
+    var routerAnswer: TimeInterval? = 0.002
 
     static let router = Device(mac: "44:df:65:01:02:03", ip: "10.0.0.1", vendor: "Router Works", kind: .router)
     static let mac = Device(mac: "ae:22:90:aa:bb:cc", ip: "10.0.0.20", name: "Adas-MacBook", kind: .thisMac)
@@ -69,6 +72,7 @@ private final class Bench: @unchecked Sendable {
                                      { self.lock.withLock { self.cancelled += 1 }; self.report(nil) })
                          },
                          traffic: { self.lock.withLock { self.bytes } }, canMeasure: true,
+                         path: { (self.link, "10.0.0.1") }, echo: { _ in self.routerAnswer },
                          ping: { _, report in self.answers.forEach(report) }, services: { _ in self.offered },
                          open: { url in self.lock.withLock { self.urls.append(url) } }, tables: { self.tables },
                          connect: { onLoss in
@@ -401,6 +405,20 @@ struct RadarModelTests {
         pulse.beat()
         guard case .measuring(let down, let up) = model.phase else { Issue.record("not measuring"); return }
         #expect(down > up && down > 100_000_000 && model.headline.title == "Measuring the way down.")
+        // The run is kept look by look, and the router is asked meanwhile, every other look.
+        #expect(model.live.down == [down] && model.live.up == [up] && model.live.isSending == false && model.live.link?.standard == "Wi-Fi 6")
+        bench.move(received: 100_000, sent: 9_000_000)
+        try? await Task.sleep(for: .milliseconds(40))
+        pulse.beat()
+        await settle { model.live.asked == 1 && model.live.routerBusy.count == 1 }
+        #expect(model.live.down.count == 2 && model.live.isSending == true && model.headline.title == "Measuring the way up." && model.live.routerBusy == [2])
+        bench.routerAnswer = nil
+        for _ in 0..<2 {
+            try? await Task.sleep(for: .milliseconds(30))
+            pulse.beat()
+        }
+        await settle { model.live.lost == 1 }
+        #expect(model.live.asked == 2 && model.live.down.count == 4)
         // A second request while one runs is not a second measurement.
         model.measure()
         #expect(bench.measurements == 1)
@@ -408,6 +426,9 @@ struct RadarModelTests {
         bench.report(SpeedResult(date: Date(timeIntervalSince1970: 1_797_768_612), down: 281_700_000, up: 74_900_000, latency: 56, responsiveness: 210, megabytes: 334, interface: "en0"))
         await settle { !model.isMeasuring }
         #expect(model.speed?.down == 281_700_000 && model.headline.title == "282 down, 75 up." && model.states.isEmpty)
+        // What only this Mac saw is part of the result: its link, its router, and the run itself.
+        #expect(model.speed?.link?.rate == 1_200_000_000 && model.speed?.trace?.down.count == 4)
+        #expect(model.speed?.router == RouterProbe(idle: nil, loaded: Spread([2]), asked: 2, lost: 1))
         #expect(!pulse.isRunning && context.notes.isEmpty, "the clock lasted as long as the measurement")
         // It is remembered, and the next launch shows it without measuring again.
         let next = RadarModel(context: ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: Pulse()), world: Bench().world, isLive: true)
@@ -443,7 +464,12 @@ struct RadarModelTests {
         bench.report(SpeedResult(date: Date(timeIntervalSince1970: 1_797_768_612), down: 150_000_000, up: 70_000_000))
         await settle { !model.isMeasuring }
         #expect(model.headline == Headline(title: "150 down, 70 up.", detail: "50 % below what it usually delivers."))
-        #expect(Speed.number(4_260_000) == "4.3" && Speed.ceiling(for: 281_700_000) == 500_000_000 && Speed.ceiling(for: 40_000_000) == 50_000_000)
+        #expect(Speed.number(4_260_000) == "4.3" && Speed.number(281_700_000) == "282")
+        // Every tenfold takes the same stretch of the dial, whatever the line.
+        let ten = SpeedScale.share(of: 10, top: 1000), hundred = SpeedScale.share(of: 100, top: 1000)
+        #expect(abs((hundred - ten) - (ten - SpeedScale.share(of: 1, top: 1000))) < 0.0001 && SpeedScale.share(of: 1000, top: 1000) == 1)
+        #expect(SpeedScale.share(of: 0, top: 1000) == 0 && SpeedScale.share(of: 0.5, top: 1000) == 0.02 && SpeedScale.share(of: 9000, top: 1000) == 1)
+        #expect(SpeedScale.top(for: 320) == 1000 && SpeedScale.top(for: 2400) == 10_000 && SpeedScale.label(100) == "100" && SpeedScale.label(1000) == "1G")
         #expect(Speed.age(Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 30)) == "just now" && Speed.age(Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 7300)) == "2 h ago")
     }
 }

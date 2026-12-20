@@ -382,6 +382,103 @@ struct SpeedTests {
         #expect(bare.latency == nil && bare.responsiveness == nil && bare.loadedLatency == nil && bare.megabytes == 0)
     }
 
+    /// What the tool of macOS 27 reported for a real line, measured one way after the other,
+    /// with its long lists cut to their first ten entries.
+    private let real = #"{"base_rtt":45.216,"dl_bytes_transferred":121810691,"dl_flows":6,"dl_phase_duration":5.913,"dl_responsiveness":390.111,"dl_throughput":190669280,"il_h2_req_resp":[33.77,32.54,29.59,39.33,36.49,35.28,32.88,38.31],"il_tcp_handshake_443":[38,37,36,37,37,38,37,38],"il_tls_handshake":[49,63,67,57,59,71,75,68],"interface_name":"en0","lud_foreign_dl_h2_req_resp":[127,100,107,90,95,98,89,82,69,66],"lud_foreign_dl_tcp_handshake_443":[69,114,207,167,122,207,110,130,139,98],"lud_foreign_dl_tls_handshake":[239,188,87,156,152,149,127,137,108,111],"lud_foreign_ul_h2_req_resp":[52,32,35,32,87,84,111,39,48,34],"lud_foreign_ul_tcp_handshake_443":[215,177,42,87,132,49,59,36,80,84],"lud_foreign_ul_tls_handshake":[51,107,69,113,117,118,38,92,54,55],"lud_self_dl_h2_req_resp":[74,135,241,198,163,123,112,130,141,135],"lud_self_ul_h2_req_resp":[216,216,216,216,197,148,102,34,39,302],"test_endpoint":"defra3-edge-bx-025.aaplimg.com","ul_bytes_transferred":39452670,"ul_flows":6,"ul_phase_duration":5.895,"ul_responsiveness":545.568,"ul_throughput":68217600}"#
+
+    @Test func everythingTheToolSaysAboutARealLineIsRead() throws {
+        let day = Date(timeIntervalSince1970: 1_797_768_612)
+        let result = try #require(SpeedTest.parse(Data(real.utf8), at: day))
+        #expect(result.down == 190_669_280 && result.up == 68_217_600 && result.interface == "en0" && abs(result.megabytes - 161.26) < 0.01)
+        // Measured one way after the other, the tool says how the line answers in each: the slower one counts.
+        #expect(abs((result.responsiveness ?? 0) - 390.111) < 0.001)
+        // Round trips while idle, while loading and while sending, each with its middle and its spread.
+        let idle = try #require(result.idle), loading = try #require(result.underDownload), sending = try #require(result.underUpload)
+        #expect(idle.count == 8 && abs(idle.median - 35.28) < 0.01 && idle.worst == 39.33 && abs(idle.jitter - 3.686) < 0.01)
+        #expect(loading.count == 10 && loading.median == 95 && loading.worst == 127 && sending.count == 10)
+        #expect(result.idleLatency == idle.median && result.loadedLatency == max(loading.median, sending.median))
+        // Where the server stands is in its name.
+        #expect(result.endpoint == "defra3-edge-bx-025.aaplimg.com" && result.place == "Frankfurt")
+        // It survives being written down and read again, and a file from before all this still reads.
+        let coder = JSONEncoder()
+        coder.dateEncodingStrategy = .iso8601
+        let reader = JSONDecoder()
+        reader.dateDecodingStrategy = .iso8601
+        #expect(try reader.decode(SpeedResult.self, from: coder.encode(result)) == result)
+        let old = try reader.decode(SpeedResult.self, from: Data(#"{"date":"2026-12-20T19:14:04Z","down":73818728,"interface":"en0","latency":54.9,"megabytes":164.2,"up":69324480}"#.utf8))
+        #expect(old.down == 73_818_728 && old.idle == nil && old.trace == nil && old.idleLatency == 54.9 && old.loadedLatency == nil && old.place == nil)
+    }
+
+    @Test func aSpreadSaysTheMiddleTheWobbleAndTheSlowEnd() throws {
+        let spread = try #require(Spread([10, 30, 20, 40, 1000]))
+        #expect(spread.median == 30 && spread.worst == 1000 && spread.count == 5 && spread.jitter == (20 + 10 + 20 + 960) / 4)
+        #expect(try #require(Spread([12])) == Spread(median: 12, jitter: 0, worst: 12, count: 1))
+        // What is no round trip is left out, and nothing is no spread.
+        #expect(Spread([]) == nil && Spread([-1, 0, .nan, .infinity]) == nil && Spread([5, -1, .nan])?.count == 1)
+        // Nineteen out of twenty are quicker than the slow end.
+        #expect(Spread((1...100).map(Double.init))?.worst == 96)
+    }
+
+    @Test func aServersNameSaysWhereItStands() {
+        #expect(SpeedTest.place(of: "chzrh2-edge-bx-011.aaplimg.com") == "Zurich" && SpeedTest.place(of: "uslax1-edge-lx-003.aaplimg.com") == "Los Angeles")
+        // A city that is not on the list is named by its letters; a name of another make says nothing.
+        #expect(SpeedTest.place(of: "ptopo1-edge-bx-001.aaplimg.com") == "OPO")
+        #expect(SpeedTest.place(of: "edge.example") == nil && SpeedTest.place(of: "") == nil && SpeedTest.place(of: "defrankfurt-1.example") == nil)
+        // A name that is none is not kept at all.
+        let odd = SpeedTest.parse(Data(#"{"dl_throughput":1,"ul_throughput":1,"test_endpoint":"a b<script>"}"#.utf8), at: Date())
+        #expect(odd != nil && odd?.endpoint == nil)
+    }
+
+    @Test func aMeasurementSaysWhereTheLimitIs() {
+        func result(down: Double, _ change: (inout SpeedResult) -> Void) -> [Finding] {
+            var result = SpeedResult(date: Date(), down: down * 1_000_000, up: 60_000_000, idle: Spread(median: 20, jitter: 2, worst: 26, count: 8))
+            change(&result)
+            return Diagnosis.findings(for: result)
+        }
+        let strong = LinkFacts(isWireless: true, rate: 1_200_000_000, signal: -48, noise: -92, channel: 36, band: "5 GHz", width: 80, standard: "Wi-Fi 6")
+        // A fast Wi-Fi link and a slower line: the line is the limit.
+        let line = result(down: 190) { $0.link = strong }
+        #expect(line.first == Finding(title: "The line is the limit, not the Wi-Fi", detail: "The Wi-Fi link runs at 1200 Mbit/s, very strong signal, -48 dBm.", grade: .good))
+        // The line delivers about all the Wi-Fi link lets through: the Wi-Fi is the limit.
+        let wifi = result(down: 82) { $0.link = LinkFacts(isWireless: true, rate: 144_000_000, signal: -66, band: "2.4 GHz", standard: "Wi-Fi 4") }
+        #expect(wifi.first?.title == "The Wi-Fi is the limit" && wifi.first?.detail == "The link runs at 144 Mbit/s, of which about 86 get through. Wi-Fi 4 · 2.4 GHz." && wifi.first?.grade == .fair)
+        #expect(result(down: 30) { $0.link = LinkFacts(isWireless: true, rate: 86_000_000, signal: -81) }.first?.title == "The Wi-Fi signal is weak")
+        // A cable that runs at a hundred, and a line that could do more.
+        #expect(result(down: 94) { $0.link = LinkFacts(isWireless: false, rate: 100_000_000) }.first?.title == "The cable link is the limit")
+        #expect(result(down: 94) { $0.link = LinkFacts(isWireless: false, rate: 1_000_000_000) }.first?.title == "The line is the limit, not the cable")
+        // Nothing known about the link: nothing is claimed about it.
+        #expect(result(down: 94) { _ in }.isEmpty)
+
+        // How the line answers while it is busy, as a grade, and which way slows it.
+        #expect(["A+", "A", "B", "C", "D", "F"] == [2, 20, 45, 120, 300, 900].map(Diagnosis.grade(forDelay:)))
+        let quick = result(down: 94) { $0.underDownload = Spread(median: 31, jitter: 3, worst: 40, count: 60); $0.underUpload = Spread(median: 28, jitter: 3, worst: 44, count: 60) }
+        #expect(quick == [Finding(title: "Stays quick while busy · A", detail: "20 ms idle, 31 ms while busy. A call does not notice a download.", grade: .good)])
+        let slow = result(down: 94) { $0.underDownload = Spread(median: 46, jitter: 3, worst: 60, count: 60); $0.underUpload = Spread(median: 118, jitter: 9, worst: 240, count: 60) }
+        #expect(slow == [Finding(title: "Slows down while busy · C", detail: "20 ms idle, 118 ms while busy. Sending is what slows it.", grade: .fair)])
+        #expect(result(down: 94) { $0.underDownload = Spread(median: 640, jitter: 90, worst: 900, count: 60) }.first?.title == "Stalls while busy · F")
+        // Without the lists, the tool's own figure for the busy line is used.
+        #expect(result(down: 94) { $0.responsiveness = 300 }.first?.title == "Slows down while busy · C")
+
+        // The user's own part of the way: the router.
+        let near = result(down: 94) { $0.router = RouterProbe(idle: Spread([1.8, 2.0, 1.9]), loaded: Spread([2.4, 2.8, 2.6]), asked: 20, lost: 0) }
+        #expect(near == [Finding(title: "The router answers at once", detail: "1.9 ms idle, 2.6 ms while busy, none lost.", grade: .good)])
+        #expect(result(down: 94) { $0.router = RouterProbe(idle: Spread([24, 30, 28]), asked: 20, lost: 1) }.first?.title == "The way to the router is slow")
+        #expect(result(down: 94) { $0.router = RouterProbe(idle: Spread([2]), asked: 20, lost: 4) }.first?.title == "The way to the router loses packets")
+        #expect(result(down: 94) { $0.router = RouterProbe() }.isEmpty)
+    }
+
+    @Test func aRunIsJudgedByHowEvenlyItDeliveredWhileLoading() {
+        let ramp = [20.0, 120, 240], idle = [Double](repeating: 0.9, count: 20)
+        // The way down is only judged while it was loading: getting up to speed and the time
+        // the line was sending say nothing about how it holds its speed.
+        #expect((SpeedTrace(down: ramp + [Double](repeating: 300, count: 20) + idle).unevenness ?? 1) < 0.01)
+        let waves = SpeedTrace(down: ramp + (0..<20).map { 300 + ($0 % 2 == 0 ? 60.0 : -60) } + idle)
+        #expect(abs((waves.unevenness ?? 0) - 0.2) < 0.02)
+        #expect(SpeedTrace(down: [100, 200, 300]).unevenness == nil && SpeedTrace().unevenness == nil && SpeedTrace(down: idle.map { _ in 0 }).unevenness == nil)
+        let even = Diagnosis.findings(for: { var result = SpeedResult(date: Date(), down: 1, up: 1); result.trace = SpeedTrace(down: ramp + [Double](repeating: 300, count: 20)); return result }())
+        #expect(even == [Finding(title: "Delivers evenly", detail: "The speed held steady for the whole measurement.", grade: .good)])
+    }
+
     @Test func aResultIsSaidInWhatItIsGoodFor() {
         func verdicts(down: Double, up: Double, latency: Double? = 20, rpm: Double? = 900) -> [String: (String, SpeedVerdict.Grade)] {
             let result = SpeedResult(date: Date(), down: down * 1_000_000, up: up * 1_000_000, latency: latency, responsiveness: rpm)
@@ -409,8 +506,15 @@ struct SpeedTests {
         // The middle one, so that one bad day does not move it.
         #expect(history.usual(before: today) == 300)
         #expect(history.usual(before: history.results[1]) == nil, "one earlier measurement says nothing yet")
-        for index in 0..<80 { history.add(SpeedResult(date: day.addingTimeInterval(Double(index) * 60), down: 1, up: 1)) }
+        #expect(history.best == 320)
+        for index in 0..<80 {
+            var result = SpeedResult(date: day.addingTimeInterval(Double(index) * 60), down: 1, up: 1)
+            result.trace = SpeedTrace(down: [1, 2, 3], up: [1])
+            history.add(result)
+        }
         #expect(history.results.count == 60)
+        // How a run went second by second is kept for the latest few only.
+        #expect(history.results.filter { $0.trace != nil }.count == 8 && history.results.last?.trace != nil && history.results.first?.trace == nil)
     }
 }
 

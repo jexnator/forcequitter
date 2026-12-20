@@ -45,6 +45,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(EXIT_SUCCESS)
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-speed") {
+            let report = checkSpeed()
+            if CommandLine.arguments.indices.contains(flag + 1) {
+                try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
+            } else {
+                print(report)
+            }
+            exit(EXIT_SUCCESS)
+        }
         if CommandLine.arguments.contains("--check-displays") {
             print(checkDisplays())
             exit(EXIT_SUCCESS)
@@ -118,6 +127,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lines.append(down.filterRuns == before ? "The filter of macOS is \(before == true ? "running" : "off") again, as it was." : "The filter of macOS is not as it was before.")
         }
         if times[device.ip] != nil { lines.append(Echo.times(to: [device.ip])[device.ip] == nil ? "After that the device keeps silent." : "After that the device answers as before.") }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Measures the connection once, the short way, and says everything the measurement says:
+    /// `Forcequitter --check-speed`. Moves about a hundred megabytes.
+    private func checkSpeed() -> String {
+        guard SpeedTest.isAvailable else { return "This macOS has no tool to measure with." }
+        let link = Link.current(), facts = link.flatMap { Wireless.facts(for: $0.interface) }
+        // The router while the line is idle, then every half second while it is busy.
+        let idle = link?.gateway.map { gateway in (0..<4).compactMap { _ in Echo.times(to: [gateway], rounds: 1, waiting: 0.5)[gateway].map { $0 * 1000 } } } ?? []
+        final class Run: @unchecked Sendable { var result: SpeedResult?; var busy: [Double] = []; var asked = 0; var isDone = false; let lock = NSLock() }
+        let run = Run(), done = DispatchSemaphore(value: 0)
+        Task.detached {
+            let result = await SpeedTest.Run().result(within: 8)
+            run.lock.withLock { run.result = result; run.isDone = true }
+            done.signal()
+        }
+        if let gateway = link?.gateway {
+            DispatchQueue.global().async {
+                while !run.lock.withLock({ run.isDone }) {
+                    let answer = Echo.times(to: [gateway], rounds: 1, waiting: 0.45)[gateway]
+                    run.lock.withLock {
+                        run.asked += 1
+                        if let answer { run.busy.append(answer * 1000) }
+                    }
+                    _ = poll(nil, 0, 450)
+                }
+            }
+        }
+        done.wait()
+        guard var result = run.lock.withLock({ run.result }) else { return "The measurement did not finish." }
+        result.link = facts
+        let (busy, asked) = run.lock.withLock { (run.busy, run.asked) }
+        result.router = RouterProbe(idle: Spread(idle), loaded: Spread(busy), asked: asked + 4, lost: asked + 4 - busy.count - idle.count)
+        var lines = [String(format: "%.1f Mbit/s down, %.1f up, %.0f MB moved, against %@.", result.down / 1_000_000, result.up / 1_000_000, result.megabytes, result.place ?? "an unnamed server")]
+        lines.append("Idle \(result.idle.map { "\(Int($0.median)) ms (\($0.count) round trips)" } ?? "not listed"), loading \(result.underDownload.map { "\(Int($0.median)) ms" } ?? "not listed"), sending \(result.underUpload.map { "\(Int($0.median)) ms" } ?? "not listed").")
+        lines += Diagnosis.findings(for: result).map { "\($0.grade): \($0.title). \($0.detail)" }
+        lines += SpeedVerdict.verdicts(for: result).map { "\($0.title): \($0.detail)" }
         return lines.joined(separator: "\n")
     }
 

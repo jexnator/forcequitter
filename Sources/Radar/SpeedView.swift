@@ -1,0 +1,321 @@
+import DesignKit
+import RadarCore
+import SwiftUI
+
+/// Where a speed stands on the dial. Every tenfold takes the same stretch of it, so that a line
+/// of five megabits and one of five hundred are both read off the middle of the dial and not
+/// off one of its ends.
+enum SpeedScale {
+    /// The speeds that have a mark, in megabits per second.
+    static let marks: [Double] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000]
+
+    /// The top of the dial: a thousand megabits, or ten thousand for the few lines beyond that.
+    static func top(for megabits: Double) -> Double {
+        megabits > 900 ? 10_000 : 1000
+    }
+
+    /// Between 0 and 1. Below one megabit the dial runs straight, in the little room before its first mark.
+    static func share(of megabits: Double, top: Double) -> Double {
+        guard megabits > 1 else { return max(megabits, 0) * 0.04 }
+        return min(0.04 + 0.96 * log10(megabits) / log10(top), 1)
+    }
+
+    static func label(_ megabits: Double) -> String {
+        megabits >= 1000 ? "\(Int(megabits / 1000))G" : "\(Int(megabits))"
+    }
+}
+
+/// The speed of the connection: an instrument while it is measured, and afterwards what the
+/// measurement says about the line, the Wi-Fi and what both are good for.
+struct SpeedView: View {
+    let model: RadarModel
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                instrument
+                if let speed = model.speed, !model.isMeasuring {
+                    tiles(speed)
+                    said(speed)
+                    goodFor(speed)
+                    earlier(speed)
+                    footer(speed)
+                } else if !model.isMeasuring {
+                    caption("A measurement takes about fifteen seconds and moves 100 to 300 MB.", lines: 2)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 2)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+    }
+
+    // MARK: The instrument
+
+    /// What the dial shows: the measurement that runs, or else the last one.
+    private var shown: (down: Double, up: Double, trace: SpeedTrace?, isSending: Bool?) {
+        if case .measuring(let down, let up) = model.phase { return (down, up, SpeedTrace(down: model.live.down, up: model.live.up), model.live.isSending) }
+        return (model.speed?.down ?? 0, model.speed?.up ?? 0, model.speed?.trace, nil)
+    }
+
+    private var instrument: some View {
+        let shown = shown, isLive = model.isMeasuring
+        let peak = (down: shown.trace?.down.max() ?? shown.down, up: shown.trace?.up.max() ?? shown.up)
+        let top = SpeedScale.top(for: max(peak.down, peak.up, model.speed?.down ?? 0, (model.usual ?? 0)) / 1_000_000)
+        // While it runs the large figure is the way that is being measured; afterwards the way down.
+        let isSending = isLive && shown.isSending == true
+        return Card {
+            VStack(spacing: 6) {
+                ZStack {
+                    DialFace(top: top, usual: model.usual.map { $0 / 1_000_000 }, peakDown: isLive ? peak.down / 1_000_000 : nil, peakUp: isLive ? peak.up / 1_000_000 : nil)
+                    DialArc(share: 1).stroke(Theme.control, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    DialArc(share: SpeedScale.share(of: shown.down / 1_000_000, top: top)).stroke(Theme.signal, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    DialArc(share: 1).stroke(Theme.control, style: StrokeStyle(lineWidth: 5, lineCap: .round)).padding(17)
+                    DialArc(share: SpeedScale.share(of: shown.up / 1_000_000, top: top)).stroke(Theme.accent.opacity(0.8), style: StrokeStyle(lineWidth: 5, lineCap: .round)).padding(17)
+                    VStack(spacing: 0) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Image(systemName: isSending ? "arrow.up" : "arrow.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(isSending ? Theme.accent : Theme.signal)
+                            Text(Speed.number(isSending ? shown.up : shown.down))
+                                .font(.system(size: 42, weight: .light).monospacedDigit()).foregroundStyle(Theme.primary).contentTransition(.numericText())
+                        }
+                        Text(isLive ? (shown.isSending == nil ? "Finding a server" : isSending ? "Mbit/s, sending" : "Mbit/s, loading") : "Mbit/s down")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.tertiary)
+                        HStack(spacing: 4) {
+                            Image(systemName: isSending ? "arrow.down" : "arrow.up").font(.system(size: 9.5, weight: .bold)).foregroundStyle(isSending ? Theme.signal : Theme.accent)
+                            Text("\(Speed.number(isSending ? shown.down : shown.up)) \(isSending ? "down" : "up")")
+                                .font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(Theme.secondary)
+                        }
+                        .padding(.top, 7)
+                    }
+                    .padding(.top, 18)
+                }
+                .frame(height: 190)
+                .padding(.top, 10)
+                .animation(.easeOut(duration: 0.25), value: shown.down)
+                .animation(.easeOut(duration: 0.25), value: shown.up)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(Speed.number(shown.down)) megabits per second down, \(Speed.number(shown.up)) up")
+                if let trace = shown.trace, trace.down.count > 1 {
+                    RunChart(trace: trace, isLive: isLive)
+                        .frame(height: 46)
+                        .padding(.horizontal, 2)
+                }
+            }
+        }
+    }
+
+    // MARK: What was measured
+
+    private func tiles(_ speed: SpeedResult) -> some View {
+        let idle = speed.idleLatency
+        func delay(_ spread: Spread?) -> String {
+            guard let spread, let idle else { return "Not measured" }
+            let more = max(spread.median - idle, 0)
+            return "+\(Int(more.rounded())) ms · grade \(Diagnosis.grade(forDelay: more))"
+        }
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Readout(title: "Idle", value: idle.map { "\(Int($0.rounded())) ms" } ?? "–") {
+                    caption(speed.idle.map { "±\(Diagnosis.time($0.jitter)) from one to the next" } ?? "One round trip, line idle")
+                }
+                Readout(title: "Router", value: speed.router?.idle.map { Diagnosis.time($0.median) } ?? "–") {
+                    caption(speed.router.map { $0.asked == 0 ? "Not asked" : $0.lost == 0 ? "None of \($0.asked) lost" : "\($0.lost) of \($0.asked) lost" } ?? "Not asked")
+                }
+            }
+            HStack(spacing: 8) {
+                Readout(title: "Loading", value: speed.underDownload.map { "\(Int($0.median.rounded())) ms" } ?? "–") { caption(delay(speed.underDownload)) }
+                Readout(title: "Sending", value: speed.underUpload.map { "\(Int($0.median.rounded())) ms" } ?? "–") { caption(delay(speed.underUpload)) }
+            }
+        }
+    }
+
+    /// What the measurement says beyond its two figures, a sentence each.
+    @ViewBuilder private func said(_ speed: SpeedResult) -> some View {
+        let findings = Diagnosis.findings(for: speed)
+        if !findings.isEmpty {
+            Card {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(findings, id: \.title) { finding in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Circle().fill(color(finding.grade)).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(finding.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.primary)
+                                Text(finding.detail).font(.system(size: 11.5)).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+
+    private func goodFor(_ speed: SpeedResult) -> some View {
+        Card {
+            VStack(spacing: 7) {
+                ForEach(SpeedVerdict.verdicts(for: speed), id: \.title) { verdict in
+                    HStack(spacing: 8) {
+                        Circle().fill(color(verdict.grade)).frame(width: 7, height: 7)
+                        Text(verdict.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.primary).lineLimit(1)
+                        Spacer(minLength: 6)
+                        Text(verdict.detail).font(.system(size: 11.5)).foregroundStyle(Theme.tertiary).lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    /// The measurements so far as bars, this one in colour, with what the line usually delivers.
+    @ViewBuilder private func earlier(_ speed: SpeedResult) -> some View {
+        let results = model.history.results.suffix(30)
+        if results.count > 1 {
+            let top = max(results.map(\.down).max() ?? 1, 1)
+            Readout(title: "Earlier", value: "\(model.history.results.count) measurements") {
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(Array(results.enumerated()), id: \.offset) { _, result in
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(result.date == speed.date ? Theme.signal : Theme.primary.opacity(0.16))
+                            .frame(maxWidth: 9)
+                            .frame(height: max(26 * result.down / top, 2))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 26, alignment: .bottomLeading)
+                caption([model.usual.map { "Usually \(Speed.number($0))" }, model.history.best.map { "best \(Speed.number($0))" }].compactMap { $0 }.joined(separator: " · ") + " Mbit/s down")
+            }
+        }
+    }
+
+    /// Against whom, over what, and what it cost.
+    private func footer(_ speed: SpeedResult) -> some View {
+        let server = speed.place.map { "Against Apple in \($0)" } ?? "Against Apple's measuring servers"
+        let over = speed.link.map { link in
+            link.isWireless ? [link.standard ?? "Wi-Fi", link.band, link.width.map { "\($0) MHz" }].compactMap { $0 }.joined(separator: ", ") : "cable"
+        }
+        return caption([server, over.map { "over \($0)" }, "moved \(Int(speed.megabytes.rounded())) MB", Speed.age(speed.date, now: Date())].compactMap { $0 }.joined(separator: " · "), lines: 2)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, 8)
+    }
+
+    private func color(_ grade: SpeedVerdict.Grade) -> Color {
+        switch grade {
+        case .good: Theme.signal
+        case .fair: Theme.tertiary
+        case .poor: Theme.accent.opacity(0.35)
+        }
+    }
+
+    private func caption(_ text: String, lines: Int = 1) -> some View {
+        Text(text).font(.system(size: 10.5)).foregroundStyle(Theme.tertiary).lineLimit(lines)
+    }
+}
+
+/// Three quarters of a circle, open at the bottom, filled from the left to a share.
+private struct DialArc: Shape {
+    var share: Double
+
+    var animatableData: Double {
+        get { share }
+        set { share = newValue }
+    }
+
+    /// The middle of the dial and how far its outer arc lies from it.
+    static func frame(in rect: CGRect) -> (center: CGPoint, radius: CGFloat) {
+        let radius = min(rect.width / 2, rect.height * 0.62) - 18
+        return (CGPoint(x: rect.midX, y: rect.minY + radius + 18), radius)
+    }
+
+    /// The angle at a share of the way round, in degrees: from lower left over the top to lower right.
+    static func angle(at share: Double) -> Double {
+        150 + 240 * min(max(share, 0), 1)
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let frame = Self.frame(in: rect)
+        path.addArc(center: frame.center, radius: frame.radius, startAngle: .degrees(Self.angle(at: 0)), endAngle: .degrees(Self.angle(at: max(share, 0.001))), clockwise: false)
+        return path
+    }
+}
+
+/// What does not move on the dial: a mark at every speed that has one, a figure at every
+/// tenfold, where the line usually stands, and how high it got in this run.
+private struct DialFace: View {
+    let top: Double
+    /// Megabits per second.
+    let usual: Double?
+    let peakDown: Double?
+    let peakUp: Double?
+
+    var body: some View {
+        Canvas { context, size in
+            let frame = DialArc.frame(in: CGRect(origin: .zero, size: size))
+            func point(_ share: Double, _ radius: CGFloat) -> CGPoint {
+                let angle = DialArc.angle(at: share) * .pi / 180
+                return CGPoint(x: frame.center.x + cos(angle) * radius, y: frame.center.y + sin(angle) * radius)
+            }
+            for mark in SpeedScale.marks where mark <= top {
+                let share = SpeedScale.share(of: mark, top: top), isTenfold = log10(mark) == log10(mark).rounded()
+                var line = Path()
+                line.move(to: point(share, frame.radius + 8))
+                line.addLine(to: point(share, frame.radius + (isTenfold ? 14 : 11)))
+                context.stroke(line, with: .color(Theme.primary.opacity(isTenfold ? 0.4 : 0.2)), lineWidth: 1)
+                if isTenfold {
+                    context.draw(Text(SpeedScale.label(mark)).font(.system(size: 9, weight: .medium)).foregroundColor(Theme.tertiary), at: point(share, frame.radius + 23), anchor: .center)
+                }
+            }
+            // Where the line usually stands: a small mark inside the outer arc.
+            if let usual, usual > 0 {
+                let at = point(SpeedScale.share(of: usual, top: top), frame.radius - 9)
+                context.fill(Path(ellipseIn: CGRect(x: at.x - 2, y: at.y - 2, width: 4, height: 4)), with: .color(Theme.primary.opacity(0.55)))
+            }
+            // How high each way got while it was measured.
+            for (peak, radius, half) in [(peakDown, frame.radius, CGFloat(7)), (peakUp, frame.radius - 17, CGFloat(4.5))] {
+                guard let peak, peak > 1 else { continue }
+                let share = SpeedScale.share(of: peak, top: top)
+                var line = Path()
+                line.move(to: point(share, radius - half))
+                line.addLine(to: point(share, radius + half))
+                context.stroke(line, with: .color(Theme.primary.opacity(0.9)), lineWidth: 1.5)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The run itself: what went through the line from its first to its last moment, loading in
+/// one colour and sending in the other.
+private struct RunChart: View {
+    let trace: SpeedTrace
+    let isLive: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            // A run takes about four dozen looks; while it goes on, the room for the rest stays open.
+            let count = max(trace.down.count, trace.up.count), slots = max(count, isLive ? 46 : 2)
+            let top = max(trace.down.max() ?? 0, trace.up.max() ?? 0, 1)
+            func curve(_ values: [Double]) -> Path {
+                var path = Path()
+                for (index, value) in values.enumerated() {
+                    let point = CGPoint(x: size.width * CGFloat(index) / CGFloat(slots - 1), y: size.height - 2 - (size.height - 4) * CGFloat(value / top))
+                    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                return path
+            }
+            func area(_ values: [Double]) -> Path {
+                var path = curve(values)
+                path.addLine(to: CGPoint(x: size.width * CGFloat(values.count - 1) / CGFloat(slots - 1), y: size.height))
+                path.addLine(to: CGPoint(x: 0, y: size.height))
+                path.closeSubpath()
+                return path
+            }
+            context.fill(area(trace.down), with: .linearGradient(Gradient(colors: [Theme.signal.opacity(0.42), Theme.signal.opacity(0.04)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            context.stroke(curve(trace.down), with: .color(Theme.signal), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            context.stroke(curve(trace.up), with: .color(Theme.accent.opacity(0.85)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            context.stroke(Path(CGRect(x: 0, y: size.height - 0.5, width: size.width, height: 0.5)), with: .color(Theme.hairline), lineWidth: 1)
+        }
+        .accessibilityHidden(true)
+    }
+}

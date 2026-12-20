@@ -41,6 +41,26 @@ public final class RadarModel {
         case failed
     }
 
+    /// What is seen of a measurement while it runs: what went through the line a few times a
+    /// second, and how the router answered meanwhile.
+    struct Live: Equatable, Sendable {
+        var down: [Double] = []
+        var up: [Double] = []
+        /// Answers of the router in milliseconds while the line was idle and while it was busy.
+        var routerIdle: [Double] = []
+        var routerBusy: [Double] = []
+        var asked = 0
+        var lost = 0
+        var link: LinkFacts?
+        var gateway: String?
+
+        /// Which way the line is being measured right now. Nil before anything moves.
+        var isSending: Bool? {
+            guard let down = down.last, let up = up.last, max(down, up) > 1_000_000 else { return nil }
+            return up > down
+        }
+    }
+
     /// Everything the module touches outside of the app. Replaced in previews and tests.
     struct World: Sendable {
         var scan: @Sendable () async -> Look = {
@@ -66,6 +86,16 @@ public final class RadarModel {
         /// Bytes since boot through the real network interfaces.
         var traffic: @Sendable () -> (received: UInt64, sent: UInt64) = { NetworkMeter.totals() }
         var canMeasure = SpeedTest.isAvailable
+        /// How this Mac is attached: the interface the internet is reached through, what its link
+        /// says about itself, and the router's address.
+        var path: @Sendable () async -> (link: LinkFacts?, gateway: String?) = {
+            await background {
+                let link = Link.current()
+                return (link.flatMap { Wireless.facts(for: $0.interface) }, link?.gateway)
+            }
+        }
+        /// How long one address takes to answer, in seconds. Nil if it kept silent.
+        var echo: @Sendable (String) async -> TimeInterval? = { address in await background { Echo.times(to: [address], rounds: 1, waiting: 0.6)[address] } }
         /// Asks one device a few times how long it takes to answer and hands over each answer as it comes.
         var ping: @Sendable (String, @escaping @Sendable (TimeInterval?) -> Void) async -> Void = { address, report in
             await background { Echo.series(to: address, report: report) }
@@ -97,6 +127,7 @@ public final class RadarModel {
     /// Whether the fence around the shut-out devices stands right now.
     private(set) var isFenced = false
     private(set) var phase = Phase.idle
+    private(set) var live = Live()
     /// The last measurement, and the ones before it.
     private(set) var speed: SpeedResult?
     private(set) var history = SpeedHistory()
@@ -114,6 +145,7 @@ public final class RadarModel {
     @ObservationIgnored private var cancelMeasuring: (@Sendable () -> Void)?
     @ObservationIgnored private var follow: Hold?
     @ObservationIgnored private var counted: (received: UInt64, sent: UInt64, at: TimeInterval)?
+    @ObservationIgnored private var ticks = 0
     @ObservationIgnored private let preferences: Store<Settings>
     @ObservationIgnored private var line: HelperLine<RadarCall>?
     @ObservationIgnored private var watch: Hold?
@@ -193,10 +225,18 @@ public final class RadarModel {
     func measure() {
         guard world.canMeasure, !isMeasuring else { return }
         phase = .measuring(down: 0, up: 0)
+        live = Live()
         counted = nil
+        ticks = 0
         let run = world.measure()
         cancelMeasuring = run.cancel
         follow = context.sample(every: 0.25, "Follows the measurement of the connection") { [weak self] in self?.count() }
+        Task { [weak self, world] in
+            // What the link says about itself, read once: it does not change in fifteen seconds.
+            let path = await world.path()
+            self?.live.link = path.link
+            self?.live.gateway = path.gateway
+        }
         Task { [weak self] in
             let result = await run.result()
             self?.finish(result)
@@ -212,15 +252,36 @@ public final class RadarModel {
         defer { counted = (totals.received, totals.sent, now) }
         guard let counted, now > counted.at, totals.received >= counted.received, totals.sent >= counted.sent, isMeasuring else { return }
         let seconds = now - counted.at
-        phase = .measuring(down: Double(totals.received - counted.received) * 8 / seconds, up: Double(totals.sent - counted.sent) * 8 / seconds)
+        let down = Double(totals.received - counted.received) * 8 / seconds, up = Double(totals.sent - counted.sent) * 8 / seconds
+        phase = .measuring(down: down, up: up)
+        live.down.append(down)
+        live.up.append(up)
+        // Every half second the router is asked as well: how it answers while the line is
+        // idle, and how while it is busy, tells whose part of the way slows down.
+        ticks += 1
+        guard ticks % 2 == 0, let gateway = live.gateway else { return }
+        let isBusy = max(down, up) > 1_000_000
+        live.asked += 1
+        Task { [weak self, world] in
+            let answer = await world.echo(gateway)
+            guard let self, isMeasuring else { return }
+            guard let answer else { return live.lost += 1 }
+            if isBusy { live.routerBusy.append(answer * 1000) } else { live.routerIdle.append(answer * 1000) }
+        }
     }
 
     private func finish(_ result: SpeedResult?) {
         follow?.release()
         follow = nil
         cancelMeasuring = nil
-        guard let result else { return phase = .failed }
+        guard var result else { return phase = .failed }
         phase = .idle
+        // What only this Mac saw goes into the result: its link, its router, and the run itself.
+        result.link = live.link
+        if live.asked > 0 {
+            result.router = RouterProbe(idle: Spread(live.routerIdle), loaded: Spread(live.routerBusy), asked: live.asked, lost: live.lost)
+        }
+        if live.down.count >= 4 { result.trace = SpeedTrace(down: live.down, up: live.up) }
         speed = result
         history.add(result)
         if isLive { try? speeds.save(history) }
@@ -362,6 +423,12 @@ public final class RadarModel {
     }
 
     #if DEBUG
+    /// Puts a measurement that is under way in place for a picture of it.
+    func showRun(down: [Double], up: [Double]) {
+        phase = .measuring(down: down.last ?? 0, up: up.last ?? 0)
+        live = Live(down: down, up: up)
+    }
+
     /// Puts answers and findings in place for a picture of them.
     func show(pinging: Pinging, services: [Device.ID: [Service]]) {
         self.pinging = pinging

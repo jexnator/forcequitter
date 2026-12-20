@@ -108,6 +108,12 @@ enum Preview {
                 write(render(toolbar, size: CGSize(width: 882, height: 124), appearance: appearance), to: directory.appending(path: "toolbar-\(suffix).png"))
             }
         }
+        if wanted("speed-sheet") {
+            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                write(render(RadarPreview.speedSheet(), size: CGSize(width: 380, height: 900), appearance: appearance),
+                      to: directory.appending(path: "speed-sheet-\(appearance == .darkAqua ? "dark" : "light").png"))
+            }
+        }
         if wanted("typing") {
             for (index, look) in CapturePreview.looks.enumerated() {
                 for isDrawn in [false, true] {
