@@ -46,15 +46,21 @@ public struct Hello: HelperCall {
 
 /// Maps namespaces to the code that answers them. Built once when the helper starts.
 public struct Router: Sendable {
-    private var routes: [String: @Sendable (Data) -> Result<Data, Failure>] = [:]
+    private var routes: [String: @Sendable (Data, Peer) -> Result<Data, Failure>] = [:]
 
     public init() {}
 
     /// Registers the handler of one namespace. A handler refuses a call by returning nil.
     public mutating func serve<Call: HelperCall>(_ type: Call.Type, _ handle: @escaping @Sendable (Call) -> Call.Reply?) {
-        routes[Call.namespace] = { body in
+        serve(type) { call, _ in handle(call) }
+    }
+
+    /// The same for a handler that holds something for the caller and needs to know when the
+    /// caller is gone, see `Lease`.
+    public mutating func serve<Call: HelperCall>(_ type: Call.Type, _ handle: @escaping @Sendable (Call, Peer) -> Call.Reply?) {
+        routes[Call.namespace] = { body, peer in
             guard let call = try? JSONDecoder().decode(Call.self, from: body) else { return .failure(.malformed) }
-            guard let reply = handle(call) else { return .failure(.refused) }
+            guard let reply = handle(call, peer) else { return .failure(.refused) }
             return (try? JSONEncoder().encode(reply)).map(Result.success) ?? .failure(.malformed)
         }
     }
@@ -62,8 +68,8 @@ public struct Router: Sendable {
     /// What this router answers, in alphabetical order.
     public var namespaces: [String] { routes.keys.sorted() }
 
-    func route(_ namespace: String, _ body: Data) -> Result<Data, Failure> {
-        routes[namespace]?(body) ?? .failure(.unsupported)
+    func route(_ namespace: String, _ body: Data, from peer: Peer) -> Result<Data, Failure> {
+        routes[namespace]?(body, peer) ?? .failure(.unsupported)
     }
 }
 
@@ -103,13 +109,14 @@ public enum Wire {
     }
 
     /// Helper side: answers one message. Returns the failure it reported, if any.
+    /// - Parameter peer: The connection the message came over.
     @discardableResult
-    public static func answer(_ message: xpc_object_t, into reply: xpc_object_t, using router: Router) -> Failure? {
+    public static func answer(_ message: xpc_object_t, into reply: xpc_object_t, using router: Router, from peer: Peer = Peer()) -> Failure? {
         let result: Result<Data, Failure>
         if xpc_dictionary_get_int64(message, Key.version) != version {
             result = .failure(.incompatible)
         } else if let namespace = xpc_dictionary_get_string(message, Key.namespace), let body = data(in: message) {
-            result = router.route(String(cString: namespace), body)
+            result = router.route(String(cString: namespace), body, from: peer)
         } else {
             result = .failure(.malformed)
         }

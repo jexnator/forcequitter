@@ -50,7 +50,11 @@ public final class BoostModel {
         var started: @MainActor (pid_t) -> Double? = { Ledger.startTime(of: $0) }
         var guardFrozen: @MainActor ([pid_t]) -> Void = { Lifeline.guardFrozen($0) }
         var energy = Energy.probe()
-        var energyMode: @Sendable () -> EnergyMode = { Energy.current() }
+        var energyMode: @Sendable () async -> EnergyMode = {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: Energy.current()) }
+            }
+        }
         var setEnergy: @Sendable (EnergyMode) async -> Bool = { mode in
             await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -234,7 +238,7 @@ public final class BoostModel {
     private func raiseEnergy() {
         let wantsHigh = wantsHighPower
         Task { [world] in
-            let current = world.energyMode()
+            let current = await world.energyMode()
             let target: EnergyMode = wantsHigh ? .high : current == .low ? .automatic : current
             guard target != current else { return }
             guard context.host.root == .on else {

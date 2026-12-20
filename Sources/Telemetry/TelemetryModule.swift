@@ -123,7 +123,7 @@ private struct Overview: View {
         let now = model.now
         ScrollView {
             VStack(spacing: 8) {
-                Reading(title: "Processor", value: Format.percent(now.load)) {
+                Readout(title: "Processor", value: Format.percent(now.load)) {
                     HStack(alignment: .bottom, spacing: 10) {
                         HStack(alignment: .bottom, spacing: 3) {
                             ForEach(Array(now.cores.enumerated()), id: \.offset) { index, load in
@@ -137,7 +137,7 @@ private struct Overview: View {
                     caption(cores)
                 }
                 HStack(spacing: 8) {
-                    Reading(title: "Memory", value: Format.size(Double(now.memoryUsed))) {
+                    Readout(title: "Memory", value: Format.size(Double(now.memoryUsed))) {
                         GeometryReader { box in
                             Capsule().fill(Theme.highlight)
                                 .overlay(alignment: .leading) {
@@ -148,21 +148,21 @@ private struct Overview: View {
                         .frame(height: 5)
                         caption("Pressure \(pressure) · swap \(now.swapUsed == 0 ? "0" : Format.size(Double(now.swapUsed)))")
                     }
-                    Reading(title: "Graphics", value: now.graphics.map(Format.percent) ?? "–") {
+                    Readout(title: "Graphics", value: now.graphics.map(Format.percent) ?? "–") {
                         line(model.graphics.scaled(to: 1)).frame(height: 12)
                         caption(now.graphics == nil ? "This Mac does not say" : "Load of the graphics processor")
                     }
                 }
                 HStack(spacing: 8) {
                     if let hottest = now.temperatures.processor {
-                        Reading(title: "Hottest core", value: "\(Int(hottest.rounded())) °C") { caption(others) }
+                        Readout(title: "Hottest core", value: "\(Int(hottest.rounded())) °C") { caption(others) }
                     } else {
                         // Every Mac has a verdict on its own heat, also one that hands out no degrees.
-                        Reading(title: "Heat", value: heat) { caption("This Mac hands out no temperatures") }
+                        Readout(title: "Heat", value: heat) { caption("This Mac hands out no temperatures") }
                     }
-                    Reading(title: "Fans", value: now.fans.isEmpty ? "None" : "\(Int((now.fans.map(\.speed).max() ?? 0).rounded())) rpm") { caption(fans) }
+                    Readout(title: "Fans", value: now.fans.isEmpty ? "None" : "\(Int((now.fans.map(\.speed).max() ?? 0).rounded())) rpm") { caption(fans) }
                 }
-                Reading(title: "Network", value: Format.rate(now.received) + " ↓") {
+                Readout(title: "Network", value: Format.rate(now.received) + " ↓") {
                     line(model.traffic.scaled()).frame(height: 22)
                     caption("\(Format.rate(now.sent)) up")
                 }
@@ -238,27 +238,6 @@ private struct Overview: View {
         guard let fastest = fans.max(by: { $0.speed < $1.speed }) else { return "Cooled without moving parts" }
         if fastest.speed < 1 { return fans.count == 1 ? "Off · macOS in control" : "All off · macOS in control" }
         return fastest.maximum > 0 ? "of \(Int(fastest.maximum.rounded())) · macOS in control" : "macOS in control"
-    }
-}
-
-/// One reading: what it is, its value, and whatever shows it best.
-private struct Reading<Content: View>: View {
-    let title: String
-    let value: String
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.tertiary).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(value).font(.system(size: 19, weight: .light).monospacedDigit()).foregroundStyle(Theme.primary).lineLimit(1).fixedSize()
-                }
-                content
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -2,10 +2,18 @@ import Foundation
 import Hardware
 
 /// A sensor controller with whatever keys a test gives it.
-public final class FakeSensors: SensorBus, @unchecked Sendable {
+public final class FakeSensors: SensorControl, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: SensorValue]
     public private(set) var reads = 0
+    /// Every write that was taken, in order, as "KEY=hex".
+    public private(set) var writes: [String] = []
+    /// Keys the controller refuses to take, as it does for anyone but root.
+    public var locked: Set<String> = []
+    /// Keys that take a value only from the given attempt on, as fans do while macOS lets go.
+    public var slow: [String: Int] = [:]
+    /// Keys that say yes to a write and keep their old value.
+    public var deaf: Set<String> = []
 
     public init(_ values: [String: SensorValue]) {
         self.values = values
@@ -35,5 +43,26 @@ public final class FakeSensors: SensorBus, @unchecked Sendable {
             reads += 1
             return values[key]
         }
+    }
+
+    public func write(_ key: String, _ bytes: [UInt8]) -> Bool {
+        lock.withLock {
+            guard let current = values[key], current.bytes.count == bytes.count, !locked.contains(key) else { return false }
+            if let left = slow[key], left > 0 {
+                slow[key] = left - 1
+                return false
+            }
+            if !deaf.contains(key) { values[key] = SensorValue(type: current.type, bytes: bytes) }
+            writes.append("\(key)=" + bytes.map { String(format: "%02x", $0) }.joined())
+            return true
+        }
+    }
+
+    public func number(_ key: String) -> Double? {
+        lock.withLock { values[key]?.number }
+    }
+
+    public func clearWrites() {
+        lock.withLock { writes = [] }
     }
 }

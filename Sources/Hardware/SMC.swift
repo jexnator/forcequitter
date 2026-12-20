@@ -42,8 +42,34 @@ public protocol SensorBus: Sendable {
     func read(_ key: String) -> SensorValue?
 }
 
-/// The system management controller of this Mac, read only. Any user may read it.
-public final class SystemSensors: SensorBus, @unchecked Sendable {
+/// A controller that also takes values. Only root gets a write through, and only the helper
+/// ever asks: each caller writes the handful of keys it knows and checks every write by reading
+/// the key back.
+public protocol SensorControl: SensorBus {
+    /// False if the controller did not take the value: no such key, wrong size, not root.
+    func write(_ key: String, _ bytes: [UInt8]) -> Bool
+}
+
+public extension SensorValue {
+    /// The bytes of a number in one of the encodings speeds use. Nil for any other encoding.
+    static func encode(_ number: Double, as type: String) -> [UInt8]? {
+        switch type {
+        case "flt ":
+            return withUnsafeBytes(of: Float32(number)) { Array($0) }
+        case "fpe2":
+            guard (0..<16384).contains(number) else { return nil }
+            let raw = UInt16(number * 4)
+            return [UInt8(raw >> 8), UInt8(raw & 0xFF)]
+        case "ui8 ":
+            return (0...255).contains(number) ? [UInt8(number)] : nil
+        default:
+            return nil
+        }
+    }
+}
+
+/// The system management controller of this Mac. Any user may read it; writing takes root.
+public final class SystemSensors: SensorControl, @unchecked Sendable {
     /// The controller's request block. Its layout is fixed by the driver: eighty bytes.
     private struct Request {
         var key: UInt32 = 0
@@ -61,7 +87,7 @@ public final class SystemSensors: SensorBus, @unchecked Sendable {
     }
 
     private enum Command {
-        static let read: UInt8 = 5, key: UInt8 = 8, describe: UInt8 = 9
+        static let read: UInt8 = 5, write: UInt8 = 6, key: UInt8 = 8, describe: UInt8 = 9
     }
 
     private let connection: io_connect_t
@@ -95,25 +121,41 @@ public final class SystemSensors: SensorBus, @unchecked Sendable {
     }
 
     public func read(_ key: String) -> SensorValue? {
-        guard key.utf8.count == 4 else { return nil }
-        let code = key.utf8.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-        var layout = lock.withLock { layouts[key] }
-        if layout == nil {
-            var request = Request()
-            request.key = code
-            request.command = Command.describe
-            guard let answer = call(request) else { return nil }
-            layout = (answer.type, answer.size)
-            lock.withLock { layouts[key] = layout }
-        }
-        guard let layout, (1...32).contains(layout.size) else { return nil }
+        guard let layout = layout(of: key) else { return nil }
         var request = Request()
-        request.key = code
+        request.key = Self.code(key)
         request.size = layout.size
         request.command = Command.read
         guard let answer = call(request) else { return nil }
         let bytes = withUnsafeBytes(of: answer.bytes) { Array($0.prefix(Int(layout.size))) }
         return SensorValue(type: Self.text(layout.type), bytes: bytes)
+    }
+
+    public func write(_ key: String, _ bytes: [UInt8]) -> Bool {
+        // The controller is told the size it already has for the key, never a size of ours.
+        guard let layout = layout(of: key), bytes.count == Int(layout.size) else { return false }
+        var request = Request()
+        request.key = Self.code(key)
+        request.size = layout.size
+        request.command = Command.write
+        withUnsafeMutableBytes(of: &request.bytes) { $0.copyBytes(from: bytes) }
+        return call(request) != nil
+    }
+
+    /// Encoding and size of a key. Nil for a key the controller does not have.
+    private func layout(of key: String) -> (type: UInt32, size: UInt32)? {
+        guard key.utf8.count == 4 else { return nil }
+        if let known = lock.withLock({ layouts[key] }) { return known }
+        var request = Request()
+        request.key = Self.code(key)
+        request.command = Command.describe
+        guard let answer = call(request), (1...32).contains(answer.size) else { return nil }
+        lock.withLock { layouts[key] = (answer.type, answer.size) }
+        return (answer.type, answer.size)
+    }
+
+    private static func code(_ key: String) -> UInt32 {
+        key.utf8.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
     }
 
     private func call(_ request: Request) -> Request? {

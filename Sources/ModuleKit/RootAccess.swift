@@ -1,4 +1,5 @@
 import ForcequitterKit
+import Foundation
 import ServiceManagement
 @preconcurrency import XPC
 
@@ -38,6 +39,48 @@ public enum RootAccess {
 
     public static func openSettings() {
         SMAppService.openSystemSettingsLoginItems()
+    }
+
+    /// A line to the helper that stays open. What the helper holds for the app (fan speeds, see
+    /// `Lease`) it holds for as long as this line is up: closing it, quitting or crashing gives
+    /// everything back. Nothing has to be polled for that.
+    public final class Session: @unchecked Sendable {
+        private let connection: xpc_connection_t
+        private let lock = NSLock()
+        private var isClosed = false
+
+        /// Nil if the build carries no team signature.
+        /// - Parameter onLoss: The line went down without `close` being called: the helper took
+        ///   back what it held, or died. Called on a background queue, once.
+        public init?(onLoss: @escaping @Sendable () -> Void) {
+            guard let requirement = Identity.requirement(for: Identity.helper) else { return nil }
+            connection = xpc_connection_create_mach_service(Identity.helper, nil, UInt64(XPC_CONNECTION_MACH_SERVICE_PRIVILEGED))
+            guard xpc_connection_set_peer_code_signing_requirement(connection, requirement) == 0 else { return nil }
+            xpc_connection_set_event_handler(connection) { [weak self] event in
+                guard xpc_get_type(event) == XPC_TYPE_ERROR, let self, lock.withLock({ let was = self.isClosed; self.isClosed = true; return !was }) else { return }
+                xpc_connection_cancel(connection)
+                onLoss()
+            }
+            xpc_connection_activate(connection)
+        }
+
+        deinit {
+            close()
+        }
+
+        /// Sends one call over the line and waits for the answer. Blocks, so call it off the main thread.
+        public func send<Call: HelperCall>(_ call: Call) -> Result<Call.Reply, Failure> {
+            guard !lock.withLock({ isClosed }) else { return .failure(.unreachable) }
+            let message = xpc_dictionary_create_empty()
+            guard Wire.pack(call, into: message) else { return .failure(.malformed) }
+            return Wire.unpack(Call.self, from: xpc_connection_send_message_with_reply_sync(connection, message))
+        }
+
+        /// Hangs up. The helper takes back whatever it held for this line.
+        public func close() {
+            guard lock.withLock({ let was = isClosed; isClosed = true; return !was }) else { return }
+            xpc_connection_cancel(connection)
+        }
     }
 
     /// Sends one call and waits for the answer. Blocks, so call it off the main thread.

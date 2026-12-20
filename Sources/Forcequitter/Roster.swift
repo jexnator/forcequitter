@@ -1,5 +1,6 @@
 import Boost
 import Displays
+import Fans
 import Launcher
 import ModuleKit
 import Processes
@@ -13,6 +14,7 @@ enum Roster {
         ProcessesModule.manifest,
         TelemetryModule.manifest,
         DisplaysModule.manifest,
+        FansModule.manifest,
         BoostModule.manifest,
         ToolsModule.manifest,
         LauncherModule.manifest,

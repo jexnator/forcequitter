@@ -37,7 +37,7 @@ private final class Bench {
             },
             lift: { restraint, pid in self.log.append("-\(restraint.rawValue) \(pid)") },
             audible: { self.audible }, started: { Double($0) }, guardFrozen: { self.guarded = $0.sorted() },
-            energy: energy, energyMode: { MainActor.assumeIsolated { self.mode } },
+            energy: energy, energyMode: { await MainActor.run { self.mode } },
             setEnergy: { mode in
                 await MainActor.run {
                     self.modes.append(mode)

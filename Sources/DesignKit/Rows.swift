@@ -130,6 +130,55 @@ public struct Card<Content: View>: View {
     }
 }
 
+/// One reading on a card: what it is, its value, and whatever shows it best.
+public struct Readout<Content: View>: View {
+    private let title: String
+    private let value: String
+    private let content: Content
+
+    public init(title: String, value: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.value = value
+        self.content = content()
+    }
+
+    public var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.tertiary).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(value).font(.system(size: 19, weight: .light).monospacedDigit()).foregroundStyle(Theme.primary).lineLimit(1).fixedSize()
+                }
+                content
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A bar that is filled to a share between 0 and 1.
+public struct Meter: View {
+    private let share: Double
+    private let tint: Color
+
+    public init(_ share: Double, tint: Color = Theme.signal) {
+        self.share = share
+        self.tint = tint
+    }
+
+    public var body: some View {
+        GeometryReader { box in
+            Capsule().fill(Theme.control)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(tint).frame(width: max(box.size.width * min(max(share, 0), 1), share > 0 ? 4 : 0))
+                }
+        }
+        .frame(height: 4)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A line through values between 0 and 1, oldest on the left.
 public struct Sparkline: Shape {
     private let values: [Double]
