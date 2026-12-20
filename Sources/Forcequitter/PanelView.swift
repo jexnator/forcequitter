@@ -1,3 +1,4 @@
+import DesignKit
 import SwiftUI
 
 /// The whole panel: header, list, search capsule and tabs, laid out like a phone screen.
@@ -49,7 +50,7 @@ private struct Header: View {
                     // Every finished action presses the kill switch once.
                     .scaleEffect(isPressed ? 0.78 : 1)
                     .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.5), value: isPressed)
-                    .onChange(of: model.pulse) { _ in
+                    .onChange(of: model.pulse) {
                         isPressed = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { isPressed = false }
                     }

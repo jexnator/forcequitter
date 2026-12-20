@@ -1,6 +1,6 @@
 import Darwin
 import Testing
-@testable import ForcequitterCore
+@testable import ProcessesCore
 
 @Suite struct ProgramTests {
     private func entry(_ pid: pid_t, _ path: String, uid: uid_t = getuid(), parent: pid_t = 1) -> ProcessEntry {

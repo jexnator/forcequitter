@@ -4,13 +4,16 @@ import PackageDescription
 // No third-party dependencies on purpose: everything is built on frameworks that ship with macOS.
 let package = Package(
     name: "Forcequitter",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "ForcequitterCore"),
-        .executableTarget(name: "Forcequitter", dependencies: ["ForcequitterCore"]),
-        .executableTarget(name: "ForcequitterHelper", dependencies: ["ForcequitterCore"]),
-        .target(name: "TestSupport", dependencies: ["ForcequitterCore"], path: "Tests/TestSupport"),
-        .testTarget(name: "ForcequitterCoreTests", dependencies: ["ForcequitterCore", "TestSupport"]),
+        .target(name: "ForcequitterKit"),
+        .target(name: "DesignKit"),
+        .target(name: "ProcessesCore", dependencies: ["ForcequitterKit"]),
+        .executableTarget(name: "Forcequitter", dependencies: ["ForcequitterKit", "DesignKit", "ProcessesCore"]),
+        .executableTarget(name: "ForcequitterHelper", dependencies: ["ForcequitterKit", "ProcessesCore"]),
+        .target(name: "TestSupport", dependencies: ["ProcessesCore"], path: "Tests/TestSupport"),
+        .testTarget(name: "ForcequitterKitTests", dependencies: ["ForcequitterKit"]),
+        .testTarget(name: "ProcessesCoreTests", dependencies: ["ProcessesCore", "TestSupport"]),
         .testTarget(name: "ForcequitterTests", dependencies: ["Forcequitter", "TestSupport"]),
     ]
 )

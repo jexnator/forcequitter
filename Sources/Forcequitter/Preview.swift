@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
-import ForcequitterCore
+import DesignKit
+import ProcessesCore
 import SwiftUI
 import UniformTypeIdentifiers
 

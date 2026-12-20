@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Testing
 import TestSupport
-@testable import ForcequitterCore
+@testable import ProcessesCore
 
 @Suite struct ObstacleTests {
     private let me: uid_t = 501

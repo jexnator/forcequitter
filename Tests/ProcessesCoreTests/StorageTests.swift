@@ -1,7 +1,7 @@
 import Foundation
+import ForcequitterKit
 import Testing
-import XPC
-@testable import ForcequitterCore
+@testable import ProcessesCore
 
 @Suite struct StorageTests {
     @Test func blocklistRoundTrips() throws {
@@ -28,16 +28,21 @@ import XPC
         #expect(Blocklist(file: file).load().isEmpty)
     }
 
-    @Test func requestsSurviveTheWire() throws {
-        let message = xpc_dictionary_create_empty()
-        let request = HelperRequest.terminate(Target(path: "/Applications/Foo.app"), .block)
-        Wire.pack(request, into: message)
-        guard case .terminate(let target, let verdict) = try #require(Wire.unpack(HelperRequest.self, from: message)) else {
-            Issue.record("wrong request decoded")
-            return
-        }
-        #expect(target.path == "/Applications/Foo.app" && verdict == .block)
-        #expect(Wire.unpack(Outcome.self, from: xpc_dictionary_create_empty()) == nil)
+    @Test func aCallKeepsTheShapeOlderHelpersRead() throws {
+        // A helper from before the envelope decodes exactly this JSON. As long as the shape holds,
+        // an app update never meets a helper it cannot talk to.
+        let call = ProcessesCall.terminate(Target(path: "/Applications/Foo.app"), .block)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        #expect(String(decoding: try encoder.encode(call), as: UTF8.self)
+            == #"{"terminate":{"_0":{"path":"/Applications/Foo.app"},"_1":"block"}}"#)
+        #expect(ProcessesCall.namespace == "processes")
+
+        // Restoring only ever touches the system domain, whatever the app sends.
+        let foreign = LaunchdService(domain: "gui/501", label: "com.vendor.agent")
+        #expect(ProcessesCall.restore([foreign]).perform().services.isEmpty)
+        // An invalid target is refused before anything is signalled.
+        #expect(ProcessesCall.terminate(Target(path: "/sbin/launchd"), .kill).perform().killed == 0)
     }
 
     @Test(arguments: [("com.vendor.agent", true), ("homebrew.mxcl.postgresql@14", true), ("", false),

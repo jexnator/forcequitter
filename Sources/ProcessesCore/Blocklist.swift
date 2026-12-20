@@ -1,4 +1,5 @@
 import Foundation
+import ForcequitterKit
 
 /// A program the user has banned from running.
 public struct BlockRule: Codable, Identifiable, Equatable, Sendable {
@@ -24,35 +25,20 @@ public struct BlockRule: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-/// Persistence of the block rules as a small JSON file.
+/// Persistence of the block rules.
 public struct Blocklist: Sendable {
-    public let file: URL
+    private let store: Store<[BlockRule]>
 
-    /// Defaults to `~/Library/Application Support/Forcequitter/blocklist.json`.
+    /// Defaults to `blocklist.json` in Forcequitter's folder under Application Support.
     public init(file: URL? = nil) {
-        self.file = file ?? URL.applicationSupportDirectory.appending(path: "Forcequitter/blocklist.json")
+        store = Store(file: file ?? Files.home.appending(path: "blocklist.json"))
     }
 
     public func load() -> [BlockRule] {
-        guard let data = try? Data(contentsOf: file) else { return [] }
-        return (try? Self.decoder.decode([BlockRule].self, from: data)) ?? []
+        store.load() ?? []
     }
 
     public func save(_ rules: [BlockRule]) throws {
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Self.encoder.encode(rules).write(to: file, options: .atomic)
+        try store.save(rules)
     }
-
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }()
-
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
 }

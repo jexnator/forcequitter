@@ -3,22 +3,28 @@ import SwiftUI
 
 /// The Forcequitter mark is a kill switch: a button shaped like a stop sign, carrying a power symbol
 /// cut from the same octagon. One geometry serves the panel, the menu bar and the app icon.
-struct Mark: View {
-    var body: some View {
+public struct Mark: View {
+    public init() {}
+
+    public var body: some View {
         Plate().fill(Theme.signal).overlay(Symbol().fill(Theme.onSignal))
     }
 
     /// The button: a regular octagon, flat side up.
-    struct Plate: Shape {
-        func path(in rect: CGRect) -> Path {
+    public struct Plate: Shape {
+        public init() {}
+
+        public func path(in rect: CGRect) -> Path {
             Mark.polygon(Mark.octagon(apothem: min(rect.width, rect.height) / 2), in: rect)
         }
     }
 
     /// The power symbol: an octagon ring left open at the top, and the bar through the opening.
     /// Built from exact corner points, so it looks the same at 16 and at 1024 pixels.
-    struct Symbol: Shape {
-        func path(in rect: CGRect) -> Path {
+    public struct Symbol: Shape {
+        public init() {}
+
+        public func path(in rect: CGRect) -> Path {
             let half = min(rect.width, rect.height) / 2
             let apothem = half * 0.54, weight = half * 0.22
             let corner = apothem * tan(.pi / 8)
@@ -53,7 +59,7 @@ struct Mark: View {
     /// Artwork for the status item. Idle, it is a template silhouette with the symbol left open, so
     /// macOS tints it like every other menu bar icon. Lit, it shows its real colours.
     /// - Parameter scale: Size of the mark within its frame; animated to make the switch feel pressed.
-    @MainActor static func statusImage(lit: Bool, scale: CGFloat = 1) -> NSImage {
+    @MainActor public static func statusImage(lit: Bool, scale: CGFloat = 1) -> NSImage {
         let signal = NSColor(Theme.signal), ink = NSColor(Theme.onSignal)
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }

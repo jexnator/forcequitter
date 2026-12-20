@@ -3,7 +3,8 @@ import Foundation
 import Testing
 import TestSupport
 @testable import Forcequitter
-@testable import ForcequitterCore
+import DesignKit
+@testable import ProcessesCore
 
 /// Drives the model the way the panel does, against real processes. The block list lives in a
 /// temporary file, so the user's own list is never touched.

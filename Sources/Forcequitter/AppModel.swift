@@ -1,5 +1,7 @@
 import AppKit
-import ForcequitterCore
+import DesignKit
+import ForcequitterKit
+import ProcessesCore
 import ServiceManagement
 import UniformTypeIdentifiers
 
@@ -143,7 +145,7 @@ final class AppModel: ObservableObject {
         let services = blocklist.load().flatMap(\.services)
         services.filter { $0.domain != Launchd.systemDomain }.forEach(Launchd.restore)
         let system = services.filter { $0.domain == Launchd.systemDomain }
-        if !system.isEmpty, RootAccess.send(.restore(system)) == nil {
+        if !system.isEmpty, case .failure = RootAccess.send(ProcessesCall.restore(system)) {
             let commands = system.map { "sudo launchctl enable \($0.domain)/\($0.label)" }.joined(separator: "\n")
             FileHandle.standardError.write(Data("Root access is off. Enable these jobs yourself:\n\(commands)\n".utf8))
         }
@@ -351,7 +353,7 @@ final class AppModel: ObservableObject {
         Task {
             await Engine.run {
                 session.forEach(Launchd.restore)
-                if escalate, !system.isEmpty { _ = RootAccess.send(.restore(system)) }
+                if escalate, !system.isEmpty { _ = RootAccess.send(ProcessesCall.restore(system)) }
             }
             let stuck = !system.isEmpty && !escalate
             show(Notice(title: "\(rule.name) may run again.",

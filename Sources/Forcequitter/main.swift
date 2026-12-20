@@ -1,5 +1,5 @@
 import AppKit
-import ForcequitterCore
+import ForcequitterKit
 
 /// Menu bar app: no Dock icon, no main window, just the status item and its panel.
 @MainActor

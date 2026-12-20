@@ -1,5 +1,6 @@
 import AppKit
-import ForcequitterCore
+import DesignKit
+import ProcessesCore
 import SwiftUI
 
 /// Running programs of the current tab, or the search results across all of them.
@@ -28,7 +29,7 @@ struct ProgramList: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 10)
                 }
-                .onChange(of: model.cursor) { cursor in
+                .onChange(of: model.cursor) { _, cursor in
                     if let cursor { proxy.scrollTo(cursor) }
                 }
             }

@@ -1,3 +1,4 @@
+import DesignKit
 import SwiftUI
 
 /// The capsule at the bottom, modelled on Claude's composer: search on the left, the two verdicts on the right.

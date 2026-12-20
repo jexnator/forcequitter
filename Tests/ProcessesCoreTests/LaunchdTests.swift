@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import TestSupport
-@testable import ForcequitterCore
+@testable import ProcessesCore
 
 /// Exercises launchd for real with a throwaway job in the caller's login session.
 /// Opt-in, because it loads and unloads a job on the machine: `make test-system`.

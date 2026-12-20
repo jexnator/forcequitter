@@ -1,18 +1,28 @@
 import SwiftUI
 
 /// Round, glass-like button as in the Claude app: flat fill with a hairline of rim light.
-struct Orb<Glyph: View>: View {
-    let label: String
-    var size: CGFloat = 40
-    var fill = Theme.chrome
-    var tint = Theme.primary
-    let action: () -> Void
-    @ViewBuilder let glyph: Glyph
+public struct Orb<Glyph: View>: View {
+    private let label: String
+    private let size: CGFloat
+    private let fill: Color
+    private let tint: Color
+    private let action: () -> Void
+    private let glyph: Glyph
 
     @State private var isHovered = false
     @Environment(\.isEnabled) private var isEnabled
 
-    var body: some View {
+    public init(label: String, size: CGFloat = 40, fill: Color = Theme.chrome, tint: Color = Theme.primary,
+                action: @escaping () -> Void, @ViewBuilder glyph: () -> Glyph) {
+        self.label = label
+        self.size = size
+        self.fill = fill
+        self.tint = tint
+        self.action = action
+        self.glyph = glyph()
+    }
+
+    public var body: some View {
         Button(action: action) {
             glyph
                 .font(.system(size: size * 0.4, weight: .semibold))
@@ -31,7 +41,7 @@ struct Orb<Glyph: View>: View {
     }
 }
 
-extension Orb where Glyph == Image {
+public extension Orb where Glyph == Image {
     init(_ symbol: String, label: String, size: CGFloat = 40, fill: Color = Theme.chrome, tint: Color = Theme.primary,
          action: @escaping () -> Void) {
         self.init(label: label, size: size, fill: fill, tint: tint, action: action) { Image(systemName: symbol) }
@@ -39,8 +49,10 @@ extension Orb where Glyph == Image {
 }
 
 /// Gives every custom button the same quick, physical press.
-struct Pressable: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct Pressable: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.93 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -48,8 +60,10 @@ struct Pressable: ButtonStyle {
 }
 
 /// The two uneven lines of the Claude menu button.
-struct MenuGlyph: View {
-    var body: some View {
+public struct MenuGlyph: View {
+    public init() {}
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Capsule().frame(width: 17, height: 2)
             Capsule().frame(width: 11, height: 2)
@@ -58,11 +72,16 @@ struct MenuGlyph: View {
 }
 
 /// Selection state of a row: empty ring, filled tick, or a lock for what must not be ended.
-struct Tick: View {
-    let isOn: Bool
-    let isLocked: Bool
+public struct Tick: View {
+    private let isOn: Bool
+    private let isLocked: Bool
 
-    var body: some View {
+    public init(isOn: Bool, isLocked: Bool = false) {
+        self.isOn = isOn
+        self.isLocked = isLocked
+    }
+
+    public var body: some View {
         ZStack {
             if isLocked {
                 Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Theme.tertiary)
@@ -79,14 +98,14 @@ struct Tick: View {
 }
 
 /// Small label for facts about a row, e.g. that it runs as root.
-struct Tag: View {
-    let text: String
+public struct Tag: View {
+    private let text: String
 
-    init(_ text: String) {
+    public init(_ text: String) {
         self.text = text
     }
 
-    var body: some View {
+    public var body: some View {
         Text(text)
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
             .foregroundStyle(Theme.tertiary)

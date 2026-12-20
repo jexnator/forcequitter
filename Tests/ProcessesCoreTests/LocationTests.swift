@@ -1,5 +1,5 @@
 import Testing
-@testable import ForcequitterCore
+@testable import ProcessesCore
 
 @Suite struct LocationTests {
     @Test(arguments: [

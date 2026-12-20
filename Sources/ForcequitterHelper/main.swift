@@ -1,10 +1,11 @@
 import Foundation
-import ForcequitterCore
+import ForcequitterKit
+import ProcessesCore
 @preconcurrency import XPC
 
 /// Privileged helper. launchd starts it as root when the app connects and it exits again once idle,
-/// so no root process lingers. It ends programs the user's session may not signal and manages their
-/// launchd jobs in the system domain. Nothing else.
+/// so no root process lingers. It answers the typed calls of the modules registered below and
+/// nothing else: no shell, no generic file or key access.
 enum Helper {
     /// Staying up a little longer than launchd's respawn throttle keeps back-to-back requests fast.
     private static let idleTimeout = DispatchTimeInterval.seconds(30)
@@ -19,6 +20,10 @@ enum Helper {
         // Set on the listener, the requirement makes XPC drop every request from any other sender.
         guard xpc_connection_set_peer_code_signing_requirement(listener, requirement) == 0 else { exit(EX_CONFIG) }
 
+        var router = Router()
+        router.serve(ProcessesCall.self) { $0.perform() }
+        let routes = router
+
         let idle = DispatchSource.makeTimerSource(queue: queue)
         idle.setEventHandler { exit(EX_OK) }
         idle.schedule(deadline: .now() + idleTimeout)
@@ -29,25 +34,17 @@ enum Helper {
             xpc_connection_set_target_queue(peer, queue)
             xpc_connection_set_event_handler(peer) { message in
                 guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, let reply = xpc_dictionary_create_reply(message) else { return }
-                if let request = Wire.unpack(HelperRequest.self, from: message) { Wire.pack(handle(request), into: reply) }
+                let failure = Wire.answer(message, into: reply, using: routes)
                 xpc_connection_send_message(peer, reply)
                 idle.schedule(deadline: .now() + idleTimeout)
+                // An app of another version is talking: make room, so launchd starts the helper
+                // that ships with it on the next request.
+                if failure == .incompatible { xpc_connection_send_barrier(peer) { exit(EX_OK) } }
             }
             xpc_connection_activate(peer)
         }
         xpc_connection_activate(listener)
         dispatchMain()
-    }
-
-    private static func handle(_ request: HelperRequest) -> Outcome {
-        switch request {
-        case .terminate(let target, let verdict):
-            // Terminator validates the target again and derives the processes itself.
-            return Terminator.run(target, verdict)
-        case .restore(let services):
-            services.filter { $0.domain == Launchd.systemDomain }.forEach(Launchd.restore)
-            return Outcome()
-        }
     }
 }
 

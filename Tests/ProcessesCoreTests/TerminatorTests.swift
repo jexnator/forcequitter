@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import TestSupport
-@testable import ForcequitterCore
+@testable import ProcessesCore
 
 @Suite struct TerminatorTests {
     @Test func endsABundleWithEverythingItSpawned() throws {

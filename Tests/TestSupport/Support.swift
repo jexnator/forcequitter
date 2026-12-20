@@ -1,5 +1,5 @@
 import Foundation
-import ForcequitterCore
+import ProcessesCore
 
 // Helpers shared by the test targets.
 
