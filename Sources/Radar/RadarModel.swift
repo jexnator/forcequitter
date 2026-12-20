@@ -3,22 +3,47 @@ import ForcequitterKit
 import ModuleKit
 import Observation
 import RadarCore
+import TelemetryCore
 
 /// State and behaviour behind Radar: who else is on this network.
 @MainActor
 @Observable
 public final class RadarModel {
-    /// How much a row tells.
-    enum Depth: String, CaseIterable {
-        /// What it is and what it is called.
-        case simple
-        /// Addresses and maker as well.
-        case pro
+    /// What the module shows.
+    enum Area: String, CaseIterable {
+        /// The devices: what each is and what it is called.
+        case devices
+        /// The devices with addresses and makers as well.
+        case details
+        /// How fast the connection to the internet is.
+        case speed
+
+        var title: String {
+            switch self {
+            case .devices: "Devices"
+            case .details: "Details"
+            case .speed: "Speed"
+            }
+        }
+    }
+
+    /// Where a measurement of the connection stands.
+    enum Phase: Equatable {
+        case idle
+        /// Running, with what is going through the line right now in bits per second.
+        case measuring(down: Double, up: Double)
+        case failed
     }
 
     /// Everything the module touches outside of the app. Replaced in previews and tests.
     struct World: Sendable {
-        var scan: @Sendable () async -> Look = { await background { Radar.scan() } }
+        var scan: @Sendable () async -> Look = {
+            await background {
+                var world = Radar.World()
+                world.helper = { (try? RootAccess.send(RadarCall.neighbors).get()) ?? [] }
+                return Radar.scan(world)
+            }
+        }
         var now: @Sendable () -> Date = { Date() }
         var copy: @MainActor @Sendable (String) -> Void = { text in
             NSPasteboard.general.clearContents()
@@ -27,13 +52,25 @@ public final class RadarModel {
         var openSettings: @MainActor @Sendable () -> Void = {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") { NSWorkspace.shared.open(url) }
         }
+        /// Starts a measurement of the connection. Returns how to wait for it and how to call it off.
+        var measure: @Sendable () -> (result: @Sendable () async -> SpeedResult?, cancel: @Sendable () -> Void) = {
+            let run = SpeedTest.Run()
+            return ({ await run.result() }, { run.cancel() })
+        }
+        /// Bytes since boot through the real network interfaces.
+        var traffic: @Sendable () -> (received: UInt64, sent: UInt64) = { NetworkMeter.totals() }
+        var canMeasure = SpeedTest.isAvailable
     }
 
     /// What the last look came back with; nil before the first one.
     private(set) var look: Look?
     private(set) var isLooking = false
-    var depth = Depth.simple
+    var area = Area.devices
     var search = ""
+    private(set) var phase = Phase.idle
+    /// The last measurement, and the ones before it.
+    private(set) var speed: SpeedResult?
+    private(set) var history = SpeedHistory()
     /// The result of the last action, shown for a moment.
     private(set) var notice: Headline?
 
@@ -44,6 +81,10 @@ public final class RadarModel {
     @ObservationIgnored private let isLive: Bool
     @ObservationIgnored private var lookedAt = Date.distantPast
     @ObservationIgnored private var noticeEnd: Hold?
+    @ObservationIgnored private let speeds: Store<SpeedHistory>
+    @ObservationIgnored private var cancelMeasuring: (@Sendable () -> Void)?
+    @ObservationIgnored private var follow: Hold?
+    @ObservationIgnored private var counted: (received: UInt64, sent: UInt64, at: TimeInterval)?
     /// A look is good for this long before opening the module takes another one.
     private static let freshness: TimeInterval = 300
 
@@ -51,14 +92,23 @@ public final class RadarModel {
         self.init(context: context, world: World(), isLive: true)
     }
 
-    /// - Parameter seen: Hardware addresses that count as seen before, for previews and tests.
-    init(context: ModuleContext, world: World, isLive: Bool, seen: [String] = []) {
+    /// - Parameters:
+    ///   - seen: Hardware addresses that count as seen before, for previews and tests.
+    ///   - speeds: Measurements that count as taken before, likewise.
+    init(context: ModuleContext, world: World, isLive: Bool, seen: [String] = [], speeds earlier: [SpeedResult] = []) {
         self.context = context
         self.world = world
         self.isLive = isLive
         store = Store(file: context.directory.appending(path: "radar.json"))
-        if isLive { known = store.load() ?? Acquaintances() }
+        speeds = Store(file: context.directory.appending(path: "speed.json"))
+        if isLive {
+            known = store.load() ?? Acquaintances()
+            history = speeds.load() ?? SpeedHistory()
+            speed = history.results.last
+        }
         seen.forEach { known.firstSeen[$0] = .distantPast }
+        earlier.forEach { history.add($0) }
+        if !earlier.isEmpty { speed = earlier.last }
     }
 
     // MARK: Lifecycle
@@ -72,7 +122,63 @@ public final class RadarModel {
             noticeEnd?.release()
             return notice = nil
         }
-        if world.now().timeIntervalSince(lookedAt) > Self.freshness { scan() }
+        if area != .speed, world.now().timeIntervalSince(lookedAt) > Self.freshness { scan() }
+    }
+
+    public func stop() {
+        cancelMeasuring?()
+    }
+
+    // MARK: Speed
+
+    var isMeasuring: Bool {
+        if case .measuring = phase { true } else { false }
+    }
+
+    var canMeasure: Bool { world.canMeasure }
+
+    /// What the connection usually delivers, in bits per second, from the earlier measurements.
+    var usual: Double? {
+        speed.flatMap { history.usual(before: $0) }
+    }
+
+    /// Measures the connection: down first, then up. While it runs, what goes through the line is
+    /// read four times a second, which is what moves the dial; that clock only lasts as long.
+    func measure() {
+        guard world.canMeasure, !isMeasuring else { return }
+        phase = .measuring(down: 0, up: 0)
+        counted = nil
+        let run = world.measure()
+        cancelMeasuring = run.cancel
+        follow = context.sample(every: 0.25, "Follows the measurement of the connection") { [weak self] in self?.count() }
+        Task { [weak self] in
+            let result = await run.result()
+            self?.finish(result)
+        }
+    }
+
+    func cancelMeasure() {
+        cancelMeasuring?()
+    }
+
+    private func count() {
+        let totals = world.traffic(), now = ProcessInfo.processInfo.systemUptime
+        defer { counted = (totals.received, totals.sent, now) }
+        guard let counted, now > counted.at, totals.received >= counted.received, totals.sent >= counted.sent, isMeasuring else { return }
+        let seconds = now - counted.at
+        phase = .measuring(down: Double(totals.received - counted.received) * 8 / seconds, up: Double(totals.sent - counted.sent) * 8 / seconds)
+    }
+
+    private func finish(_ result: SpeedResult?) {
+        follow?.release()
+        follow = nil
+        cancelMeasuring = nil
+        guard let result else { return phase = .failed }
+        phase = .idle
+        speed = result
+        history.add(result)
+        if isLive { try? speeds.save(history) }
+        context.host.acknowledge()
     }
 
     // MARK: Looking

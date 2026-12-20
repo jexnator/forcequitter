@@ -17,7 +17,7 @@ let modules: [(name: String, core: [Target.Dependency], privileged: Bool)] = [
     ("Fans", ["Hardware"], true),
     ("Battery", ["Hardware"], true),
     ("Capture", [], false),
-    ("Radar", [], false),
+    ("Radar", ["TelemetryCore"], true),
     ("Lockdown", ["Hardware", "ToolsCore"], true),
 ]
 

@@ -1,3 +1,4 @@
+import ForcequitterKit
 import Foundation
 
 /// What kind of thing a device most likely is. A guess from what the device says about itself,
@@ -177,6 +178,9 @@ public enum Look: Equatable, Sendable {
     /// macOS did not let the app see its neighbours. Since macOS 15 that takes the user's yes
     /// under Privacy & Security › Local Network; without it even the table comes back empty.
     case blocked
+    /// The user said yes, and macOS still did not hand the list over. The root helper can read
+    /// it, if root access is on.
+    case unread
     /// The devices, the router first and then by address.
     case devices([Device])
 }
@@ -194,6 +198,10 @@ public enum Radar {
         public var vendors: @Sendable ([String]) -> [String: String] = { Vendors.lookup($0) }
         /// Makes macOS put its question about the local network to the user.
         public var ask: @Sendable (String) -> Void = { Probes.ask($0) }
+        /// Whether the user has opened the local network to this app.
+        public var isOpen: @Sendable (String) -> Bool = { Probes.isLocalNetworkOpen(via: $0) }
+        /// The neighbour table as the root helper reads it; empty without root access.
+        public var helper: @Sendable () -> [Neighbor] = { [] }
 
         public init() {}
     }
@@ -206,13 +214,22 @@ public enum Radar {
         // in the meantime.
         let announcements = world.announcements()
         world.wait(0.4)
-        let table = world.neighbors()
+        var table = world.neighbors()
         // A Mac that is on a network always finds at least itself in the table. An empty one
-        // means macOS has not let the app look; asking through the system's own networking
-        // layer is what brings its question up.
-        guard !table.isEmpty else {
-            world.ask(link.gateway ?? link.hosts.first ?? link.address)
-            return .blocked
+        // means macOS did not hand it over.
+        if table.isEmpty {
+            let router = link.gateway ?? link.hosts.first ?? link.address
+            guard world.isOpen(router) else {
+                // The user has not said yes yet: asking through the system's own networking
+                // layer is what brings the question up. Nothing is done behind their back.
+                world.ask(router)
+                return .blocked
+            }
+            // The user did say yes, and macOS still keeps the table from the app, as it does
+            // for a build it has not caught up with. The helper may read it, and only in this
+            // case: with the user's yes on record.
+            table = world.helper()
+            guard !table.isEmpty else { return .unread }
         }
         let neighbors = table.filter { $0.interface == link.interface }
         let names = world.names(neighbors.map(\.ip))
@@ -228,5 +245,19 @@ public enum Radar {
             let order: (Device) -> Int = { $0.kind == .router ? 0 : $0.kind == .thisMac ? 1 : 2 }
             return (order(lhs), Link.number(lhs.ip) ?? 0) < (order(rhs), Link.number(rhs.ip) ?? 0)
         })
+    }
+}
+
+/// What the app may ask of the root helper for Radar: the neighbour table, and nothing else. The
+/// app only asks once the user has opened the local network to it.
+public enum RadarCall: HelperCall, Equatable {
+    case neighbors
+
+    public typealias Reply = [Neighbor]
+    public static let namespace = "radar"
+
+    /// Carries the call out. Runs inside the helper, as root.
+    public func perform() -> [Neighbor] {
+        Array(Neighbors.table().prefix(2048))
     }
 }

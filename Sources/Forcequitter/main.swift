@@ -117,12 +117,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func checkRadar() -> String {
         guard let link = Link.current() else { return "This Mac is on no network." }
         var lines = ["Link \(link.interface), /\(link.prefix), \(link.hosts.count) other addresses, gateway \(link.gateway == nil ? "unknown" : "known")."]
+        // Whether the local network is open to this app at all: a connection to the router either
+        // gets an answer (open or refused) or is turned away before it leaves the Mac.
+        if let gateway = link.gateway {
+            let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = UInt16(80).bigEndian
+            inet_pton(AF_INET, gateway, &address.sin_addr)
+            var timeout = timeval(tv_sec: 2, tv_usec: 0)
+            setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            let result = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            lines.append("A connection to the router: " + (result == 0 ? "answered." : "\(String(cString: strerror(errno))) (\(errno))."))
+            close(socket)
+        }
         Probes.knock(on: link.hosts)
         Thread.sleep(forTimeInterval: 0.8)
         lines.append("Neighbours read from the kernel by the app itself: \(Neighbors.table().count).")
         lines.append("Neighbours read through the arp tool: \(Neighbors.parse(Tool.run("/usr/sbin/arp", ["-an"]) ?? "").count).")
-        switch Radar.scan() {
+        let viaHelper = (try? RootAccess.send(RadarCall.neighbors).get()) ?? []
+        lines.append("Neighbours read by the root helper: \(viaHelper.count).")
+        var world = Radar.World()
+        world.helper = { viaHelper }
+        switch Radar.scan(world) {
         case .offline: lines.append("A look says: offline.")
+        case .unread: lines.append("A look says: the network is open to the app, but the list of neighbours is not, and the helper did not answer.")
         case .blocked: lines.append("A look says: blocked. macOS did not let the app see its neighbours.")
         case .devices(let devices): lines.append("A look says: \(devices.count) devices (\(devices.map(\.kind.rawValue).joined(separator: ", "))).")
         }

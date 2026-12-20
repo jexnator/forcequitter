@@ -4,7 +4,7 @@ import Foundation
 
 /// Another device this Mac has exchanged packets with on the local network, as the kernel's
 /// neighbour table knows it.
-public struct Neighbor: Equatable, Sendable {
+public struct Neighbor: Codable, Equatable, Sendable {
     public let ip: String
     /// Hardware address, lower case, two digits per part.
     public let mac: String

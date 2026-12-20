@@ -1,4 +1,5 @@
 #if DEBUG
+import Foundation
 import ModuleKit
 import RadarCore
 
@@ -22,13 +23,21 @@ public enum RadarPreview {
         Device(mac: "02:00:5e:10:00:39", ip: "192.0.2.57", vendor: "Tailspin Devices", kind: .unknown, isNew: true),
     ]
 
+    /// Measurements of a line that has good and less good days.
+    static let speeds: [SpeedResult] = [312, 298, 305, 241, 318, 301, 287, 309].enumerated().map { index, down in
+        SpeedResult(date: Date(timeIntervalSince1970: 1_797_000_000 + Double(index) * 86_400), down: down * 1_000_000, up: 74_000_000, latency: 21,
+                    responsiveness: 940, megabytes: 420, interface: "en0")
+    }
+
     private static func scene(_ name: String, look: Look, setup: @escaping @MainActor @Sendable (RadarModel) -> Void = { _ in }) -> Scene {
         let real = RadarModule.manifest
         return Scene(name: name, manifest: ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary) { context in
             var world = RadarModel.World()
             // Marks what the scene says is new, instead of what a first look would mark.
             world.scan = { look }
-            let model = RadarModel(context: context, world: world, isLive: false, seen: devices.filter { !$0.isNew }.map(\.mac))
+            world.canMeasure = true
+            world.measure = { ({ nil }, {}) }
+            let model = RadarModel(context: context, world: world, isLive: false, seen: devices.filter { !$0.isNew }.map(\.mac), speeds: speeds)
             setup(model)
             return model
         })
@@ -36,8 +45,9 @@ public enum RadarPreview {
 
     public static let scenes: [Scene] = [
         scene("radar", look: .devices(devices)),
-        scene("radar-pro", look: .devices(devices)) { $0.depth = .pro },
+        scene("radar-pro", look: .devices(devices)) { $0.area = .details },
         scene("radar-blocked", look: .blocked),
+        scene("radar-speed", look: .devices(devices)) { $0.area = .speed },
     ]
 }
 #endif

@@ -98,11 +98,13 @@ enum GraphicsMeter {
 }
 
 /// Bytes through the network interfaces, as rates.
-struct NetworkMeter {
+public struct NetworkMeter: Sendable {
     private var before: (received: UInt64, sent: UInt64, at: TimeInterval)?
 
+    public init() {}
+
     /// Bytes per second since the last call. The first call reports zero.
-    mutating func rates(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> (received: Double, sent: Double) {
+    public mutating func rates(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> (received: Double, sent: Double) {
         let totals = Self.totals()
         defer { before = (totals.received, totals.sent, now) }
         guard let before, now > before.at, totals.received >= before.received, totals.sent >= before.sent else { return (0, 0) }
@@ -112,7 +114,7 @@ struct NetworkMeter {
 
     /// Bytes since boot over the real interfaces: Ethernet, Wi-Fi and cellular. Tunnels are left
     /// out, because their traffic passes through one of those as well and would count twice.
-    static func totals() -> (received: UInt64, sent: UInt64) {
+    public static func totals() -> (received: UInt64, sent: UInt64) {
         var name: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0], size = 0
         guard sysctl(&name, 6, nil, &size, nil, 0) == 0, size > 0 else { return (0, 0) }
         var buffer = [UInt8](repeating: 0, count: size)

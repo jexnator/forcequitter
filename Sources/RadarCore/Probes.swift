@@ -26,6 +26,27 @@ public enum Probes {
         }
     }
 
+    /// Whether the local network is open to this app: whether the user said yes to "Local Network".
+    /// A connection to the router either gets an answer, open or refused, or it is turned away
+    /// before it leaves the Mac. Only the second means no.
+    public static func isLocalNetworkOpen(via address: String) -> Bool {
+        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard socket >= 0 else { return false }
+        defer { close(socket) }
+        var router = sockaddr_in()
+        router.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        router.sin_family = sa_family_t(AF_INET)
+        router.sin_port = UInt16(80).bigEndian
+        guard inet_pton(AF_INET, address, &router.sin_addr) == 1 else { return false }
+        var timeout = timeval(tv_sec: 1, tv_usec: 500_000)
+        setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let result = withUnsafePointer(to: &router) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        // A router that does not answer on that port is still a router that was reached.
+        return result == 0 || ![EHOSTUNREACH, ENETUNREACH, EPERM, EACCES, EHOSTDOWN].contains(errno)
+    }
+
     /// Makes macOS ask the user whether this app may use the local network. The question only
     /// comes up for a connection made through the system's own networking layer, and only until
     /// it has been answered once; after that this does nothing but send one byte to the router's

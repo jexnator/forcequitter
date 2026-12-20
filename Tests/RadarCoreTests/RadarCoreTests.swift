@@ -137,6 +137,7 @@ struct RadarTests {
         world.announcements = { ["10.0.0.56": "Linux UPnP/1.0 Sonos/80.1"] }
         world.vendors = { macs in Dictionary(uniqueKeysWithValues: macs.filter { $0.hasPrefix("44") }.map { ($0, "Router Works") }) }
         world.ask = { _ in }
+        world.isOpen = { _ in true }
         return (world, { log.knocks })
     }
 
@@ -164,8 +165,67 @@ struct RadarTests {
         let asked = Asked()
         blocked.neighbors = { [] }
         blocked.ask = { asked.addresses.append($0) }
+        blocked.isOpen = { _ in false }
+        blocked.helper = { [Neighbor(ip: "10.0.0.1", mac: "44:df:65:01:02:03", interface: "en0")] }
         // The question is put through the router's address, which is the one sure to be local.
+        // Without the user's yes the helper is not asked, whatever it could read.
         #expect(Radar.scan(blocked) == .blocked && asked.addresses == ["10.0.0.1"])
+
+        // The user said yes and macOS still keeps the table from the app: now the helper may.
+        var caught = blocked
+        caught.isOpen = { _ in true }
+        if case .devices(let devices) = Radar.scan(caught) { #expect(devices.map(\.kind) == [.router]) } else { Issue.record("the helper's table was not used") }
+        #expect(asked.addresses == ["10.0.0.1"], "nobody is asked twice")
+        // No root access: said as what it is.
+        caught.helper = { [] }
+        #expect(Radar.scan(caught) == .unread)
+    }
+}
+
+struct SpeedTests {
+    @Test func theToolsReportIsReadAndOnlyAWholeMeasurementCounts() throws {
+        let report = #"{"base_rtt":55.9,"dl_bytes_transferred":246177450,"dl_throughput":281709376,"interface_name":"en0","responsiveness":209.6,"ul_bytes_transferred":87687166,"ul_throughput":74892808,"test_endpoint":"edge.example"}"#
+        let day = Date(timeIntervalSince1970: 1_797_768_612)
+        let result = try #require(SpeedTest.parse(Data(report.utf8), at: day))
+        #expect(result.down == 281_709_376 && result.up == 74_892_808 && result.latency == 55.9 && result.responsiveness == 209.6 && result.interface == "en0")
+        #expect(abs(result.megabytes - 333.86) < 0.1 && abs((result.loadedLatency ?? 0) - 286.3) < 0.1 && result.date == day)
+        // Half a report, nonsense, or numbers that are none: no measurement.
+        #expect(SpeedTest.parse(Data(#"{"dl_throughput":100}"#.utf8), at: day) == nil && SpeedTest.parse(Data("not json".utf8), at: day) == nil)
+        #expect(SpeedTest.parse(Data(#"{"dl_throughput":-1,"ul_throughput":5}"#.utf8), at: day) == nil)
+        // What was not measured is left out instead of made up.
+        let bare = try #require(SpeedTest.parse(Data(#"{"dl_throughput":1000000,"ul_throughput":500000,"base_rtt":0}"#.utf8), at: day))
+        #expect(bare.latency == nil && bare.responsiveness == nil && bare.loadedLatency == nil && bare.megabytes == 0)
+    }
+
+    @Test func aResultIsSaidInWhatItIsGoodFor() {
+        func verdicts(down: Double, up: Double, latency: Double? = 20, rpm: Double? = 900) -> [String: (String, SpeedVerdict.Grade)] {
+            let result = SpeedResult(date: Date(), down: down * 1_000_000, up: up * 1_000_000, latency: latency, responsiveness: rpm)
+            return Dictionary(uniqueKeysWithValues: SpeedVerdict.verdicts(for: result).map { ($0.title, ($0.detail, $0.grade)) })
+        }
+        let fast = verdicts(down: 280, up: 75)
+        #expect(fast["4K streaming"]?.0 == "11 streams at once" && fast["Video calls"]?.1 == .good && fast["Games and remote desktops"]?.1 == .good)
+        #expect(fast["Sending 1 GB"]?.0 == "About 2 min" && fast["Loading 10 GB"]?.0 == "About 5 min")
+        // Fast, but slow to answer once it is busy: calls suffer, and that is said.
+        let laggy = verdicts(down: 280, up: 75, latency: 56, rpm: 210)
+        #expect(laggy["Video calls"]?.0 == "Fine alone, choppy while something loads" && laggy["Games and remote desktops"]?.1 == .fair)
+        let slow = verdicts(down: 6, up: 0.8, latency: 140, rpm: 90)
+        #expect(slow["4K streaming"]?.0 == "Will buffer" && slow["Video calls"]?.0 == "Too little upload" && slow["Games and remote desktops"]?.1 == .poor)
+        #expect(slow["Sending 1 GB"]?.0 == "About 2 h 47 min" && slow["Loading 10 GB"]?.1 == .poor)
+        // No latency measured: nothing is claimed about what depends on it.
+        #expect(verdicts(down: 50, up: 10, latency: nil, rpm: nil)["Games and remote desktops"] == nil)
+        #expect(SpeedVerdict.duration(40) == "40 s" && SpeedVerdict.duration(0.2) == "1 s" && SpeedVerdict.duration(.infinity) == "forever")
+    }
+
+    @Test func earlierMeasurementsSayWhatIsUsual() {
+        var history = SpeedHistory()
+        let day = Date(timeIntervalSince1970: 1_797_000_000)
+        for (index, down) in [300.0, 100, 320].enumerated() { history.add(SpeedResult(date: day.addingTimeInterval(Double(index) * 3600), down: down, up: 1)) }
+        let today = SpeedResult(date: day.addingTimeInterval(86_400), down: 250, up: 1)
+        // The middle one, so that one bad day does not move it.
+        #expect(history.usual(before: today) == 300)
+        #expect(history.usual(before: history.results[1]) == nil, "one earlier measurement says nothing yet")
+        for index in 0..<80 { history.add(SpeedResult(date: day.addingTimeInterval(Double(index) * 60), down: 1, up: 1)) }
+        #expect(history.results.count == 60)
     }
 }
 
