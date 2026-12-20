@@ -139,6 +139,7 @@ public struct PillButton: View {
                 .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
         }
         .buttonStyle(Pressable())
+        .keyTarget(activate: action)
     }
 }
 
@@ -167,6 +168,7 @@ public struct Choice<Value: Hashable>: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .keyTarget(activate: { onSelect(option.value) })
                 .accessibilityAddTraits(option.value == selection ? .isSelected : [])
             }
         }
@@ -193,6 +195,7 @@ public struct SwitchStyle: ToggleStyle {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .keyTarget(activate: { configuration.isOn.toggle() })
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(configuration.isOn ? "on" : "off")
     }
@@ -230,6 +233,7 @@ public struct KeyRecorder: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .keyTarget(activate: onRecord)
             .help(keys == nil ? "Give it keys" : "Give it other keys")
             .accessibilityLabel(keys.map { "Keys: \($0). Change" } ?? "Set keys")
             if hasCross {
@@ -310,6 +314,11 @@ public struct Fader: View {
             }
             .frame(height: 16)
         }
+        // With the keys on it, left and right move it by a sixteenth, as the Mac's own keys do.
+        .keyTarget(.rounded(12), activate: {}, adjust: { step in
+            value = min(max(value + Double(step) / 16, 0), 1)
+            onEnd()
+        })
         .accessibilityRepresentation {
             Slider(value: $value) { Text(title) } onEditingChanged: { isEditing in
                 if !isEditing { onEnd() }

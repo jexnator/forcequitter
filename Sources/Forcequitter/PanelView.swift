@@ -41,6 +41,8 @@ struct PanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // One typeface family throughout: every system font below picks up the rounded design.
         .fontDesign(.rounded)
+        // Every button, switch and slider below can be reached with the arrow keys.
+        .environment(shell.keys)
         .background(hasRail || hasAreas ? Theme.frame : Theme.canvas)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))

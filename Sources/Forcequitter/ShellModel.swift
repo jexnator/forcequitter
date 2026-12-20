@@ -1,5 +1,6 @@
 import AppKit
 import ForcequitterKit
+import DesignKit
 import ModuleKit
 import Observation
 
@@ -39,6 +40,8 @@ final class ShellModel {
 
     let registry: Registry
     let host: ModuleHost
+    /// The controls on screen that the arrow keys walk through.
+    let keys = KeyFocus()
     private(set) var overlay: Overlay? {
         didSet {
             sync()
@@ -107,6 +110,7 @@ final class ShellModel {
         noticeExpiry?.cancel()
         notice = nil
         host.shortcuts.record(nil)
+        keys.clear()
         isOpen = false
         overlay = nil
         search = ""
@@ -308,15 +312,35 @@ final class ShellModel {
             let step = event.keyCode == 125 ? 1 : -1
             if overlay == .palette {
                 highlighted = min(max(highlighted + step, 0), max(commands.count - 1, 0))
-            } else if let module {
-                _ = module.handle(step > 0 ? .down(extending: shift) : .up(extending: shift))
-            } else {
+            } else if module?.handle(step > 0 ? .down(extending: shift) : .up(extending: shift)) == true {
+                // A module with a list of its own walks through that; the keys leave the controls.
+                keys.clear()
+            } else if !keys.move(step > 0 ? .down : .up), module == nil {
                 return false
             }
+        case 123, 124:
+            // Left and right belong to the text while there is any, and never to the palette.
+            guard text.isEmpty, overlay != .palette, !command else { return false }
+            let step = event.keyCode == 124 ? 1 : -1
+            if keys.isAdjustable {
+                keys.adjust(by: step)
+            } else if keys.hasFocus {
+                keys.move(step > 0 ? .right : .left)
+            } else if let module, module.scopes.count > 1 {
+                // With the keys on nothing, they turn the pages of the module.
+                cycleScope(of: module, by: step, wraps: false)
+            } else if !keys.move(step > 0 ? .right : .left) {
+                return false
+            }
+        case 49:
+            // Space presses what the keys are on. With text in the field, or the keys on nothing, it is a space.
+            guard text.isEmpty, overlay != .palette, keys.activate() else { return false }
         case 36, 76:
             if overlay == .palette {
                 let commands = self.commands
                 if commands.indices.contains(highlighted) { run(commands[highlighted]) }
+            } else if keys.activate() {
+                // Return presses the control the keys are on, before it means anything else.
             } else if let module {
                 // Return hits the primary button, ⌘Return the one next to it.
                 let role = command ? Action.Role.secondary : .primary
@@ -354,6 +378,8 @@ final class ShellModel {
 
     /// Escape peels off one layer at a time, and closes the panel once nothing is left.
     private func escape() {
+        // The keys come off the control they are on before anything closes.
+        if keys.hasFocus, overlay != .palette { return keys.clear() }
         switch overlay {
         case .palette where !search.isEmpty:
             search = ""
@@ -367,10 +393,13 @@ final class ShellModel {
         }
     }
 
-    private func cycleScope(of module: any ForcequitterModule, by step: Int) {
+    /// - Parameter wraps: Whether the step from the last page leads to the first. A key that is
+    ///   held should stop at the end; a shortcut that is pressed again should go round.
+    private func cycleScope(of module: any ForcequitterModule, by step: Int, wraps: Bool = true) {
         let scopes = module.scopes
         guard scopes.count > 1, let index = scopes.firstIndex(where: { $0.id == module.scope }) else { return }
-        module.scope = scopes[(index + step + scopes.count) % scopes.count].id
+        let next = wraps ? (index + step + scopes.count) % scopes.count : min(max(index + step, 0), scopes.count - 1)
+        if next != index { module.scope = scopes[next].id }
     }
 
     // MARK: The app's own settings

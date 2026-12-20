@@ -1,10 +1,10 @@
 import AppKit
-import DesignKit
 import ForcequitterKit
 import Foundation
 import Launcher
 import Processes
 import Testing
+@testable import DesignKit
 @testable import Forcequitter
 @testable import ModuleKit
 
@@ -298,6 +298,87 @@ struct ShellTests {
         #expect(crowded.entries.map { $0.shortcut?.label } == [nil, "⇧⌘S", nil, nil] && crowded.entries.map { $0.missed?.label } == ["⇧⌘A", nil, nil, "⇧⌘S"])
         #expect(crowded.entries.allSatisfy { !$0.isChanged })
         #expect(crowded.reset("one") == .foreign && crowded.reset("three") == .own("Second"))
+    }
+
+    @Test func theArrowKeysWalkThroughTheControlsAndReturnPressesTheOneTheyAreOn() throws {
+        let keys = KeyFocus()
+        var pressed: [String] = [], level = 8
+        // Three rows: a switch at the right, two buttons side by side, a slider across the row.
+        let ids = (0..<4).map { _ in UUID() }
+        keys.place(ids[0], frame: CGRect(x: 330, y: 100, width: 34, height: 20), activate: { pressed.append("switch") }, adjust: nil)
+        keys.place(ids[1], frame: CGRect(x: 220, y: 150, width: 60, height: 28), activate: { pressed.append("left") }, adjust: nil)
+        keys.place(ids[2], frame: CGRect(x: 290, y: 151, width: 74, height: 28), activate: { pressed.append("right") }, adjust: nil)
+        keys.place(ids[3], frame: CGRect(x: 20, y: 200, width: 344, height: 40), activate: {}, adjust: { level += $0 })
+        var revealed: [CGRect] = []
+        keys.onReveal = { revealed.append($0) }
+        #expect(!keys.hasFocus && !keys.activate() && !keys.adjust(by: 1))
+
+        // The first key lands on the first control; down goes to the row below, to what is nearest.
+        #expect(keys.move(.down) && keys.current == ids[0] && revealed.count == 1)
+        #expect(keys.move(.down) && keys.current == ids[2], "the button under the switch, not the one further left")
+        #expect(keys.move(.left) && keys.current == ids[1] && keys.move(.right) && keys.current == ids[2])
+        // At the end of a row, right goes on in reading order; at the very end there is nowhere to go.
+        #expect(keys.move(.right) && keys.current == ids[3] && !keys.move(.right) && !keys.move(.down))
+        // A slider is moved by left and right instead of pressed.
+        #expect(keys.isAdjustable && keys.adjust(by: 1) && keys.adjust(by: -1) && keys.adjust(by: -1) && level == 7)
+        // Up from the slider: the row above, and in it the button nearest to straight above.
+        #expect(keys.move(.up) && keys.current == ids[1] && keys.activate() && keys.move(.up) && keys.activate() && pressed == ["left", "switch"])
+        #expect(!keys.move(.up) && keys.current == ids[0])
+        // Going backwards first lands on the last control.
+        keys.clear()
+        #expect(keys.move(.up) && keys.current == ids[3])
+        // A control that goes away takes the keys with it, and an empty page has nowhere to go.
+        keys.remove(ids[3])
+        #expect(!keys.hasFocus)
+        ids.forEach(keys.remove)
+        #expect(!keys.move(.down) && !keys.move(.left))
+    }
+
+    @Test func theShellHandsTheKeysToTheControlsUnlessTheModuleOrTheTextWantsThem() throws {
+        let manifests = [ProcessesPreview.scenes[0].manifest]
+        let host = ModuleHost(root: .off), pulse = Pulse()
+        let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
+        let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
+        shell.panelDidOpen()
+        var pressed = 0, level = 0
+        let button = UUID(), slider = UUID()
+        func place() {
+            shell.keys.place(button, frame: CGRect(x: 300, y: 100, width: 60, height: 28), activate: { pressed += 1 }, adjust: nil)
+            shell.keys.place(slider, frame: CGRect(x: 20, y: 160, width: 340, height: 40), activate: {}, adjust: { level += $0 })
+        }
+
+        // Over the list of modules there is no module to ask: the keys go to the controls.
+        shell.toggleModules()
+        place()
+        #expect(press(shell, Code.down) && shell.keys.current == button)
+        #expect(press(shell, Code.return) && pressed == 1 && press(shell, 49, " ") && pressed == 2, "Return and Space both press it")
+        #expect(press(shell, Code.down) && shell.keys.current == slider && press(shell, 124) && press(shell, 124) && press(shell, 123) && level == 1)
+        // Escape takes the keys off first, and only then closes what is open.
+        #expect(press(shell, Code.escape) && !shell.keys.hasFocus && shell.overlay == .modules)
+        #expect(press(shell, Code.escape) && shell.overlay == nil)
+
+        // With the keys on nothing, left and right turn the pages of the module, and stop at the last one.
+        place()
+        let module = try #require(registry.current), pages = module.scopes.map(\.id)
+        try #require(pages.count > 1)
+        #expect(press(shell, 124) && module.scope == pages[1] && !shell.keys.hasFocus)
+        #expect(press(shell, 123) && module.scope == pages[0] && press(shell, 123) && module.scope == pages[0])
+        // On a module with a list of its own, up and down are the list's, and the keys leave the controls.
+        #expect(shell.keys.move(.down) && shell.keys.current == button)
+        #expect(press(shell, 124) && shell.keys.current == slider && module.scope == pages[0], "with the keys on a control, right goes to the next one")
+        #expect(press(shell, Code.down) && !shell.keys.hasFocus)
+        // With text in the field, left and right move the caret and Space is a space.
+        shell.text = "saf"
+        #expect(!press(shell, 124) && !press(shell, 123) && !press(shell, 49, " "))
+        shell.text = ""
+        // In the palette the arrow keys walk through the commands, never through controls behind it.
+        shell.togglePalette()
+        #expect(press(shell, Code.down) && !shell.keys.hasFocus && !press(shell, 124))
+        // Closing the panel takes the keys off.
+        shell.togglePalette()
+        #expect(shell.keys.move(.down) && shell.keys.hasFocus)
+        shell.panelDidClose()
+        #expect(!shell.keys.hasFocus)
     }
 
     @Test func theShortcutsHaveAPageOfTheirOwn() throws {

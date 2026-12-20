@@ -108,6 +108,19 @@ enum Preview {
                 write(render(toolbar, size: CGSize(width: 882, height: 124), appearance: appearance), to: directory.appending(path: "toolbar-\(suffix).png"))
             }
         }
+        // The arrow keys on a control: a slider of a display, and a switch in the list of modules.
+        if wanted("keys") {
+            let displays = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest])
+            displays.open(DisplaysPreview.scenes[0].manifest.id)
+            write(render(PanelView(shell: displays), size: Theme.panelSize, appearance: .darkAqua) {
+                (0..<2).forEach { _ in displays.keys.move(.down) }
+            }, to: directory.appending(path: "keys-slider-dark.png"))
+            let modules = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest])
+            modules.toggleModules()
+            write(render(PanelView(shell: modules), size: Theme.panelSize, appearance: .aqua) {
+                (0..<5).forEach { _ in modules.keys.move(.down) }
+            }, to: directory.appending(path: "keys-switch-light.png"))
+        }
         if wanted("speed-sheet") {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 write(render(RadarPreview.speedSheet(), size: CGSize(width: 380, height: 900), appearance: appearance),
@@ -198,7 +211,8 @@ enum Preview {
 
     /// Hosts the view in an off-screen window and draws it into a bitmap with two pixels per point,
     /// whatever display the build machine has.
-    static func render(_ view: some View, size: CGSize, appearance: NSAppearance.Name) -> NSBitmapImageRep? {
+    /// - Parameter settled: Runs once the view is on screen, for what can only be done then.
+    static func render(_ view: some View, size: CGSize, appearance: NSAppearance.Name, settled: (() -> Void)? = nil) -> NSBitmapImageRep? {
         let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -4000, y: -4000), size: size),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: appearance)
@@ -211,6 +225,10 @@ enum Preview {
         window.orderFrontRegardless()
         // Lazy stacks and icons settle on the next run loop turns.
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        if let settled {
+            settled()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        }
         host.layoutSubtreeIfNeeded()
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

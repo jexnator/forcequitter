@@ -260,7 +260,16 @@ struct RadarModelTests {
         #expect(!model.handle(.down(extending: false)), "nothing to walk through yet")
         model.scan()
         await settle { model.total == 4 }
+        #expect(model.actions.map(\.label) == ["Look again"])
         #expect(model.handle(.down(extending: false)) && model.selection?.ip == "10.0.0.1")
+        // With a device picked, Return asks it and ⌘Return looks closer; looking again stays within reach.
+        #expect(model.actions.map(\.label) == ["Look again", "Look closer at Router Works device", "Ping Router Works device"])
+        #expect(model.actions.map(\.role) == [.leading, .secondary, .primary])
+        model.actions[2].run()
+        await settle { model.pinging?.isRunning == false }
+        #expect(model.pinging?.device == Bench.router.id && model.headline.title.hasPrefix("Router Works device answers in"))
+        model.actions[1].run()
+        await settle { model.services[Bench.router.id] != nil }
         #expect(model.handle(.down(extending: false)) && model.handle(.down(extending: false)) && model.selection?.ip == "10.0.0.56")
         #expect(model.handle(.down(extending: false)) && model.handle(.down(extending: false)) && model.selection?.ip == "10.0.0.9", "the end is the end")
         #expect(model.handle(.up(extending: false)) && model.selection?.ip == "10.0.0.56")

@@ -116,7 +116,17 @@ extension RadarModel: ForcequitterModule {
                 ? Action(id: "radar.stop", symbol: "stop.fill", label: "Call the measurement off", role: .primary) { [weak self] in self?.cancelMeasure() }
                 : Action(id: "radar.measure", symbol: "play.fill", label: "Measure the connection", role: .primary, isEnabled: canMeasure) { [weak self] in self?.measure() }]
         }
-        return [Action(id: "radar.look", symbol: "arrow.clockwise", label: "Look again", role: .primary, isEnabled: !isLooking) { [weak self] in self?.scan() }]
+        let look = Action(id: "radar.look", symbol: "arrow.clockwise", label: "Look again", role: .primary, isEnabled: !isLooking) { [weak self] in self?.scan() }
+        // With a device picked, Return asks it and ⌘Return looks closer: the keys reach what the
+        // buttons under its row do. Looking again moves to the side.
+        guard let device = selection, device.kind != .thisMac else { return [look] }
+        return [Action(id: "radar.look", symbol: "arrow.clockwise", label: "Look again", role: .leading, isEnabled: !isLooking) { [weak self] in self?.scan() },
+                Action(id: "radar.closer", symbol: "eye", label: "Look closer at \(device.title)", role: .secondary, isEnabled: !lookingCloser.contains(device.id)) { [weak self] in
+                    self?.lookCloser(at: device)
+                },
+                Action(id: "radar.ping", symbol: "dot.radiowaves.right", label: "Ping \(device.title)", role: .primary, isEnabled: pinging?.isRunning != true) { [weak self] in
+                    self?.ping(device)
+                }]
     }
 
     public var states: [ActiveState] {

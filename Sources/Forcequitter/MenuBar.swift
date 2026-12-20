@@ -211,7 +211,30 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.delegate = self
         panel.onKey = { [weak self] event in self?.shell.handle(event) ?? false }
+        shell.keys.onReveal = { [weak self] frame in self?.reveal(frame) }
         return panel
+    }
+
+    /// Scrolls the list a control is in so that the control can be seen: the arrow keys may go
+    /// to one that lies outside of what is shown.
+    private func reveal(_ frame: CGRect) {
+        guard let content = panel?.contentView else { return }
+        // The views count from the top left of the window, the window itself from the bottom left.
+        let rect = CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height).insetBy(dx: 0, dy: -12)
+        for scroll in Self.scrollViews(in: content) {
+            guard let document = scroll.documentView else { continue }
+            let local = document.convert(rect, from: nil), shown = scroll.convert(scroll.bounds, to: nil)
+            // The list the control belongs to is the one it lies in and stands under.
+            guard document.bounds.intersects(local), shown.minX <= rect.midX, rect.midX <= shown.maxX else { continue }
+            document.scrollToVisible(local)
+            return
+        }
+    }
+
+    /// The lists in a view, outermost first; what scrolls inside a list is that list's business.
+    private static func scrollViews(in view: NSView) -> [NSScrollView] {
+        if let scroll = view as? NSScrollView { return [scroll] }
+        return view.subviews.flatMap(scrollViews(in:))
     }
 
     /// The menu behind a right-click on the status item: the settings that should be reachable
