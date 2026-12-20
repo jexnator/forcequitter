@@ -72,12 +72,18 @@ import TestSupport
         let monitors = monitors([Screen(id: 2, identity: dell)], [.init(bus: display, identity: dell)])
         _ = await monitors.survey()
 
+        // The display takes its time over the first value it gets; all the others come in meanwhile.
+        let gate = DispatchSemaphore(value: 0)
+        display.gate = gate
         for value in stride(from: 0, through: 60, by: 1) { monitors.set(.brightness, of: 2, to: value) }
         monitors.set(.volume, of: 2, to: 33)
+        display.gate = nil
+        gate.signal()
         await monitors.flush()
         #expect(display.value(.brightness) == 60 && display.value(.volume) == 33)
-        // Sixty-one changes, and the display was bothered a handful of times at most.
-        #expect(display.written.count < 10)
+        // Sixty-one changes, and the display was bothered three times at most: with the value
+        // it was busy with, with the latest one, and with the volume.
+        #expect(display.written.count <= 3, "\(display.written)")
 
         // A display that is gone, or one that never had a channel, is simply not written to.
         monitors.set(.brightness, of: 9, to: 1)

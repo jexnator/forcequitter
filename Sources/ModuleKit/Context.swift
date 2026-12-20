@@ -29,6 +29,8 @@ public final class ModuleContext {
     public let host: ModuleHost
     /// Folder for the module's own files.
     public let directory: URL
+    /// The module's name as the user reads it, for what is listed next to other modules' things.
+    public let name: String
 
     private struct Sample {
         let id: Int
@@ -47,10 +49,11 @@ public final class ModuleContext {
     private var isRevoked = false
     private(set) var isWatched = false
 
-    public init(host: ModuleHost, directory: URL, pulse: Pulse) {
+    public init(host: ModuleHost, directory: URL, pulse: Pulse, name: String = "") {
         self.host = host
         self.directory = directory
         self.pulse = pulse
+        self.name = name
     }
 
     /// Repeats `work` while the module can be seen, and never otherwise. The only clock a module gets.
@@ -99,7 +102,7 @@ public final class ModuleContext {
     @discardableResult
     public func shortcut(_ id: String, _ title: String, fallback: Shortcut? = nil, action: @escaping @MainActor () -> Void) -> Hold {
         guard !isRevoked else { return Hold {} }
-        host.shortcuts.offer(id, title, fallback: fallback, action: action)
+        host.shortcuts.offer(id, title, group: name, fallback: fallback, action: action)
         return enter(nil) { [host] in host.shortcuts.withdraw(id) }
     }
 

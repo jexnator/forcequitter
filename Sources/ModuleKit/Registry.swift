@@ -136,7 +136,7 @@ public final class Registry {
     @discardableResult
     private func switchOn(_ manifest: ModuleManifest) -> Bool {
         if case .unavailable = manifest.probe() { return false }
-        let context = ModuleContext(host: host, directory: directory, pulse: pulse)
+        let context = ModuleContext(host: host, directory: directory, pulse: pulse, name: manifest.title)
         let module = manifest.make(context)
         live[manifest.id] = Live(module: module, context: context)
         enabled.insert(manifest.id)

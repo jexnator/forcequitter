@@ -243,8 +243,8 @@ struct ShellTests {
             let host = ModuleHost(root: .off, shortcuts: book), pulse = Pulse()
             let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
             let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
-            book.offer(ShellModel.paletteShortcut, "Open the command palette") {}
-            book.offer("test.other", "Do something else", fallback: Shortcut.shiftCommand(0, "A")) {}
+            book.offer("test.other", "Do something else", group: "Capture", fallback: Shortcut.shiftCommand(0, "A")) {}
+            book.offer(ShellModel.paletteShortcut, "Open the palette", group: ShellModel.name) {}
             return shell
         }
         let first = shell(), book = first.host.shortcuts
@@ -263,7 +263,7 @@ struct ShellTests {
 
         book.record(ShellModel.paletteShortcut)
         #expect(press(first, 49, " ", .option))
-        #expect(book.label(ShellModel.paletteShortcut) == "⌥Space" && first.headline == Headline(title: "⌥Space is set.", detail: "Open the command palette, from any app."))
+        #expect(book.label(ShellModel.paletteShortcut) == "⌥Space" && first.headline == Headline(title: "⌥Space is set.", detail: "Open the palette, from any app."))
         book.record(ShellModel.paletteShortcut)
         #expect(press(first, Code.escape) && book.label(ShellModel.paletteShortcut) == "⌥Space")
         book.record(ShellModel.paletteShortcut)
@@ -271,6 +271,7 @@ struct ShellTests {
         // Taking the keys away from an entry is remembered like giving it others.
         book.set(nil, for: "test.other")
         #expect(book.label("test.other") == nil && registered.contains("⌃⌥⇧⌘K"))
+        #expect(book.entries.map(\.isChanged) == [true, true] && book.entries.map(\.group) == ["Capture", ShellModel.name])
 
         // The next launch finds every choice again, also the choice to have none.
         let second = shell().host.shortcuts
@@ -279,10 +280,53 @@ struct ShellTests {
         book.record("test.other")
         first.panelDidClose()
         #expect(book.recording == nil)
+        // The keys an entry came with are one click away, and the choice is forgotten with them.
+        #expect(book.reset("test.other") == nil && book.label("test.other") == "⇧⌘A" && book.entries[0].isChanged == false)
+        #expect(shell().host.shortcuts.label("test.other") == "⇧⌘A")
         // An entry that is withdrawn gives its keys back.
         registered = []
         book.withdraw(ShellModel.paletteShortcut)
         #expect(registered == [nil] && book.entries.map(\.id) == ["test.other"])
+
+        // Keys that something else on this Mac holds are named, not silently dropped.
+        let crowded = ShortcutBook(directory: nil) { _, shortcut in shortcut?.label != "⇧⌘A" }
+        crowded.offer("one", "First", group: "Capture", fallback: Shortcut.shiftCommand(0, "A")) {}
+        crowded.offer("two", "Second", group: "Capture", fallback: Shortcut.shiftCommand(1, "S")) {}
+        crowded.offer("three", "Third", group: "Windows", fallback: Shortcut.shiftCommand(1, "S")) {}
+        crowded.offer("four", "Fourth", group: "Capture") {}
+        #expect(crowded.entries.map(\.id) == ["one", "two", "four", "three"], "what belongs together stands together")
+        #expect(crowded.entries.map { $0.shortcut?.label } == [nil, "⇧⌘S", nil, nil] && crowded.entries.map { $0.missed?.label } == ["⇧⌘A", nil, nil, "⇧⌘S"])
+        #expect(crowded.entries.allSatisfy { !$0.isChanged })
+        #expect(crowded.reset("one") == .foreign && crowded.reset("three") == .own("Second"))
+    }
+
+    @Test func theShortcutsHaveAPageOfTheirOwn() throws {
+        let manifests = [ProcessesPreview.scenes[0].manifest]
+        let host = ModuleHost(root: .off), pulse = Pulse()
+        let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
+        let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
+        host.shortcuts.offer(ShellModel.paletteShortcut, "Open the palette", group: ShellModel.name) {}
+        shell.panelDidOpen()
+        // From a module, by its keys: back leads to the module.
+        host.showShortcuts()
+        #expect(shell.overlay == .shortcuts && shell.headline.title == "Shortcuts")
+        #expect(press(shell, Code.escape) && shell.overlay == nil)
+        // From the list of modules: back leads there.
+        shell.toggleModules()
+        shell.openShortcuts()
+        host.shortcuts.record(ShellModel.paletteShortcut)
+        #expect(shell.headline.title == "Press the keys now.")
+        // The first Escape gives up the recording, the second leaves the page.
+        #expect(press(shell, Code.escape) && shell.overlay == .shortcuts && host.shortcuts.recording == nil)
+        #expect(press(shell, Code.escape) && shell.overlay == .modules)
+        // By command, by link and by key.
+        #expect(shell.commands.contains { $0.id == "shell.shortcuts" })
+        #expect(ShellModel.Link(try #require(URL(string: "forcequitter://shortcuts"))) == .shortcuts)
+        #expect(press(shell, 44, "/", .command) && shell.overlay == .shortcuts && press(shell, 44, "/", .command) && shell.overlay == .modules)
+        // Typing there searches everything, as it does over the list of modules.
+        shell.openShortcuts()
+        shell.text = "qu"
+        #expect(shell.overlay == .palette)
     }
 
     @Test func aShortcutFromBeforeTheListMovesIntoIt() throws {
@@ -292,7 +336,7 @@ struct ShellTests {
         let host = ModuleHost(root: .off), pulse = Pulse()
         let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
         let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
-        host.shortcuts.offer(ShellModel.paletteShortcut, "Open the command palette") {}
+        host.shortcuts.offer(ShellModel.paletteShortcut, "Open the palette", group: ShellModel.name) {}
         shell.adoptOldShortcut()
         #expect(host.shortcuts.label(ShellModel.paletteShortcut) == "⇧⌘K" && old.load() == nil)
     }

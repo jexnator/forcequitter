@@ -57,6 +57,28 @@ enum Stage {
         let pointer = NSEvent.mouseLocation
         return (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main)?.displayID ?? CGMainDisplayID()
     }
+
+    /// Where the row of tools goes: right under what was chosen, above it if there is no room
+    /// below, and inside its lower edge if it fills the display. Its second row comes out on the
+    /// side away from the capture, or upward where the tools stand inside it.
+    /// - Parameters:
+    ///   - hole: What was chosen, counted from the top left of the display.
+    ///   - display: The display in the coordinates of all screens, which count from the bottom left.
+    static func place(under hole: CGRect, in display: CGRect) -> (origin: CGPoint, opensUpward: Bool) {
+        let chosen = CGRect(x: display.minX + hole.minX, y: display.maxY - hole.maxY, width: hole.width, height: hole.height)
+        let area = display.insetBy(dx: 8, dy: 8), bar = Toolbar.bar, both = Toolbar.size(hasDrawer: true).height
+        let x = min(max(chosen.midX - bar.width / 2, area.minX), max(area.maxX - bar.width, area.minX))
+        if chosen.minY - 10 - both >= area.minY { return (CGPoint(x: x, y: chosen.minY - 10 - bar.height), false) }
+        if chosen.maxY + 10 + both <= area.maxY { return (CGPoint(x: x, y: chosen.maxY + 10), true) }
+        return (CGPoint(x: x, y: chosen.minY + 14), true)
+    }
+
+    /// The window around the tools, with room for their shadow.
+    static func frame(of bar: (origin: CGPoint, opensUpward: Bool), hasDrawer: Bool) -> CGRect {
+        let size = Toolbar.size(hasDrawer: hasDrawer), extra = size.height - Toolbar.bar.height
+        return CGRect(x: bar.origin.x, y: bar.opensUpward ? bar.origin.y : bar.origin.y - extra, width: size.width, height: size.height)
+            .insetBy(dx: -Toolbar.margin, dy: -Toolbar.margin)
+    }
 }
 
 extension NSScreen {
@@ -70,6 +92,8 @@ extension NSScreen {
 private final class Session {
     private var panels: [StagePanel] = []
     private var tools: NSPanel?
+    /// Where the row of tools stands on the screen, and to which side its second row comes out.
+    private var bar: (origin: CGPoint, opensUpward: Bool)?
     private var canvas: (model: CanvasModel, view: CanvasView)?
     private let onDone: @MainActor (Stage.Outcome?) -> Void
     private let isQuick: Bool
@@ -91,7 +115,7 @@ private final class Session {
             panel.isReleasedWhenClosed = false
             panel.animationBehavior = .none
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            let view = StageView(shot: shot, display: screen.displayID, windows: windows) { [weak self] view, hole in
+            let view = StageView(shot: shot, display: screen.displayID, windows: windows, isDirect: isQuick) { [weak self] view, hole in
                 // No part chosen means: a right click, which is another way out.
                 if let hole { self?.edit(hole, on: view) } else { self?.finish(nil) }
             }
@@ -135,33 +159,36 @@ private final class Session {
         let actions = CanvasActions(copy: { [weak self] in self?.deliver { .copy($0) } }, save: { [weak self] in self?.deliver { .save($0) } },
                                     pin: { [weak self] in self?.deliver { .pin($0) } }, read: { [weak self] in self?.finish(.read(model.shot)) },
                                     close: { [weak self] in self?.finish(nil) })
-        let tools = NSPanel(contentRect: CGRect(origin: .zero, size: Toolbar.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        guard let window = view.window, let screen = window.screen else { return }
+        let bar = Stage.place(under: hole, in: screen.frame)
+        let tools = NSPanel(contentRect: Stage.frame(of: bar, hasDrawer: false), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         tools.isOpaque = false
         tools.backgroundColor = .clear
-        tools.hasShadow = true
+        // The tools draw their own shadow: the window's would not follow the row that comes and goes.
+        tools.hasShadow = false
         tools.isReleasedWhenClosed = false
         tools.animationBehavior = .none
         tools.becomesKeyOnlyIfNeeded = true
         tools.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        tools.contentView = NSHostingView(rootView: Toolbar(model: model, actions: actions))
-        if let window = view.window, let screen = window.screen {
-            tools.setFrameOrigin(Self.place(Toolbar.size, under: hole, on: screen))
-            window.addChildWindow(tools, ordered: .above)
-        }
+        let host = NSHostingView(rootView: Toolbar(model: model, actions: actions, opensUpward: bar.opensUpward).padding(Toolbar.margin))
+        // The window is sized here, not by what is in it.
+        host.sizingOptions = []
+        tools.contentView = host
+        window.addChildWindow(tools, ordered: .above)
         tools.orderFrontRegardless()
         self.tools = tools
+        self.bar = bar
+        followDrawer()
     }
 
-    /// Where the tools go: right under what was chosen, above it if there is no room below, and
-    /// inside its lower edge if it fills the display.
-    static func place(_ size: CGSize, under hole: CGRect, on screen: NSScreen) -> CGPoint {
-        // The view counts from the top left, the screen from the bottom left.
-        let chosen = CGRect(x: screen.frame.minX + hole.minX, y: screen.frame.maxY - hole.maxY, width: hole.width, height: hole.height)
-        let area = screen.frame.insetBy(dx: 8, dy: 8)
-        let x = min(max(chosen.midX - size.width / 2, area.minX), max(area.maxX - size.width, area.minX))
-        let below = chosen.minY - 10 - size.height, above = chosen.maxY + 10
-        let y = below >= area.minY ? below : above + size.height <= area.maxY ? above : chosen.minY + 14
-        return CGPoint(x: x, y: y)
+    /// The window of the tools is as large as the tools are, with their second row out or in.
+    private func followDrawer() {
+        guard let canvas, let tools, let bar else { return }
+        withObservationTracking {
+            tools.setFrame(Stage.frame(of: bar, hasDrawer: canvas.model.hasDrawer), display: true)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followDrawer() }
+        }
     }
 
     /// Keys while the stage is up. False lets the key go on to whoever has the focus.
@@ -183,8 +210,8 @@ private final class Session {
             }
             return true
         }
-        // While text is typed, the keys are the text's.
-        guard canvas.model.typing == nil else { return false }
+        // While text is typed only its styles are keys of the stage; the rest is the text's.
+        guard canvas.model.typing == nil else { return canvas.view.handle(event) }
         switch (flags, key) {
         case ([.command], "c"): deliver { .copy($0) }
         case ([.command], "s"): deliver { .save($0) }
@@ -195,11 +222,13 @@ private final class Session {
         return true
     }
 
-    /// Escape: out of the text that is being typed, or out of the stage.
+    /// Escape: out of the text that is being typed, out of taking a colour, or out of the stage.
     private func backOut() {
         if let canvas, canvas.model.typing != nil {
             canvas.model.cancelTyping()
             canvas.view.window?.makeFirstResponder(canvas.view)
+        } else if let canvas, canvas.model.isPicking {
+            canvas.model.isPicking = false
         } else {
             finish(nil)
         }
@@ -222,6 +251,7 @@ private final class Session {
             tools.close()
         }
         tools = nil
+        bar = nil
         // The pictures of every display go with their windows.
         for panel in panels {
             panel.orderOut(nil)
@@ -251,17 +281,20 @@ private final class StagePanel: NSPanel {
 /// Choosing has two steps. First a frame is drawn or a window is clicked. Then the frame stays
 /// open to be put right: moved as a whole, or pulled at its corners and edges, until Return, a
 /// double click or the OK button says that it is the one. Only then does it become the canvas.
-private final class StageView: NSView {
+final class StageView: NSView {
     let display: CGDirectDisplayID
     /// Set once a part was chosen on any display: from then on nothing else can be chosen.
     var isLocked = false
 
     private let shot: Shot
     private let windows: [CGRect]
+    /// What is drawn or clicked is taken as it is, with nothing to put right.
+    private let isDirect: Bool
     private let onChoose: @MainActor (StageView, CGRect?) -> Void
     private let picture = CALayer(), veil = CAShapeLayer(), rim = CAShapeLayer(), knobs = CAShapeLayer(), label = CATextLayer()
     private var confirm: NSView?
-    private var hole: CGRect?
+    /// The frame that is drawn, lit up or being put right, in points of this display.
+    private(set) var hole: CGRect?
     /// The frame is drawn and can still be put right.
     private(set) var isAdjusting = false
     private var isChosen = false
@@ -277,10 +310,13 @@ private final class StageView: NSView {
         case pulling(left: Bool, top: Bool, right: Bool, bottom: Bool)
     }
 
-    /// - Parameter onChoose: A part of this display was chosen; nil if the user backed out.
-    init(shot: Shot, display: CGDirectDisplayID, windows: [WindowInfo], onChoose: @escaping @MainActor (StageView, CGRect?) -> Void) {
+    /// - Parameters:
+    ///   - isDirect: The frame is taken the moment it is drawn: for a capture that is only read.
+    ///   - onChoose: A part of this display was chosen; nil if the user backed out.
+    init(shot: Shot, display: CGDirectDisplayID, windows: [WindowInfo], isDirect: Bool = false, onChoose: @escaping @MainActor (StageView, CGRect?) -> Void) {
         self.shot = shot
         self.display = display
+        self.isDirect = isDirect
         self.onChoose = onChoose
         // Windows come in the coordinates of all displays together; here they are needed in this one's.
         let origin = CGDisplayBounds(display).origin
@@ -304,7 +340,7 @@ private final class StageView: NSView {
         label.backgroundColor = NSColor(Theme.signal).cgColor
         label.cornerRadius = 5
         [picture, veil, rim, knobs, label].forEach { layer?.addSublayer($0) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self))
         setAccessibilityLabel("Frozen display. Drag a frame or click a window, put it right, then press Return. Return alone takes the whole display.")
     }
 
@@ -328,8 +364,24 @@ private final class StageView: NSView {
         label.contentsScale = window?.backingScaleFactor ?? 2
     }
 
-    override func resetCursorRects() {
-        if !isLocked { addCursorRect(bounds, cursor: .crosshair) }
+    /// The pointer says what a press would do here: draw, move the frame, or pull at one of its sides.
+    func cursor(at point: CGPoint) -> NSCursor {
+        guard !isLocked else { return .arrow }
+        guard isAdjusting, let hole else { return .crosshair }
+        if let handle = Self.handles(of: hole).first(where: { hypot($0.point.x - point.x, $0.point.y - point.y) <= 9 }) {
+            if handle.left != handle.right, handle.top == handle.bottom { return .resizeLeftRight }
+            if handle.top != handle.bottom, handle.left == handle.right { return .resizeUpDown }
+            // A corner: macOS has had a pointer for it only since 15.
+            if #available(macOS 15.0, *) {
+                return .frameResize(position: handle.top ? (handle.left ? .topLeft : .topRight) : (handle.left ? .bottomLeft : .bottomRight), directions: .all)
+            }
+            return .crosshair
+        }
+        return hole.contains(point) ? .openHand : .crosshair
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        cursor(at: point(of: event)).set()
     }
 
     /// The chosen part of the frozen picture, as a capture of its own.
@@ -421,9 +473,10 @@ private final class StageView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        let point = point(of: event)
+        if !isChosen { cursor(at: point).set() }
         guard !isLocked, grip == nil, !isAdjusting else { return }
         // The window under the pointer lights up: a click takes it as it is.
-        let point = point(of: event)
         hole = windows.first { $0.contains(point) }?.intersection(bounds)
         show()
     }
@@ -482,8 +535,10 @@ private final class StageView: NSView {
             return show()
         }
         hole = chosen.integral
+        if isDirect { return onChoose(self, chosen.integral) }
         isAdjusting = true
         show()
+        cursor(at: point).set()
     }
 
     override func rightMouseDown(with event: NSEvent) {

@@ -131,6 +131,8 @@ public struct PillButton: View {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.primary)
+                // A button says what it does in full; where room is short, the text beside it gives way.
+                .fixedSize()
                 .padding(.horizontal, 12)
                 .frame(height: 28)
                 .background(Theme.control, in: Capsule())
@@ -193,6 +195,56 @@ public struct SwitchStyle: ToggleStyle {
         .buttonStyle(.plain)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(configuration.isOn ? "on" : "off")
+    }
+}
+
+/// The keys of a shortcut as a button of their own: a click waits for new keys, the cross takes
+/// them away.
+public struct KeyRecorder: View {
+    private let keys: String?
+    private let isWaiting: Bool
+    private let onRecord: () -> Void
+    private let onClear: () -> Void
+
+    /// - Parameters:
+    ///   - keys: The keys as they are written, e.g. "⇧⌘A"; nil if there are none.
+    ///   - isWaiting: The next key combination that is pressed becomes the shortcut.
+    public init(keys: String?, isWaiting: Bool, onRecord: @escaping () -> Void, onClear: @escaping () -> Void) {
+        self.keys = keys
+        self.isWaiting = isWaiting
+        self.onRecord = onRecord
+        self.onClear = onClear
+    }
+
+    public var body: some View {
+        let hasCross = keys != nil && !isWaiting
+        HStack(spacing: 0) {
+            Button(action: onRecord) {
+                Text(isWaiting ? "Press keys" : keys ?? "Set keys")
+                    .font(.system(size: 12, weight: keys == nil || isWaiting ? .medium : .semibold))
+                    .foregroundStyle(isWaiting ? Theme.accent : keys == nil ? Theme.secondary : Theme.primary)
+                    .fixedSize()
+                    .padding(.leading, 12)
+                    .padding(.trailing, hasCross ? 5 : 12)
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(keys == nil ? "Give it keys" : "Give it other keys")
+            .accessibilityLabel(keys.map { "Keys: \($0). Change" } ?? "Set keys")
+            if hasCross {
+                Button(action: onClear) {
+                    Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.tertiary)
+                        .frame(width: 24, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Take the keys away")
+                .accessibilityLabel("Take the keys away")
+            }
+        }
+        .background(Theme.control, in: Capsule())
+        .overlay(Capsule().strokeBorder(isWaiting ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.rim), lineWidth: 1))
     }
 }
 

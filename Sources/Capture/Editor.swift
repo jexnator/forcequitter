@@ -28,13 +28,13 @@ enum Editor {
             var answer: Stage.Outcome?, isAnswered = false
             let screen = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame.size
             // The capture at its own size where it fits, with room for the tools above it.
-            let width = min(max(CGFloat(shot.image.width) / shot.scale + 48, Toolbar.size.width + 32), screen.width * 0.9)
-            let height = min(max(CGFloat(shot.image.height) / shot.scale + Toolbar.size.height + 56, 420), screen.height * 0.9)
+            let width = min(max(CGFloat(shot.image.width) / shot.scale + 48, Toolbar.bar.width + 32), screen.width * 0.9)
+            let height = min(max(CGFloat(shot.image.height) / shot.scale + EditorPane.tools.height + 56, 420), screen.height * 0.9)
             let window = EditorWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height),
                                       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             window.title = url.deletingPathExtension().lastPathComponent
             window.isReleasedWhenClosed = false
-            window.minSize = CGSize(width: Toolbar.size.width + 32, height: 360)
+            window.minSize = CGSize(width: Toolbar.bar.width + 32, height: 400)
             let canvas = CanvasView(model: model)
             func finish(_ outcome: (Shot) -> Stage.Outcome) {
                 answer = model.rendered().map { outcome(Shot(image: $0, scale: shot.scale)) }
@@ -42,9 +42,10 @@ enum Editor {
             }
             let actions = CanvasActions(copy: { finish { .copy($0) } }, save: { finish { .save($0) } }, pin: { finish { .pin($0) } },
                                         read: { answer = .read(shot); window.close() }, close: { window.close() })
-            window.contentView = EditorPane(canvas: canvas, tools: NSHostingView(rootView: Toolbar(model: model, actions: actions)), size: model.size, scale: shot.scale)
+            window.contentView = EditorPane(canvas: canvas, model: model, actions: actions)
             window.onKey = { event in
-                guard model.typing == nil else { return false }
+                // While text is typed only its styles are keys of the editor; the rest is the text's.
+                guard model.typing == nil else { return canvas.handle(event) }
                 let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
                 switch (flags, event.charactersIgnoringModifiers?.lowercased() ?? "") {
                 case ([.command], "c"): actions.copy()
@@ -95,20 +96,24 @@ private final class EditorWindow: NSWindow {
 }
 
 /// The tools on top, and under them the capture as large as fits and never larger than it is.
+/// The room for the tools' second row is always kept: the capture must not move under the
+/// pointer when that row comes out.
 final class EditorPane: NSView {
+    /// What the tools take, both rows.
+    static let tools = Toolbar.size(hasDrawer: true)
+
     private let canvas: CanvasView
     private let tools: NSView
+    /// Size of the capture in pixels, and its pixels per point.
     private let size: CGSize
     private let scale: CGFloat
 
-    /// - Parameters:
-    ///   - size: Size of the capture in pixels.
-    ///   - scale: Pixels per point of the capture.
-    init(canvas: CanvasView, tools: NSView, size: CGSize, scale: CGFloat) {
+    init(canvas: CanvasView, model: CanvasModel, actions: CanvasActions) {
         self.canvas = canvas
-        self.tools = tools
-        self.size = size
-        self.scale = scale
+        // The first row stays where it is; the second comes out under it.
+        tools = NSHostingView(rootView: Toolbar(model: model, actions: actions).frame(height: Self.tools.height, alignment: .top))
+        size = model.size
+        scale = model.shot.scale
         super.init(frame: .zero)
         wantsLayer = true
         addSubview(tools)
@@ -128,8 +133,8 @@ final class EditorPane: NSView {
 
     override func layout() {
         super.layout()
-        tools.frame = CGRect(x: (bounds.width - Toolbar.size.width) / 2, y: 10, width: Toolbar.size.width, height: Toolbar.size.height)
-        let room = CGRect(x: 16, y: Toolbar.size.height + 26, width: bounds.width - 32, height: bounds.height - Toolbar.size.height - 42)
+        tools.frame = CGRect(x: (bounds.width - Self.tools.width) / 2, y: 10, width: Self.tools.width, height: Self.tools.height)
+        let room = CGRect(x: 16, y: Self.tools.height + 26, width: bounds.width - 32, height: bounds.height - Self.tools.height - 42)
         let fit = min(room.width / max(size.width, 1), room.height / max(size.height, 1), 1 / scale)
         let fitted = CGSize(width: (size.width * fit).rounded(), height: (size.height * fit).rounded())
         canvas.frame = CGRect(x: room.midX - fitted.width / 2, y: room.midY - fitted.height / 2, width: fitted.width, height: fitted.height)

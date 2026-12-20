@@ -27,6 +27,9 @@ enum Preview {
         guard let flag = arguments.firstIndex(of: "--render"), arguments.indices.contains(flag + 1) else { return false }
         let directory = URL(fileURLWithPath: arguments[flag + 1], isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A word after the folder renders only the pictures with that word in their name.
+        let only = arguments.indices.contains(flag + 2) ? arguments[flag + 2] : nil
+        func wanted(_ name: String) -> Bool { only.map(name.contains) ?? true }
         ProcessesPreview.seedIcons()
 
         var scenes = ProcessesPreview.scenes.map { scene in (scene.name, shell([scene.manifest], root: scene.root)) }
@@ -76,7 +79,20 @@ enum Preview {
             return (scene.name, shell)
         }
         scenes += shellScenes
-        for (name, shell) in scenes {
+        // The list of shortcuts with one that was changed, one that waits for keys and one without any.
+        if let capture = CapturePreview.scenes.first {
+            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, capture.manifest])
+            shell.host.shortcuts.set(Shortcut.shiftCommand(49, "Space"), for: ShellModel.paletteShortcut)
+            shell.host.shortcuts.set(Shortcut.shiftCommand(1, "S", control: true), for: "capture.screen")
+            shell.host.shortcuts.set(nil, for: "capture.text")
+            shell.openShortcuts()
+            scenes.append(("shortcuts", shell))
+            let waiting = self.shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, capture.manifest])
+            waiting.openShortcuts()
+            waiting.host.shortcuts.record("capture.pick")
+            scenes.append(("shortcuts-recording", waiting))
+        }
+        for (name, shell) in scenes where wanted(name) {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 let suffix = appearance == .darkAqua ? "dark" : "light"
                 write(render(PanelView(shell: shell), size: Theme.panelSize, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
@@ -85,13 +101,25 @@ enum Preview {
         // The editor is a window of its own, and its tools also stand under a fresh capture.
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             let suffix = appearance == .darkAqua ? "dark" : "light"
-            if let editor = CapturePreview.editor() {
-                write(render(editor, size: CGSize(width: 960, height: 640), appearance: appearance), to: directory.appending(path: "editor-\(suffix).png"))
+            if wanted("editor"), let editor = CapturePreview.editor() {
+                write(render(editor, size: CGSize(width: 960, height: 680), appearance: appearance), to: directory.appending(path: "editor-\(suffix).png"))
             }
-            if let toolbar = CapturePreview.toolbar() {
-                write(render(toolbar, size: CGSize(width: 850, height: 60), appearance: appearance), to: directory.appending(path: "toolbar-\(suffix).png"))
+            if wanted("toolbar"), let toolbar = CapturePreview.toolbar() {
+                write(render(toolbar, size: CGSize(width: 882, height: 124), appearance: appearance), to: directory.appending(path: "toolbar-\(suffix).png"))
             }
         }
+        if wanted("typing") {
+            for (index, look) in CapturePreview.looks.enumerated() {
+                for isDrawn in [false, true] {
+                    guard let view = CapturePreview.typing(look, isDrawn: isDrawn) else { continue }
+                    write(render(view, size: CGSize(width: 450, height: 120), appearance: .aqua), to: directory.appending(path: "typing-\(index)-\(isDrawn ? "drawn" : "field").png"))
+                }
+            }
+        }
+        if wanted("specimen"), let specimen = CapturePreview.specimen() {
+            write(NSBitmapImageRep(cgImage: specimen), to: directory.appending(path: "specimen.png"))
+        }
+        guard only == nil else { return true }
         // The same panel as a short film for the README.
         writeGIF(ProcessesPreview.film.map { frame in
             (render(Backdrop(shell: shell([frame.scene.manifest], root: frame.scene.root)), size: Backdrop.size, appearance: .darkAqua), frame.seconds)
@@ -112,6 +140,7 @@ enum Preview {
         let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-\(getpid())-\(UUID().uuidString)")
         let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
         let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "jexnator")
+        host.shortcuts.offer(ShellModel.paletteShortcut, "Open the palette", group: ShellModel.name) {}
         shell.panelDidOpen()
         return shell
     }

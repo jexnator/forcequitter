@@ -66,10 +66,10 @@ struct CaptureView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                row("viewfinder", "Area or window", "Drag a frame, or click a window") { keyed(.pick) { PillButton("Capture") { model.shoot(.pick) } } }
-                row("display", "This display", model.displays.count > 1 ? "The one the pointer is on" : "The whole display") {
+                row("viewfinder", "Area or window", "Drag, or click a window") { keyed(.pick) { PillButton("Capture") { model.shoot(.pick) } } }
+                row("display", "This display", model.displays.count > 1 ? "At the pointer" : "All of it") {
                     keyed(.screen) {
-                        PillButton("In 5 s") { model.shoot(.screen, after: 5) }
+                        PillButton("5 s") { model.shoot(.screen, after: 5) }.help("Capture in five seconds, with time to open a menu")
                         PillButton("Capture") { model.shoot(.screen) }
                     }
                 }
@@ -80,7 +80,7 @@ struct CaptureView: View {
                     }
                     row("display.2", "All displays", "One file each, nothing to draw") { PillButton("Capture") { model.shoot(.everything) } }
                 }
-                row("text.viewfinder", "Text", "Reads what is in a frame and copies it") { keyed(.text) { PillButton("Read") { model.shoot(.text) } } }
+                row("text.viewfinder", "Text", "Copies what a frame says") { keyed(.text) { PillButton("Read") { model.shoot(.text) } } }
                 SectionTitle("Latest")
                 if model.recent.isEmpty {
                     Text("Nothing saved yet.")
@@ -117,7 +117,13 @@ struct CaptureView: View {
     /// Buttons with the keys that do the same from any app written next to them.
     private func keyed(_ mode: CaptureModel.Mode, @ViewBuilder buttons: () -> some View) -> some View {
         HStack(spacing: 6) {
-            if let keys = model.keys(for: mode) { KeyCap(keys).help("Works in every app. Change it under Modules and settings.") }
+            if let keys = model.keys(for: mode) {
+                // The keys are the way to the list where they can be changed.
+                Button { model.showShortcuts() } label: { KeyCap(keys).contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .help("Works in every app. Click to give it other keys.")
+                    .accessibilityLabel("Shortcut \(keys). Change")
+            }
             buttons()
         }
     }

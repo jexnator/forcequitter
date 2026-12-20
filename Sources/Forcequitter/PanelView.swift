@@ -49,6 +49,7 @@ struct PanelView: View {
     @ViewBuilder private var content: some View {
         switch shell.overlay {
         case .modules: ModulesSheet(shell: shell)
+        case .shortcuts: ShortcutsSheet(shell: shell)
         case .palette: PaletteList(shell: shell)
         case nil: shell.registry.current?.view().id(shell.registry.active)
         }
@@ -69,8 +70,12 @@ private struct Header: View {
         VStack(spacing: 10) {
             ZStack {
                 HStack {
-                    Orb(label: shell.overlay == .modules ? "Back" : "Modules and settings (⌘,)", action: shell.toggleModules) {
-                        if shell.overlay == .modules && shell.registry.current != nil { Image(systemName: "xmark") } else { MenuGlyph() }
+                    if shell.overlay == .shortcuts {
+                        Orb("chevron.left", label: "Back", action: shell.closeShortcuts)
+                    } else {
+                        Orb(label: shell.overlay == .modules ? "Back" : "Modules and settings (⌘,)", action: shell.toggleModules) {
+                            if shell.overlay == .modules && shell.registry.current != nil { Image(systemName: "xmark") } else { MenuGlyph() }
+                        }
                     }
                     Spacer()
                     Orb(root.symbol, label: root.label, tint: shell.host.root == .on ? Theme.accent : Theme.primary, action: shell.switchRoot)
@@ -212,7 +217,7 @@ private struct Rail: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 3) {
                 ForEach(Array(shell.registry.dock.enumerated()), id: \.element.id) { index, manifest in
-                    let isOn = shell.registry.active == manifest.id && shell.overlay != .modules
+                    let isOn = shell.registry.active == manifest.id && shell.overlay != .modules && shell.overlay != .shortcuts
                     Button { shell.open(manifest.id) } label: {
                         // A symbol alone would have to be learnt; with its name it only has to be read.
                         VStack(spacing: 3) {

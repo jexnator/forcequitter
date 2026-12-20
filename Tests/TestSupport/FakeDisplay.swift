@@ -12,6 +12,12 @@ public final class FakeDisplay: DisplayBus, @unchecked Sendable {
     public var noise = 0
     /// Writes that fail before one goes through.
     public var deaf = 0
+    /// Holds a new value back until it is signalled: a display that takes its time over a write.
+    public var gate: DispatchSemaphore? {
+        get { lock.withLock { held } }
+        set { lock.withLock { held = newValue } }
+    }
+    private var held: DispatchSemaphore?
     public private(set) var written: [(control: UInt8, value: Int)] = []
 
     public init(_ values: [Control: (Int, Int)]) {
@@ -23,7 +29,8 @@ public final class FakeDisplay: DisplayBus, @unchecked Sendable {
     }
 
     public func write(_ packet: [UInt8]) -> Bool {
-        lock.withLock {
+        if packet.count == 6, packet[0] == 0x84, let gate { gate.wait() }
+        return lock.withLock {
             guard deaf == 0 else {
                 deaf -= 1
                 return false

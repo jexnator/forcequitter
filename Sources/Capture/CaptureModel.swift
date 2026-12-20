@@ -88,9 +88,9 @@ public final class CaptureModel {
     /// key for all of them, the A, and one more modifier for each other kind: easy to keep in the
     /// hand. The user can give each one other keys in the list of shortcuts.
     static let shortcuts: [(mode: Mode, id: String, title: String, fallback: Shortcut)] = [
-        (.pick, "capture.pick", "Capture an area or a window", .shiftCommand(0, "A")),
-        (.screen, "capture.screen", "Capture the display under the pointer", .shiftCommand(0, "A", control: true)),
-        (.text, "capture.text", "Copy text from the screen", .shiftCommand(0, "A", option: true)),
+        (.pick, "capture.pick", "Capture area or window", .shiftCommand(0, "A")),
+        (.screen, "capture.screen", "Capture this display", .shiftCommand(0, "A", control: true)),
+        (.text, "capture.text", "Copy text from screen", .shiftCommand(0, "A", option: true)),
     ]
 
     public convenience init(context: ModuleContext) {
@@ -110,6 +110,11 @@ public final class CaptureModel {
         for shortcut in Self.shortcuts {
             context.shortcut(shortcut.id, shortcut.title, fallback: shortcut.fallback) { [weak self] in self?.shoot(shortcut.mode) }
         }
+    }
+
+    /// Brings up the list of all shortcuts.
+    func showShortcuts() {
+        context.host.showShortcuts()
     }
 
     /// The keys that start a kind of capture right now, as they are written; nil if it has none.

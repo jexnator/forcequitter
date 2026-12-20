@@ -20,6 +20,8 @@ public final class ModuleHost {
     @ObservationIgnored public var onReveal: @MainActor () -> Void = {}
     @ObservationIgnored public var onDismiss: @MainActor () -> Void = {}
     @ObservationIgnored public var onAnnounce: @MainActor (Headline) -> Void = { _ in }
+    /// Brings up the list of shortcuts. Set by the shell.
+    @ObservationIgnored public var onShortcuts: @MainActor () -> Void = {}
 
     /// False for a host that keeps its state to itself and never touches the machine,
     /// as previews and tests use it.
@@ -81,6 +83,11 @@ public final class ModuleHost {
     }
 
     /// Puts the panel away, for work that needs the screen to itself.
+    /// Shows the list of all shortcuts, where each one can be given other keys.
+    public func showShortcuts() {
+        onShortcuts()
+    }
+
     public func dismiss() {
         onDismiss()
     }

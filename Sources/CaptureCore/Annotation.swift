@@ -1,25 +1,99 @@
 import CoreGraphics
 import Foundation
 
-/// The colours something can be drawn in.
-public enum Ink: String, CaseIterable, Codable, Sendable {
-    case violet, red, amber, green, blue, black, white
+/// A colour to draw in: one of a handful that go together, or any other the user mixes or
+/// takes out of the picture.
+public struct Ink: Equatable, Hashable, Sendable {
+    /// Red, green and blue between 0 and 1.
+    public let red: Double, green: Double, blue: Double
+
+    public init(red: Double, green: Double, blue: Double) {
+        self.red = min(max(red, 0), 1)
+        self.green = min(max(green, 0), 1)
+        self.blue = min(max(blue, 0), 1)
+    }
+
+    /// A colour by its place on the wheel (0 is red, a third green, two thirds blue), how much
+    /// of it there is, and how light it is. Each between 0 and 1.
+    public init(hue: Double, saturation: Double = 1, brightness: Double = 1) {
+        let turn = (hue - hue.rounded(.down)) * 6, part = turn - turn.rounded(.down)
+        let s = min(max(saturation, 0), 1), v = min(max(brightness, 0), 1)
+        let low = v * (1 - s), falling = v * (1 - s * part), rising = v * (1 - s * (1 - part))
+        switch Int(turn) % 6 {
+        case 0: self.init(red: v, green: rising, blue: low)
+        case 1: self.init(red: falling, green: v, blue: low)
+        case 2: self.init(red: low, green: v, blue: rising)
+        case 3: self.init(red: low, green: falling, blue: v)
+        case 4: self.init(red: rising, green: low, blue: v)
+        default: self.init(red: v, green: low, blue: falling)
+        }
+    }
+
+    /// The same colour as wheel, amount and lightness. A grey has no place on the wheel: 0 stands in.
+    public var mix: (hue: Double, saturation: Double, brightness: Double) {
+        let high = max(red, green, blue), span = high - min(red, green, blue)
+        guard span > 0 else { return (0, 0, high) }
+        let sixth = switch high {
+        case red: ((green - blue) / span).truncatingRemainder(dividingBy: 6)
+        case green: (blue - red) / span + 2
+        default: (red - green) / span + 4
+        }
+        return ((sixth < 0 ? sixth + 6 : sixth) / 6, span / high, high)
+    }
+
+    public static let violet = Ink(red: 0x7B / 255, green: 0x42 / 255, blue: 0xBC / 255)
+    public static let red = Ink(red: 0.90, green: 0.22, blue: 0.21)
+    public static let amber = Ink(red: 0.98, green: 0.72, blue: 0.10)
+    public static let green = Ink(red: 0.18, green: 0.69, blue: 0.35)
+    public static let blue = Ink(red: 0.13, green: 0.47, blue: 0.95)
+    public static let black = Ink(red: 0.07, green: 0.07, blue: 0.08)
+    public static let white = Ink(red: 1, green: 1, blue: 1)
+
+    /// The colours that are always at hand, with their names.
+    public static let presets: [(name: String, ink: Ink)] = [("Violet", .violet), ("Red", .red), ("Amber", .amber), ("Green", .green), ("Blue", .blue),
+                                                              ("Black", .black), ("White", .white)]
 
     public var color: CGColor {
-        switch self {
-        case .violet: CGColor(srgbRed: 0x7B / 255, green: 0x42 / 255, blue: 0xBC / 255, alpha: 1)
-        case .red: CGColor(srgbRed: 0.90, green: 0.22, blue: 0.21, alpha: 1)
-        case .amber: CGColor(srgbRed: 0.98, green: 0.72, blue: 0.10, alpha: 1)
-        case .green: CGColor(srgbRed: 0.18, green: 0.69, blue: 0.35, alpha: 1)
-        case .blue: CGColor(srgbRed: 0.13, green: 0.47, blue: 0.95, alpha: 1)
-        case .black: CGColor(srgbRed: 0.07, green: 0.07, blue: 0.08, alpha: 1)
-        case .white: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-        }
+        CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+    }
+
+    /// How bright the eye takes it to be, between 0 and 1.
+    public var brightness: Double {
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
     }
 
     /// What is written on top of the colour, or drawn around it so that it shows on anything.
     var contrast: CGColor {
-        self == .white || self == .amber ? Ink.black.color : Ink.white.color
+        brightness > 0.6 ? Ink.black.color : Ink.white.color
+    }
+}
+
+/// The typefaces text can be set in. Every one of them comes with macOS.
+public enum Face: String, CaseIterable, Sendable {
+    case sans, serif, mono, round, hand, marker
+
+    public var title: String {
+        switch self {
+        case .sans: "Sans"
+        case .serif: "Serif"
+        case .mono: "Mono"
+        case .round: "Round"
+        case .hand: "Hand"
+        case .marker: "Marker"
+        }
+    }
+}
+
+/// How heavy text is set.
+public enum Heft: String, CaseIterable, Sendable {
+    case light, regular, bold
+
+    public var title: String {
+        switch self {
+        case .light: "Light"
+        case .regular: "Regular"
+        case .bold: "Bold"
+        }
     }
 }
 
@@ -27,13 +101,26 @@ public enum Ink: String, CaseIterable, Codable, Sendable {
 public struct Style: Equatable, Sendable {
     public var ink: Ink
     /// Width of a line in points. Text and badges grow with it.
-    public var width: CGFloat
+    public var width: CGFloat {
+        didSet { width = min(max(width, Self.widths.lowerBound), Self.widths.upperBound) }
+    }
+    public var face: Face
+    public var heft: Heft
+    public var isItalic: Bool
+    public var isUnderlined: Bool
+    public var isStruck: Bool
 
     public static let widths: ClosedRange<CGFloat> = 1...12
 
-    public init(ink: Ink = .violet, width: CGFloat = 3) {
+    public init(ink: Ink = .violet, width: CGFloat = 3, face: Face = .sans, heft: Heft = .bold, isItalic: Bool = false, isUnderlined: Bool = false,
+                isStruck: Bool = false) {
         self.ink = ink
         self.width = min(max(width, Self.widths.lowerBound), Self.widths.upperBound)
+        self.face = face
+        self.heft = heft
+        self.isItalic = isItalic
+        self.isUnderlined = isUnderlined
+        self.isStruck = isStruck
     }
 
     /// Size of text in points.

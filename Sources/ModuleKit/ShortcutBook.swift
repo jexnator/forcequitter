@@ -13,8 +13,17 @@ public final class ShortcutBook {
         public let id: String
         /// What it does, in the words of a command.
         public let title: String
+        /// Who offers it: the name of a module, or of the app itself.
+        public let group: String
+        /// The keys it has until the user chooses others; nil if it comes without any.
+        public let fallback: Shortcut?
         /// The keys it has right now; nil if it has none.
         public internal(set) var shortcut: Shortcut?
+        /// Keys it should have but could not get, because something else on this Mac holds them.
+        public internal(set) var missed: Shortcut?
+
+        /// Whether the user gave it other keys than it came with, or took them away.
+        public var isChanged: Bool { shortcut != fallback && missed == nil }
     }
 
     /// Why a combination could not be given to an entry.
@@ -29,7 +38,6 @@ public final class ShortcutBook {
     /// The entry that waits for the next key combination.
     public private(set) var recording: String?
 
-    @ObservationIgnored private var offers: [String: (fallback: Shortcut?, action: @MainActor () -> Void)] = [:]
     @ObservationIgnored private var hotkeys: [String: Hotkey] = [:]
     /// What the user chose: a combination, or none on purpose. An entry that is not in here has
     /// the combination it was offered with.
@@ -48,21 +56,24 @@ public final class ShortcutBook {
     }
 
     /// Puts a shortcut on offer and registers it with what the user chose, or else with `fallback`.
-    public func offer(_ id: String, _ title: String, fallback: Shortcut? = nil, action: @escaping @MainActor () -> Void) {
+    public func offer(_ id: String, _ title: String, group: String, fallback: Shortcut? = nil, action: @escaping @MainActor () -> Void) {
         withdraw(id)
-        offers[id] = (fallback, action)
         let hotkey = Hotkey(action: action)
         hotkeys[id] = hotkey
-        var wanted = chosen[id] ?? fallback
+        var entry = Entry(id: id, title: title, group: group, fallback: fallback, shortcut: chosen[id] ?? fallback)
         // Keys that are already spoken for are not taken a second time, by this app or any other.
-        if let keys = wanted, entries.contains(where: { $0.shortcut == keys }) || !register(hotkey, keys) { wanted = nil }
-        entries.append(Entry(id: id, title: title, shortcut: wanted))
+        if let keys = entry.shortcut, entries.contains(where: { $0.shortcut == keys }) || !register(hotkey, keys) {
+            entry.shortcut = nil
+            entry.missed = keys
+        }
+        // Entries of one group stand together, in the order they were offered.
+        let index = entries.lastIndex { $0.group == group }.map { $0 + 1 } ?? entries.count
+        entries.insert(entry, at: index)
     }
 
     /// Takes a shortcut off the list and gives its keys back.
     public func withdraw(_ id: String) {
         if let hotkey = hotkeys.removeValue(forKey: id) { _ = register(hotkey, nil) }
-        offers[id] = nil
         entries.removeAll { $0.id == id }
         if recording == id { recording = nil }
     }
@@ -87,6 +98,25 @@ public final class ShortcutBook {
     /// Sets the keys of an entry, or takes them away. Nil if that worked.
     @discardableResult
     public func set(_ shortcut: Shortcut?, for id: String) -> Refusal? {
+        guard let refusal = assign(shortcut, to: id) else {
+            chosen[id] = .some(shortcut)
+            save()
+            return nil
+        }
+        return refusal
+    }
+
+    /// Gives an entry the keys it came with again, and forgets what the user chose for it.
+    @discardableResult
+    public func reset(_ id: String) -> Refusal? {
+        guard let entry = entries.first(where: { $0.id == id }) else { return nil }
+        if let refusal = assign(entry.fallback, to: id) { return refusal }
+        chosen[id] = nil
+        save()
+        return nil
+    }
+
+    private func assign(_ shortcut: Shortcut?, to id: String) -> Refusal? {
         guard let index = entries.firstIndex(where: { $0.id == id }), let hotkey = hotkeys[id] else { return nil }
         if let shortcut, let other = entries.first(where: { $0.id != id && $0.shortcut == shortcut }) { return .own(other.title) }
         guard register(hotkey, shortcut) else {
@@ -95,8 +125,13 @@ public final class ShortcutBook {
             return .foreign
         }
         entries[index].shortcut = shortcut
-        chosen[id] = .some(shortcut)
-        if let store { try? store.save(chosen) }
+        entries[index].missed = nil
         return nil
+    }
+
+    private func save() {
+        guard let store else { return }
+        // Nothing chosen any more leaves no file behind.
+        if chosen.isEmpty { try? FileManager.default.removeItem(at: store.file) } else { try? store.save(chosen) }
     }
 }

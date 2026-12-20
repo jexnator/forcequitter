@@ -2,30 +2,6 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// Text on a capture, measured and drawn the same way.
-enum Lettering {
-    static func line(_ text: String, size: CGFloat) -> CTLine {
-        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil) ?? CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
-        let attributes: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorFromContextAttributeName: true]
-        return CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary))
-    }
-
-    /// Lines of the text as they were typed; an empty one still takes its height.
-    static func lines(of text: String) -> [String] {
-        text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    }
-
-    static func lineHeight(_ style: Style, scale: CGFloat) -> CGFloat {
-        ceil(style.textSize * scale * 1.25)
-    }
-
-    static func size(of text: String, style: Style, scale: CGFloat) -> CGSize {
-        let lines = lines(of: text.isEmpty ? " " : text)
-        let width = lines.map { CTLineGetBoundsWithOptions(line($0.isEmpty ? " " : $0, size: style.textSize * scale), []).width }.max() ?? 0
-        return CGSize(width: ceil(width) + 4 * scale, height: lineHeight(style, scale: scale) * CGFloat(lines.count))
-    }
-}
-
 /// Bakes annotations into a capture and dresses the result up. Plain Core Graphics, so what is
 /// saved is exactly what was drawn, on any Mac.
 public enum Composer {
@@ -84,59 +60,127 @@ public enum Composer {
                 context.addLine(to: to)
                 context.strokePath()
             case .arrow(let from, let to):
-                arrow(from: from, to: to, width: style.width * scale, in: context)
+                arrow(from: from, to: to, style: style, scale: scale, in: context)
             case .step(let center, let number):
                 let radius = style.badgeRadius * scale
                 context.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
                 let line = Lettering.line(String(number), size: radius * 1.05), bounds = CTLineGetBoundsWithOptions(line, [.useOpticalBounds])
                 draw(line, at: CGPoint(x: center.x - bounds.midX, y: center.y + bounds.midY), color: style.ink.contrast, in: context)
             case .text(let origin, let text):
-                let lineHeight = Lettering.lineHeight(style, scale: scale)
-                for (index, words) in Lettering.lines(of: text).enumerated() where !words.isEmpty {
-                    let line = Lettering.line(words, size: style.textSize * scale)
-                    let baseline = CGPoint(x: origin.x + 2 * scale, y: origin.y + lineHeight * (CGFloat(index) + 0.8))
-                    // A thin rim in the opposite tone keeps the words readable on anything.
-                    context.saveGState()
-                    context.setTextDrawingMode(.stroke)
-                    context.setLineWidth(max(style.textSize * scale * 0.1, 1.5))
-                    context.setStrokeColor(style.ink.contrast.copy(alpha: 0.85) ?? style.ink.contrast)
-                    context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-                    context.textPosition = baseline
-                    CTLineDraw(line, context)
-                    context.restoreGState()
-                    draw(line, at: baseline, color: ink, in: context)
-                }
+                write(text, at: origin, style: style, scale: scale, in: context)
             }
         }
         return context.makeImage()
     }
 
+    /// Sets words on the picture: first a rim in the opposite tone, which keeps them readable on
+    /// anything, then the words themselves, with the lines under and through them where asked for.
+    private static func write(_ text: String, at origin: CGPoint, style: Style, scale: CGFloat, in context: CGContext) {
+        let size = style.textSize * scale, (font, isLeaned) = Lettering.cut(style, size: size)
+        let lineHeight = Lettering.lineHeight(style, scale: scale), drop = Lettering.baseline(style, scale: scale)
+        // Upright in a context whose y axis points down, and leaned over where the typeface cannot do it itself.
+        let upright = CGAffineTransform(a: 1, b: 0, c: isLeaned ? Lettering.lean : 0, d: -1, tx: 0, ty: 0)
+        // The lines sit where the font says they belong, and are as thick as it draws them.
+        let rule = max(CTFontGetUnderlineThickness(font), scale / 2), under = -CTFontGetUnderlinePosition(font), through = -CTFontGetXHeight(font) / 2
+        let rim = max(size * (style.heft == .light ? 0.06 : style.heft == .bold ? 0.1 : 0.08), scale * 0.75)
+        var rows: [(line: CTLine, baseline: CGPoint, rules: [CGRect])] = []
+        for (index, words) in Lettering.lines(of: text).enumerated() where !words.isEmpty {
+            let line = Lettering.line(words, style: style, scale: scale), width = CTLineGetBoundsWithOptions(line, []).width
+            let baseline = CGPoint(x: origin.x + Lettering.inset(scale: scale), y: origin.y + lineHeight * CGFloat(index) + drop)
+            let offsets = (style.isUnderlined ? [under] : []) + (style.isStruck ? [through] : [])
+            rows.append((line, baseline, offsets.map { CGRect(x: baseline.x, y: baseline.y + $0 - rule / 2, width: width, height: rule) }))
+        }
+        let shade = style.ink.contrast.copy(alpha: 0.85) ?? style.ink.contrast
+        context.saveGState()
+        context.setLineWidth(rim)
+        context.setStrokeColor(shade)
+        for row in rows {
+            context.setTextDrawingMode(.stroke)
+            context.textMatrix = upright
+            context.textPosition = row.baseline
+            CTLineDraw(row.line, context)
+            row.rules.forEach { context.stroke($0) }
+        }
+        context.restoreGState()
+        context.setFillColor(style.ink.color)
+        for row in rows {
+            draw(row.line, at: row.baseline, color: style.ink.color, matrix: upright, in: context)
+            row.rules.forEach { context.fill($0) }
+        }
+    }
+
     /// Draws text upright in a context whose y axis points down.
-    private static func draw(_ line: CTLine, at baseline: CGPoint, color: CGColor, in context: CGContext) {
+    private static func draw(_ line: CTLine, at baseline: CGPoint, color: CGColor, matrix: CGAffineTransform = CGAffineTransform(scaleX: 1, y: -1),
+                             in context: CGContext) {
         context.saveGState()
         context.setTextDrawingMode(.fill)
         context.setFillColor(color)
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textMatrix = matrix
         context.textPosition = baseline
         CTLineDraw(line, context)
         context.restoreGState()
     }
 
-    private static func arrow(from: CGPoint, to: CGPoint, width: CGFloat, in context: CGContext) {
-        let length = hypot(to.x - from.x, to.y - from.y)
+    /// An arrow that is told from a plain line at a glance. The shaft sets off fine and swells
+    /// on its way, then breaks off, and the head stands on its own in front of it: a dart with
+    /// its back cut in. The break is the mark of this app, the gap in its kill switch. A rim in
+    /// the opposite tone lets the arrow show on whatever it crosses.
+    private static func arrow(from: CGPoint, to: CGPoint, style: Style, scale: CGFloat, in context: CGContext) {
+        let width = style.width * scale, length = hypot(to.x - from.x, to.y - from.y)
         guard length > 1 else { return }
-        // The head grows with the line, and never takes more than most of a short arrow.
-        let head = min(width * 4.5 + 4, length * 0.6), angle = atan2(to.y - from.y, to.x - from.x)
-        // The shaft ends inside the head, so its round cap does not blunt the tip.
-        let neck = CGPoint(x: to.x - cos(angle) * head * 0.8, y: to.y - sin(angle) * head * 0.8)
-        context.move(to: from)
-        context.addLine(to: neck)
-        context.strokePath()
-        context.move(to: to)
-        context.addLine(to: CGPoint(x: to.x - cos(angle - 0.45) * head, y: to.y - sin(angle - 0.45) * head))
-        context.addLine(to: CGPoint(x: to.x - cos(angle + 0.45) * head, y: to.y - sin(angle + 0.45) * head))
-        context.closePath()
-        context.fillPath()
+        let along = CGPoint(x: (to.x - from.x) / length, y: (to.y - from.y) / length), across = CGPoint(x: -along.y, y: along.x)
+        func point(_ distance: CGFloat, _ offset: CGFloat) -> CGPoint {
+            CGPoint(x: from.x + along.x * distance + across.x * offset, y: from.y + along.y * distance + across.y * offset)
+        }
+        // The head grows with the line, and never takes more than a good half of a short arrow.
+        let head = min(width * 4.4 + 5 * scale, length * 0.55), wing = head * 0.58, notch = head * 0.32
+        let shaft = length - head + notch - (width * 1.3 + scale)
+        let tail = max(width * 0.3, 0.4), waist = max(width * 0.72, 1.2), swell = tail + (waist - tail) * 0.3
+        var parts: [CGPath] = []
+        // An arrow too short for a shaft is its head alone.
+        if shaft > width * 2.5 {
+            let stroke = CGMutablePath()
+            stroke.move(to: point(0, -tail))
+            stroke.addQuadCurve(to: point(shaft, -waist), control: point(shaft * 0.6, -swell))
+            stroke.addLine(to: point(shaft, waist))
+            stroke.addQuadCurve(to: point(0, tail), control: point(shaft * 0.6, swell))
+            stroke.closeSubpath()
+            parts.append(stroke)
+        }
+        let dart = CGMutablePath()
+        dart.move(to: point(length, 0))
+        dart.addQuadCurve(to: point(length - head, -wing), control: point(length - head * 0.4, -wing * 0.34))
+        dart.addLine(to: point(length - head + notch, 0))
+        dart.addLine(to: point(length - head, wing))
+        dart.addQuadCurve(to: point(length, 0), control: point(length - head * 0.4, wing * 0.34))
+        dart.closeSubpath()
+        parts.append(dart)
+        // A hair of outline in the ink rounds every corner off, the tip and the tail too.
+        let round = max(width * 0.35, 1)
+        context.saveGState()
+        context.setStrokeColor(style.ink.contrast.copy(alpha: 0.9) ?? style.ink.contrast)
+        context.setLineWidth(round + max(width * 0.5, scale * 1.5))
+        for part in parts {
+            context.addPath(part)
+            context.strokePath()
+        }
+        context.setStrokeColor(style.ink.color)
+        context.setLineWidth(round)
+        for part in parts {
+            context.addPath(part)
+            context.drawPath(using: .fillStroke)
+        }
+        context.restoreGState()
+    }
+
+    /// The colour of one pixel of the picture, counted from its top left corner.
+    public static func ink(of image: CGImage, at point: CGPoint) -> Ink? {
+        let spot = CGRect(x: point.x.rounded(.down), y: point.y.rounded(.down), width: 1, height: 1)
+        guard CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(spot), let pixel = image.cropping(to: spot),
+              let context = context(width: 1, height: 1) else { return nil }
+        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        return Ink(red: Double(bytes[0]) / 255, green: Double(bytes[1]) / 255, blue: Double(bytes[2]) / 255)
     }
 
     /// Replaces an area by a coarse mosaic of itself: shrunk to a few blocks and blown up again

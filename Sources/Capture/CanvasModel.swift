@@ -65,6 +65,21 @@ final class CanvasModel {
         didSet { if tool != .select, oldValue != tool { selected = nil } }
     }
     private(set) var style = Style()
+    /// The colour the user mixed or took out of the picture. It keeps its place next to the fixed ones.
+    private(set) var custom: Ink?
+    /// The sliders for a colour of one's own are out.
+    var isMixing = false {
+        didSet { if !isMixing { isPicking = false } }
+    }
+    /// The next click on the capture takes the colour under it.
+    var isPicking = false {
+        didSet { if !isPicking { hovered = nil } }
+    }
+    /// The colour under the pointer while one is being taken out of the picture.
+    private(set) var hovered: Ink?
+    /// Where the three sliders stand. Kept apart from the colour, which forgets its place on
+    /// the wheel as soon as it turns grey or black.
+    private(set) var mixer: (hue: Double, saturation: Double, brightness: Double) = Ink.violet.mix
     private(set) var sheet = Sheet()
     private(set) var selected: Annotation.ID?
     /// The lines something is being lined up along right now.
@@ -93,6 +108,7 @@ final class CanvasModel {
     }
 
     init?(shot: Shot) {
+        SystemTypefaces.install
         let longest = CGFloat(max(shot.image.width, shot.image.height))
         let factor = min(1, 2400 / longest)
         let width = Int((CGFloat(shot.image.width) * factor).rounded()), height = Int((CGFloat(shot.image.height) * factor).rounded())
@@ -122,6 +138,16 @@ final class CanvasModel {
 
     // MARK: Style
 
+    /// Whether what is in hand or selected is text, which is when its typeface matters.
+    var showsLettering: Bool {
+        if tool == .text || typing != nil { return true }
+        if case .text = selection?.kind { return true }
+        return false
+    }
+
+    /// Whether there is more to show than fits in the row of tools.
+    var hasDrawer: Bool { isMixing || showsLettering }
+
     /// A colour or a width chosen in the toolbar goes to what is selected, and to what comes next.
     func setInk(_ ink: Ink) {
         style.ink = ink
@@ -129,8 +155,48 @@ final class CanvasModel {
     }
 
     func setWidth(_ width: CGFloat) {
-        style = Style(ink: style.ink, width: width)
+        style.width = width
         restyle(isContinuing: true)
+    }
+
+    /// Turns one of the three sliders. The colour that comes out is the user's own.
+    func mix(hue: Double? = nil, saturation: Double? = nil, brightness: Double? = nil) {
+        mixer = (hue ?? mixer.hue, saturation ?? mixer.saturation, brightness ?? mixer.brightness)
+        let ink = Ink(hue: mixer.hue, saturation: mixer.saturation, brightness: mixer.brightness)
+        custom = ink
+        style.ink = ink
+        restyle(isContinuing: true)
+    }
+
+    /// The well of the user's own colour was clicked: the sliders come out or go away, and the
+    /// colour, if there is one, is the one to draw with.
+    func toggleMixer() {
+        isMixing.toggle()
+        if isMixing, let custom, style.ink != custom { setInk(custom) }
+    }
+
+    /// The pointer moved over the capture while a colour is being taken from it; nil if it left.
+    func hover(at point: CGPoint?) {
+        hovered = isPicking ? point.flatMap { Composer.ink(of: shot.image, at: $0) } : nil
+    }
+
+    /// Takes the colour of the capture at a point as the user's own.
+    private func pick(at point: CGPoint) {
+        isPicking = false
+        guard let ink = Composer.ink(of: shot.image, at: point) else { return }
+        custom = ink
+        // A grey has no place on the wheel: the first slider stays where it was.
+        let mix = ink.mix
+        mixer = (mix.saturation > 0 ? mix.hue : mixer.hue, mix.saturation, mix.brightness)
+        setInk(ink)
+        sheet.settle()
+    }
+
+    /// The typeface, weight or one of the styles of text. Goes to the text that is selected or
+    /// being typed, and to the next one.
+    func letter(_ change: (inout Style) -> Void) {
+        change(&style)
+        if case .text = selection?.kind { restyle() }
     }
 
     /// The slider was let go: the next change is a new step back.
@@ -151,6 +217,7 @@ final class CanvasModel {
     /// - Parameter isDouble: The second press of a double click.
     func press(at point: CGPoint, isDouble: Bool = false) {
         commitTyping()
+        if isPicking { return pick(at: point) }
         if let annotation = selection, let handle = annotation.handles(scale: shot.scale).firstIndex(where: { hypot($0.x - point.x, $0.y - point.y) <= grip }) {
             gesture = .reshaping(handle: handle)
             return

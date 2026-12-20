@@ -96,7 +96,84 @@ struct ComposerTests {
         // Thicker means larger, and a longer text is wider.
         let small = Annotation(id: 2, kind: .text(at: .zero, "Deploy"), style: Style(width: 2))
         #expect(words.frame(scale: 2).height > small.frame(scale: 2).height && words.frame(scale: 2).width > small.frame(scale: 2).width)
-        #expect(Annotation(id: 3, kind: .text(at: .zero, "one\ntwo"), style: Style()).frame(scale: 1).height == small.scaled(by: 1).frame(scale: 1).height * 0 + 2 * ceil(Style().textSize * 1.25))
+        // Two lines are twice as high as one, and a line is never tighter than a third more than its letters.
+        let one = Annotation(id: 3, kind: .text(at: .zero, "one")).frame(scale: 1).height
+        #expect(Annotation(id: 4, kind: .text(at: .zero, "one\ntwo")).frame(scale: 1).height == 2 * one && one >= Style().textSize * 1.3)
+    }
+
+    @Test func anArrowBreaksOffBeforeItsHeadAndShowsOnAnyGround() throws {
+        let arrow = Annotation(id: 1, kind: .arrow(from: CGPoint(x: 40, y: 100), to: CGPoint(x: 360, y: 100)), style: Style(width: 6))
+        let result = try #require(Composer.render(Canvas.blank(400, 200), annotations: [arrow], scale: 1))
+        // The shaft, then the break, then the head: that order is what tells it from a line.
+        #expect(Canvas.isInk(Canvas.pixel(result, 300, 100)) && Canvas.pixel(result, 334, 100) == Canvas.white && Canvas.isInk(Canvas.pixel(result, 350, 100)))
+        // It sets off fine and swells on its way.
+        #expect(Canvas.pixel(result, 50, 104) == Canvas.white && Canvas.isInk(Canvas.pixel(result, 320, 104)))
+        // The head is wider than the shaft, and nothing is drawn past the point it shows to.
+        #expect(Canvas.isInk(Canvas.pixel(result, 332, 112)) && Canvas.pixel(result, 300, 112) == Canvas.white && Canvas.pixel(result, 368, 100) == Canvas.white)
+        // On a dark ground a light rim runs along it; a light arrow gets a dark one.
+        func edge(_ ink: Ink, gray: CGFloat) throws -> [Int] {
+            let marked = Annotation(id: 1, kind: .arrow(from: CGPoint(x: 40, y: 100), to: CGPoint(x: 360, y: 100)), style: Style(ink: ink, width: 6))
+            let picture = try #require(Composer.render(Canvas.blank(400, 200, gray: gray), annotations: [marked], scale: 1))
+            return (100...112).map { Canvas.pixel(picture, 200, $0)[1] }
+        }
+        #expect(try edge(.violet, gray: 0.1).contains { $0 > 200 } && edge(.white, gray: 1).contains { $0 < 80 })
+        // An arrow too short for a shaft is its head alone, and one of no length is nothing.
+        let short = Annotation(id: 2, kind: .arrow(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 116, y: 100)), style: Style(width: 6))
+        let dart = try #require(Composer.render(Canvas.blank(400, 200), annotations: [short], scale: 1))
+        #expect(Canvas.isInk(Canvas.pixel(dart, 113, 100)) && Canvas.pixel(dart, 96, 100) == Canvas.white)
+        let none = Annotation(id: 3, kind: .arrow(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 100, y: 100)))
+        #expect(Canvas.pixel(try #require(Composer.render(Canvas.blank(400, 200), annotations: [none], scale: 1)), 100, 100) == Canvas.white)
+    }
+
+    @Test func wordsCanBeUnderlinedStruckThroughAndLeanedOver() throws {
+        // Two words with a wide gap: only a line under or through them puts ink into the gap.
+        func gap(_ style: Style) throws -> (above: Bool, below: Bool) {
+            let words = Annotation(id: 1, kind: .text(at: CGPoint(x: 40, y: 40), "oo        oo"), style: style)
+            let picture = try #require(Composer.render(Canvas.blank(900, 200), annotations: [words], scale: 2))
+            let frame = words.frame(scale: 2), baseline = Int(40 + Lettering.baseline(style, scale: 2)), x = Int(frame.midX)
+            func hasInk(_ rows: ClosedRange<Int>) -> Bool { rows.contains { Canvas.pixel(picture, x, $0)[0] < 60 } }
+            return (hasInk(Int(frame.minY)...baseline - 2), hasInk(baseline + 1...Int(frame.maxY)))
+        }
+        let plain = Style(ink: .black, width: 8)
+        #expect(try gap(plain) == (false, false))
+        #expect(try gap(Style(ink: .black, width: 8, isUnderlined: true)) == (false, true))
+        #expect(try gap(Style(ink: .black, width: 8, isStruck: true)) == (true, false))
+        #expect(try gap(Style(ink: .black, width: 8, face: .hand, heft: .light, isUnderlined: true, isStruck: true)) == (true, true))
+        // Slanted text comes from a slanted cut where the typeface has one, and is leaned over where it has none.
+        for face in Face.allCases {
+            let cut = Lettering.cut(Style(face: face, isItalic: true), size: 24)
+            #expect(cut.isLeaned != CTFontGetSymbolicTraits(cut.font).contains(.traitItalic), "\(face)")
+            #expect(!Lettering.cut(Style(face: face), size: 24).isLeaned)
+        }
+        // Leaned over, the top of a letter stands further right than its foot.
+        func columns(_ style: Style) throws -> (top: Int, foot: Int) {
+            let bar = Annotation(id: 1, kind: .text(at: CGPoint(x: 40, y: 40), "l"), style: style)
+            let picture = try #require(Composer.render(Canvas.blank(300, 200), annotations: [bar], scale: 2))
+            let baseline = Int(40 + Lettering.baseline(style, scale: 2))
+            func first(_ y: Int) -> Int { (40...200).first { Canvas.pixel(picture, $0, y)[0] < 60 } ?? 0 }
+            // Two rows inside the straight part of the stem, clear of its round ends.
+            return (first(baseline - 44), first(baseline - 14))
+        }
+        let upright = try columns(Style(ink: .black, width: 12, face: .round)), leaned = try columns(Style(ink: .black, width: 12, face: .round, isItalic: true))
+        #expect(upright.top == upright.foot && leaned.top > leaned.foot + 2)
+    }
+
+    @Test func aColourIsReadOutOfThePicture() throws {
+        // A dark picture with one lighter pixel block at its top left.
+        let context = try #require(CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        context.setFillColor(CGColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1))
+        // The context counts from the bottom left: this is the top left of the picture.
+        context.fill(CGRect(x: 0, y: 20, width: 10, height: 10))
+        let image = try #require(context.makeImage())
+        let corner = try #require(Composer.ink(of: image, at: CGPoint(x: 3.7, y: 4.2))), rest = try #require(Composer.ink(of: image, at: CGPoint(x: 39, y: 29)))
+        #expect(abs(corner.red - 1) < 0.01 && abs(corner.green - 0.5) < 0.01 && corner.blue < 0.01)
+        #expect(abs(rest.red - 0.2) < 0.01 && abs(rest.green - 0.4) < 0.01 && abs(rest.blue - 0.6) < 0.01)
+        // The last pixel of the block, and the first one past it.
+        #expect(try #require(Composer.ink(of: image, at: CGPoint(x: 9, y: 9))) == corner && Composer.ink(of: image, at: CGPoint(x: 10, y: 9)) == rest)
+        #expect(Composer.ink(of: image, at: CGPoint(x: 40, y: 10)) == nil && Composer.ink(of: image, at: CGPoint(x: -1, y: 0)) == nil)
     }
 
     @Test func aRedactionCannotBeReadAndIsPartOfThePixels() async throws {
@@ -130,6 +207,49 @@ struct ComposerTests {
         // A part of a picture is a picture of its own; a part that lies outside is none.
         #expect(Composer.crop(image, to: CGRect(x: 250, y: 150, width: 100, height: 100))?.width == 50)
         #expect(Composer.crop(image, to: CGRect(x: 900, y: 900, width: 10, height: 10)) == nil)
+    }
+}
+
+struct StyleTests {
+    @Test func anyColourCanBeMixedAndIsReadBackAsTheSameMix() {
+        // Once around the wheel.
+        #expect(Ink(hue: 0) == Ink(red: 1, green: 0, blue: 0) && Ink(hue: 1.0 / 3) == Ink(red: 0, green: 1, blue: 0) && Ink(hue: 2.0 / 3) == Ink(red: 0, green: 0, blue: 1))
+        #expect(Ink(hue: 1) == Ink(hue: 0) && Ink(hue: 0.5) == Ink(red: 0, green: 1, blue: 1))
+        // Less of the colour is grey, less light is black.
+        #expect(Ink(hue: 0.3, saturation: 0, brightness: 0.5) == Ink(red: 0.5, green: 0.5, blue: 0.5) && Ink(hue: 0.3, brightness: 0) == Ink(red: 0, green: 0, blue: 0))
+        #expect(Ink(hue: 0, saturation: 0.5) == Ink(red: 1, green: 0.5, blue: 0.5))
+        // What is out of range is brought back into it.
+        #expect(Ink(red: 2, green: -1, blue: 0.5) == Ink(red: 1, green: 0, blue: 0.5) && Ink(hue: 0, saturation: 4, brightness: 4) == Ink(hue: 0))
+        // Every colour says how it is mixed, and mixing it that way gives it back.
+        for ink in Ink.presets.map(\.ink) + [Ink(red: 0.36, green: 0.42, blue: 0.55), Ink(red: 0.9, green: 0.1, blue: 0.9), Ink(red: 0.2, green: 0.9, blue: 0.1)] {
+            let mix = ink.mix, again = Ink(hue: mix.hue, saturation: mix.saturation, brightness: mix.brightness)
+            #expect(abs(again.red - ink.red) < 1e-9 && abs(again.green - ink.green) < 1e-9 && abs(again.blue - ink.blue) < 1e-9, "\(ink)")
+            #expect((0..<1).contains(mix.hue) && (0...1).contains(mix.saturation) && (0...1).contains(mix.brightness))
+        }
+        // A grey has no place on the wheel.
+        #expect(Ink(red: 0.4, green: 0.4, blue: 0.4).mix == (0, 0, 0.4))
+        // The colours that are always at hand have names, and no two are the same.
+        #expect(Ink.presets.count == 7 && Set(Ink.presets.map(\.ink)).count == 7 && Ink.presets.allSatisfy { !$0.name.isEmpty })
+    }
+
+    @Test func everyTypefaceIsAFontInEveryWeight() {
+        for face in Face.allCases {
+            for heft in Heft.allCases {
+                let font = Lettering.font(Style(face: face, heft: heft), size: 24)
+                #expect(CTFontGetSize(font) == 24 && CTFontGetAscent(font) > 0, "\(face) \(heft)")
+            }
+            #expect(Lettering.offers(.regular, in: face) && !face.title.isEmpty)
+            // A line is high enough for the letters, and the baseline lies inside it.
+            let style = Style(face: face), height = Lettering.lineHeight(style, scale: 2), baseline = Lettering.baseline(style, scale: 2)
+            #expect(height >= style.textSize * 2 * 1.3 && baseline > 0 && baseline < height, "\(face)")
+        }
+        // The system's own typeface has all three weights, and they are three different cuts.
+        let cuts = Set(Heft.allCases.map { CTFontCopyPostScriptName(Lettering.font(Style(heft: $0), size: 24)) as String })
+        #expect(cuts.count == 3 && Lettering.offers(.light, in: .sans) && Lettering.offers(.bold, in: .sans))
+        // The style keeps its width within the slider's range, however it is set.
+        var style = Style(face: .mono, heft: .light, isItalic: true)
+        style.width = 99
+        #expect(style.width == 12 && style.face == .mono && style.heft == .light && style.isItalic)
     }
 }
 

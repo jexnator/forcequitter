@@ -105,17 +105,81 @@ public enum CapturePreview {
         model.press(at: CGPoint(x: 1030, y: 360))
         model.release()
         let canvas = CanvasView(model: model)
-        let actions = CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {})
-        let pane = EditorPane(canvas: canvas, tools: NSHostingView(rootView: Toolbar(model: model, actions: actions)), size: model.size, scale: 2)
-        return AnyView(Hosted(view: pane).frame(width: 960, height: 640))
+        let pane = EditorPane(canvas: canvas, model: model, actions: CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {}))
+        return AnyView(Hosted(view: pane).frame(width: 960, height: 680))
     }
 
-    /// The tools on their own, at their real size.
+    /// The tools on their own, at their real size, with their second row out.
     public static func toolbar() -> AnyView? {
         guard let image = sample(width: 200, height: 100), let model = CanvasModel(shot: Shot(image: image, scale: 2)) else { return nil }
-        model.setInk(.red)
         model.setWidth(7)
-        return AnyView(Toolbar(model: model, actions: CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {})))
+        model.mix(hue: 0.52, saturation: 0.8, brightness: 0.9)
+        model.isMixing = true
+        model.tool = .text
+        model.letter { $0.face = .round }
+        return AnyView(Toolbar(model: model, actions: CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {})).padding(Toolbar.margin))
+    }
+
+    /// Looks of text to check the field against: what is typed must stand where it will be drawn.
+    public static let looks: [Style] = [
+        Style(ink: .black, width: 6, face: .serif, heft: .regular, isItalic: true, isUnderlined: true),
+        Style(ink: .violet, width: 6, face: .round, heft: .bold, isItalic: true, isStruck: true),
+        Style(ink: .red, width: 4, face: .hand, heft: .light, isUnderlined: true),
+        Style(ink: .blue, width: 8, face: .mono, heft: .bold),
+        Style(ink: .black, width: 3, face: .sans, heft: .light),
+        Style(ink: .green, width: 9, face: .marker, heft: .bold, isUnderlined: true, isStruck: true),
+    ]
+
+    /// A text in one of the looks, while it is typed or once it is drawn.
+    public static func typing(_ look: Style, isDrawn: Bool) -> AnyView? {
+        guard let image = sample(width: 900, height: 240), let model = CanvasModel(shot: Shot(image: image, scale: 2)) else { return nil }
+        model.tool = .text
+        model.setInk(look.ink)
+        model.setWidth(look.width)
+        model.letter { $0 = look }
+        model.press(at: CGPoint(x: 330, y: 90))
+        model.type("Typed just like drawn")
+        if isDrawn {
+            model.commitTyping()
+            model.tool = .arrow
+        }
+        return AnyView(Hosted(view: CanvasView(model: model)).frame(width: 450, height: 120))
+    }
+
+    /// Everything that can be drawn, in every way it can look: for the eye of whoever changes the drawing.
+    public static func specimen() -> CGImage? {
+        SystemTypefaces.install
+        guard let image = sample(width: 1600, height: 1100) else { return nil }
+        var annotations: [Annotation] = []
+        func add(_ kind: Annotation.Kind, _ style: Style) { annotations.append(Annotation(id: annotations.count + 1, kind: kind, style: style)) }
+        // Arrows of every thickness, across light and dark, long and short.
+        add(.redaction(CGRect(x: 1180, y: 60, width: 380, height: 420)), Style())
+        for (index, width) in [1.0, 2, 3, 5, 8, 12].enumerated() {
+            add(.arrow(from: CGPoint(x: 340, y: 110 + index * 62), to: CGPoint(x: 760, y: 96 + index * 62)), Style(ink: .violet, width: CGFloat(width)))
+        }
+        add(.arrow(from: CGPoint(x: 800, y: 420), to: CGPoint(x: 1000, y: 120)), Style(ink: .red, width: 3))
+        add(.arrow(from: CGPoint(x: 1120, y: 100), to: CGPoint(x: 1040, y: 400)), Style(ink: .amber, width: 4))
+        add(.arrow(from: CGPoint(x: 1100, y: 440), to: CGPoint(x: 1500, y: 300)), Style(ink: .white, width: 3))
+        add(.arrow(from: CGPoint(x: 1220, y: 120), to: CGPoint(x: 1300, y: 120)), Style(ink: .green, width: 3))
+        add(.arrow(from: CGPoint(x: 1340, y: 120), to: CGPoint(x: 1380, y: 120)), Style(ink: .green, width: 3))
+        add(.arrow(from: CGPoint(x: 1420, y: 120), to: CGPoint(x: 1440, y: 120)), Style(ink: .green, width: 3))
+        add(.arrow(from: CGPoint(x: 1220, y: 200), to: CGPoint(x: 1520, y: 220)), Style(ink: .black, width: 2))
+        add(.line(from: CGPoint(x: 340, y: 480), to: CGPoint(x: 760, y: 480)), Style(ink: .blue, width: 3))
+        // Every typeface in every weight, upright and slanted, and the lines under and through.
+        for (row, face) in Face.allCases.enumerated() {
+            for (column, heft) in Heft.allCases.enumerated() {
+                let origin = CGPoint(x: 330 + column * 420, y: 540 + row * 84)
+                add(.text(at: origin, "\(face.title) \(heft.title)"), Style(ink: column == 2 ? .violet : .black, width: 3, face: face, heft: heft))
+                add(.text(at: CGPoint(x: origin.x + 210, y: origin.y), "Slanted"),
+                    Style(ink: .red, width: 3, face: face, heft: heft, isItalic: true, isUnderlined: column == 1, isStruck: column == 2))
+            }
+        }
+        add(.text(at: CGPoint(x: 36, y: 560), "Light on\ndark words"), Style(ink: .white, width: 4, face: .round, heft: .bold))
+        add(.text(at: CGPoint(x: 36, y: 700), "Thin rim"), Style(ink: .amber, width: 6, face: .sans, heft: .light, isUnderlined: true))
+        add(.step(at: CGPoint(x: 80, y: 900), number: 1), Style(ink: .violet, width: 3))
+        add(.step(at: CGPoint(x: 160, y: 900), number: 2), Style(ink: .amber, width: 5))
+        add(.box(CGRect(x: 30, y: 960, width: 240, height: 100)), Style(ink: Ink(hue: 0.52, saturation: 0.8, brightness: 0.9), width: 3))
+        return Composer.render(image, annotations: annotations, scale: 2)
     }
 }
 

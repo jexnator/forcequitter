@@ -12,13 +12,14 @@ final class ShellModel {
     /// Links only ever lead somewhere. Nothing a link can name ends a program or changes a
     /// setting, because any web page can open one.
     enum Link: Equatable {
-        case show(ModuleID?), modules, palette, hide
+        case show(ModuleID?), modules, shortcuts, palette, hide
 
         init?(_ url: URL) {
             guard url.scheme == "forcequitter" else { return nil }
             switch url.host() {
             case "show": self = .show(url.pathComponents.dropFirst().first.map(ModuleID.init(rawValue:)))
             case "modules": self = .modules
+            case "shortcuts": self = .shortcuts
             case "palette": self = .palette
             case "hide": self = .hide
             default: return nil
@@ -30,6 +31,8 @@ final class ShellModel {
     enum Overlay {
         /// The list of modules with their switches, and the app's own settings.
         case modules
+        /// Every shortcut that works in all apps, and the way to give each one other keys.
+        case shortcuts
         /// Commands of every switched-on module, found by typing.
         case palette
     }
@@ -49,14 +52,16 @@ final class ShellModel {
     private(set) var highlighted = 0
     /// Something the shell itself has to say; takes the place of the module's headline for a moment.
     private(set) var notice: Headline?
-    /// The name of the shell's own shortcut in the list of shortcuts.
-    static let paletteShortcut = "shell.palette"
+    /// The name of the shell's own shortcut in the list of shortcuts, and of the shell as the one who offers it.
+    static let paletteShortcut = "shell.palette", name = "Forcequitter"
 
     /// Closes the panel. Set by the menu bar controller.
     @ObservationIgnored var close: () -> Void = {}
     /// Where versions before the list of shortcuts kept the one shortcut there was.
     @ObservationIgnored private let oldShortcut: Store<Shortcut>
     @ObservationIgnored private var isOpen = false
+    /// The list of shortcuts was opened from the list of modules, and goes back there.
+    @ObservationIgnored private var isBackToModules = false
     @ObservationIgnored private let pulse: Pulse
     @ObservationIgnored private let userName: String?
     @ObservationIgnored private var stopRefreshing: (@MainActor () -> Void)?
@@ -75,6 +80,7 @@ final class ShellModel {
         uses = usesStore.load() ?? [:]
         oldShortcut = Store(file: directory.appending(path: "shortcut.json"))
         host.onAnnounce = { [weak self] in self?.show($0) }
+        host.onShortcuts = { [weak self] in self?.openShortcuts() }
     }
 
     /// Undoes everything Forcequitter changed on this Mac: `Forcequitter --reset`, used by `make uninstall`.
@@ -130,6 +136,20 @@ final class ShellModel {
         search = ""
     }
 
+    /// Brings up the list of shortcuts, and remembers what to go back to.
+    func openShortcuts() {
+        guard overlay != .shortcuts else { return }
+        isBackToModules = overlay == .modules
+        overlay = .shortcuts
+        search = ""
+    }
+
+    /// Back from the list of shortcuts to where it was opened from.
+    func closeShortcuts() {
+        host.shortcuts.record(nil)
+        overlay = isBackToModules || registry.current == nil ? .modules : nil
+    }
+
     func togglePalette() {
         overlay = overlay == .palette && registry.current != nil ? nil : .palette
         search = ""
@@ -143,6 +163,9 @@ final class ShellModel {
         switch overlay {
         case .modules:
             return Headline(title: "Modules", detail: "What is off costs nothing: no timer, no observer, no memory.")
+        case .shortcuts:
+            return host.shortcuts.recording == nil ? Headline(title: "Shortcuts", detail: "They work in every app, also while the panel is closed.")
+                : Headline(title: "Press the keys now.", detail: "With ⌘, ⌥ or ⌃ among them. Esc leaves it as it is.")
         case .palette:
             return Headline(title: userName.map { "What now, \($0)?" } ?? "What now?",
                             detail: commands.isEmpty ? "No command matches “\(search)”." : "↩ runs the highlighted command.")
@@ -161,7 +184,7 @@ final class ShellModel {
                 guard newValue != search else { return }
                 search = newValue
                 highlighted = 0
-                // Typing over the list of modules searches it, and everything else with it.
+                // Typing over the list of modules or shortcuts searches everything there is.
                 if !newValue.isEmpty, overlay != .palette { overlay = .palette } else if overlay == .palette { registry.seek(newValue) }
             }
         }
@@ -170,7 +193,7 @@ final class ShellModel {
     var prompt: String {
         switch overlay {
         case .modules: "Search modules and settings"
-        case .palette: "Run a command"
+        case .shortcuts, .palette: "Run a command"
         case nil: registry.current.map { $0.isSearchable ? $0.prompt : "Run a command" } ?? "Search"
         }
     }
@@ -212,6 +235,9 @@ final class ShellModel {
         }
         commands.append(Command(id: "shell.modules", title: "Modules and settings", detail: "Forcequitter", icon: .symbol("switch.2")) { [weak self] in
             self?.overlay = .modules
+        })
+        commands.append(Command(id: "shell.shortcuts", title: "Shortcuts", detail: "Forcequitter · Keys that work in every app", icon: .symbol("command")) { [weak self] in
+            self?.openShortcuts()
         })
         if host.root != .unavailable {
             commands.append(Command(id: "shell.root", title: host.root == .on ? "Turn off root access" : "Turn on root access…", detail: "Forcequitter",
@@ -312,6 +338,7 @@ final class ShellModel {
             switch key {
             case "k": togglePalette()
             case ",": toggleModules()
+            case "/": if overlay == .shortcuts { closeShortcuts() } else { openShortcuts() }
             case "q": NSApp.terminate(nil)
             case "a":
                 // In the palette ⌘A selects the typed text, as in any text field.
@@ -333,6 +360,8 @@ final class ShellModel {
             highlighted = 0
         case .palette, .modules:
             if registry.current == nil { close() } else { overlay = nil }
+        case .shortcuts:
+            closeShortcuts()
         case nil:
             if registry.current?.handle(.escape) != true { close() }
         }

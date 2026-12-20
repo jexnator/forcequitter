@@ -25,6 +25,11 @@ struct ModulesSheet: View {
                     Toggle("Launch at login", isOn: Binding(get: { shell.host.launchesAtLogin }, set: { _ in shell.toggleLaunchAtLogin() }))
                         .toggleStyle(SwitchStyle())
                 }
+                ListRow(title: "Shortcuts", detail: shortcuts) {
+                    SymbolIcon("command")
+                } trailing: {
+                    PillButton("Open", action: shell.openShortcuts)
+                }
                 ListRow(title: "Root access", detail: root.detail) {
                     SymbolIcon(shell.host.root == .on ? "lock.open.fill" : "lock.fill")
                 } trailing: {
@@ -35,27 +40,15 @@ struct ModulesSheet: View {
                 } trailing: {
                     PillButton("Quit") { NSApp.terminate(nil) }
                 }
-                // Every shortcut that works in all apps, the shell's and the modules', in one list.
-                SectionTitle("Shortcuts in every app")
-                ForEach(shell.host.shortcuts.entries) { entry in
-                    let isWaiting = shell.host.shortcuts.recording == entry.id
-                    ListRow(title: entry.title, detail: isWaiting ? "Press the keys now, Esc gives up" : entry.shortcut == nil ? "No keys" : "",
-                            detailTint: isWaiting ? Theme.accent : Theme.tertiary) {
-                        SymbolIcon("command")
-                    } trailing: {
-                        HStack(spacing: 6) {
-                            if let shortcut = entry.shortcut, !isWaiting { KeyCap(shortcut.label) }
-                            if !isWaiting {
-                                PillButton(entry.shortcut == nil ? "Set" : "Change") { shell.host.shortcuts.record(entry.id) }
-                                if entry.shortcut != nil { PillButton("Clear") { shell.host.shortcuts.set(nil, for: entry.id) } }
-                            }
-                        }
-                    }
-                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 10)
         }
+    }
+
+    private var shortcuts: String {
+        let count = shell.host.shortcuts.entries.count { $0.shortcut != nil }
+        return count == 0 ? "Keys that work in every app" : "\(count) work in every app"
     }
 
     private var root: (detail: String, action: String?) {
@@ -69,6 +62,78 @@ struct ModulesSheet: View {
 
     private var version: String {
         "Version " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "in development")
+    }
+}
+
+/// Every shortcut that works in all apps, the shell's and the modules', with the keys it has.
+/// A click on the keys waits for new ones; the cross takes them away.
+struct ShortcutsSheet: View {
+    let shell: ShellModel
+
+    var body: some View {
+        let book = shell.host.shortcuts
+        if book.entries.isEmpty {
+            EmptyState("No shortcuts on offer.")
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(groups(book.entries), id: \.self) { group in
+                        SectionTitle(group)
+                        ForEach(book.entries.filter { $0.group == group }) { entry in row(entry, in: book) }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+
+    /// The app's own shortcuts first, then each module's in the order of the list of modules.
+    private func groups(_ entries: [ShortcutBook.Entry]) -> [String] {
+        let order = [ShellModel.name] + shell.registry.manifests.map(\.title)
+        let names = entries.map(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return names.sorted { (order.firstIndex(of: $0) ?? order.count) < (order.firstIndex(of: $1) ?? order.count) }
+    }
+
+    private func row(_ entry: ShortcutBook.Entry, in book: ShortcutBook) -> some View {
+        let isWaiting = book.recording == entry.id, note = note(entry, isWaiting: isWaiting)
+        return ListRow(title: entry.title, detail: note.text, detailTint: note.tint) {
+            SymbolIcon(shell.registry.manifests.first { $0.title == entry.group }?.symbol ?? "command")
+        } trailing: {
+            HStack(spacing: 6) {
+                if entry.isChanged, let fallback = entry.fallback, !isWaiting {
+                    Button { restore(entry, to: fallback) } label: {
+                        Image(systemName: "arrow.uturn.backward").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(Theme.control, in: Circle())
+                            .overlay(Circle().strokeBorder(Theme.rim, lineWidth: 1))
+                    }
+                    .buttonStyle(Pressable())
+                    .help("Back to \(fallback.label)")
+                    .accessibilityLabel("Back to \(fallback.label)")
+                }
+                KeyRecorder(keys: entry.shortcut?.label, isWaiting: isWaiting) {
+                    book.record(isWaiting ? nil : entry.id)
+                } onClear: {
+                    book.set(nil, for: entry.id)
+                }
+            }
+        }
+    }
+
+    private func note(_ entry: ShortcutBook.Entry, isWaiting: Bool) -> (text: String, tint: Color) {
+        if isWaiting { return ("Press the keys now, Esc leaves it", Theme.accent) }
+        if let missed = entry.missed { return ("\(missed.label) is held by something else", Theme.accent) }
+        if entry.shortcut == nil { return (entry.fallback.map { "No keys, it came with \($0.label)" } ?? "No keys", Theme.tertiary) }
+        return ("", Theme.tertiary)
+    }
+
+    private func restore(_ entry: ShortcutBook.Entry, to fallback: Shortcut) {
+        switch shell.host.shortcuts.reset(entry.id) {
+        case nil: break
+        case .own(let other): shell.host.announce("\(fallback.label) is taken.", detail: "“\(other)” has it. Clear that one first.", isAlert: true)
+        case .foreign: shell.host.announce("\(fallback.label) is taken.", detail: "macOS or another app keeps that shortcut.", isAlert: true)
+        }
     }
 }
 

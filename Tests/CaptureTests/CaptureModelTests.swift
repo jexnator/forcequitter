@@ -1,4 +1,6 @@
+import AppKit
 import CoreGraphics
+import CoreText
 import Foundation
 import Testing
 @testable import Capture
@@ -422,6 +424,232 @@ struct CanvasModelTests {
         #expect(model.sheet.annotations.isEmpty)
         model.undo()
         #expect(model.sheet.annotations.count == 1)
+    }
+
+    @Test func aColourOfOnesOwnIsMixedOrTakenOutOfThePicture() throws {
+        let model = try canvas()
+        draw(model, .box, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 300, y: 200))
+        #expect(model.custom == nil && !model.hasDrawer)
+        // The well opens the sliders. Nothing changes colour before one of them is moved.
+        model.toggleMixer()
+        #expect(model.isMixing && model.hasDrawer && model.selection?.style.ink == .violet)
+        // A slider that is dragged is one step back, however many values it passes.
+        for hue in [0.1, 0.3, 0.5] { model.mix(hue: hue) }
+        model.mix(saturation: 0.5)
+        model.settleStyle()
+        let mixed = Ink(hue: 0.5, saturation: 0.5, brightness: Ink.violet.mix.brightness)
+        #expect(model.custom == mixed && model.style.ink == mixed && model.selection?.style.ink == mixed)
+        model.undo()
+        #expect(model.sheet.annotations[0].style.ink == .violet && model.sheet.canUndo, "the frame itself is still one step back")
+        model.redo()
+        // A fixed colour in between; the own one keeps its place and comes back with a click on its well.
+        model.setInk(.red)
+        model.toggleMixer()
+        #expect(!model.isMixing && model.custom == mixed && model.style.ink == .red)
+        model.toggleMixer()
+        #expect(model.isMixing && model.style.ink == mixed)
+
+        // Out of the picture: the colour under the pointer shows while it moves, and a click takes it.
+        let ground = Ink(red: 0.4, green: 0.5, blue: 0.6)
+        func isGround(_ ink: Ink?) -> Bool { ink.map { abs($0.red - 0.4) < 0.01 && abs($0.green - 0.5) < 0.01 && abs($0.blue - 0.6) < 0.01 } ?? false }
+        model.hover(at: CGPoint(x: 400, y: 300))
+        #expect(model.hovered == nil, "only while a colour is being taken")
+        model.isPicking = true
+        model.hover(at: CGPoint(x: 400, y: 300))
+        #expect(isGround(model.hovered))
+        model.hover(at: nil)
+        #expect(model.hovered == nil)
+        let count = model.sheet.annotations.count
+        model.press(at: CGPoint(x: 400, y: 300))
+        model.release()
+        #expect(!model.isPicking && isGround(model.custom) && isGround(model.style.ink) && model.sheet.annotations.count == count, "the click draws nothing")
+        // The sliders stand where that colour is mixed.
+        #expect(abs(model.mixer.hue - ground.mix.hue) < 0.01 && abs(model.mixer.saturation - ground.mix.saturation) < 0.02)
+        // Putting the sliders away also ends the taking of a colour.
+        model.isPicking = true
+        model.isMixing = false
+        #expect(!model.isPicking && model.hovered == nil)
+    }
+
+    @Test func textHasATypefaceAWeightAndStylesOfItsOwn() throws {
+        let model = try canvas()
+        #expect(!model.showsLettering && !model.hasDrawer)
+        model.tool = .text
+        #expect(model.showsLettering && model.hasDrawer)
+        // What is chosen before typing is how the text is set.
+        model.letter { $0.face = .serif }
+        model.letter { $0.isItalic = true }
+        model.setWidth(5)
+        model.settleStyle()
+        model.press(at: CGPoint(x: 200, y: 300))
+        model.type("Look here")
+        model.commitTyping()
+        let look = Style(width: 5, face: .serif, isItalic: true)
+        #expect(model.selection?.style == look, "the width leaves the typeface alone")
+        // Changed while the text is selected, it is the text that changes, in one step back each.
+        model.letter { $0.heft = .light }
+        model.letter { $0.isUnderlined.toggle() }
+        #expect(model.selection?.style == Style(width: 5, face: .serif, heft: .light, isItalic: true, isUnderlined: true))
+        model.undo()
+        model.undo()
+        #expect(model.sheet.annotations[0].style == look)
+
+        // With something else selected the typeface is of no interest, and choosing one leaves it as it is.
+        draw(model, .box, from: CGPoint(x: 500, y: 100), to: CGPoint(x: 700, y: 200))
+        #expect(!model.showsLettering)
+        let box = try #require(model.selection)
+        model.letter { $0.face = .marker }
+        #expect(model.selection == box && model.style.face == .marker)
+        // Selecting the text again brings its own look back into the hand.
+        model.tool = .select
+        model.press(at: CGPoint(x: 220, y: 320))
+        model.release()
+        #expect(model.showsLettering && model.style == look)
+    }
+
+    @Test func theAppWritesWithTheSystemsOwnTypefaces() throws {
+        // The core alone knows families by name. A canvas brings the search for the system's designs with it.
+        _ = try canvas()
+        #expect(Lettering.typefaces is SystemTypefaces)
+        func name(_ style: Style) -> String { CTFontCopyPostScriptName(Lettering.font(style, size: 24)) as String }
+        // The round typeface has every weight, which no family found by name has.
+        #expect(Set(Heft.allCases.map { name(Style(face: .round, heft: $0)) }).count == 3 && Lettering.offers(.light, in: .round))
+        // Four designs, four different fonts, and none of them a family found by name.
+        let designs = [Face.sans, .serif, .mono, .round].map { name(Style(face: $0, heft: .regular)) }
+        #expect(Set(designs).count == 4 && designs.allSatisfy { !$0.hasPrefix("Helvetica") && !$0.hasPrefix("Georgia") && !$0.hasPrefix("Menlo") && !$0.hasPrefix("Arial") })
+        // Bold stays bold when it is slanted.
+        let slanted = Lettering.cut(Style(face: .sans, heft: .bold, isItalic: true), size: 24)
+        #expect(!slanted.isLeaned && CTFontGetSymbolicTraits(slanted.font).isSuperset(of: [.traitItalic, .traitBold]))
+        // The two written by hand are the families the core finds by name.
+        #expect(name(Style(face: .hand, heft: .bold)) == CTFontCopyPostScriptName(NamedTypefaces().cut(Style(face: .hand, heft: .bold), size: 24).font) as String)
+        // Every look is a font at the size asked for, leaned over only where there is no slanted cut.
+        for face in Face.allCases {
+            let cut = Lettering.cut(Style(face: face, isItalic: true), size: 18)
+            #expect(CTFontGetSize(cut.font) == 18 && cut.isLeaned != CTFontGetSymbolicTraits(cut.font).contains(.traitItalic), "\(face)")
+        }
+    }
+
+    @Test func theKeysOfTheCanvasAlsoSetTextAndTakeAColour() throws {
+        let model = try canvas(), view = CanvasView(model: model)
+        func press(_ key: String, _ code: UInt16 = 0, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                               characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) else { return false }
+            return view.handle(event)
+        }
+        // Without text in hand, ⌘B and its kin are not the canvas's keys.
+        model.tool = .arrow
+        #expect(!press("b", 11, .command) && model.style.heft == .bold)
+        model.tool = .text
+        #expect(press("b", 11, .command) && model.style.heft == .regular && press("b", 11, .command) && model.style.heft == .bold)
+        #expect(press("i", 34, .command) && press("u", 32, .command) && press("x", 7, [.command, .shift]))
+        #expect(model.style.isItalic && model.style.isUnderlined && model.style.isStruck)
+        // While text is typed the styles still answer; every other key is the text's.
+        model.press(at: CGPoint(x: 200, y: 300))
+        #expect(press("u", 32, .command) && !model.style.isUnderlined && !press("a", 0) && !press("z", 6, .command) && model.tool == .text)
+        model.cancelTyping()
+        // I takes a colour out of the picture, and brings the sliders out to show it.
+        #expect(press("i", 34) && model.isPicking && model.isMixing && press("i", 34) && !model.isPicking)
+        #expect(press("a", 0) && model.tool == .arrow)
+        view.close()
+    }
+
+    @Test func theToolsStandNextToTheCaptureAndTheirSecondRowOpensAwayFromIt() {
+        let display = CGRect(x: 0, y: 0, width: 1512, height: 982), both = Toolbar.size(hasDrawer: true).height
+        // In the middle of the display: right under the capture, centred on it, opening downward.
+        let middle = Stage.place(under: CGRect(x: 300, y: 200, width: 900, height: 400), in: display)
+        #expect(middle.origin == CGPoint(x: 750 - Toolbar.bar.width / 2, y: 982 - 600 - 10 - Toolbar.bar.height) && !middle.opensUpward)
+        // Too little room below for both rows: above the capture, opening upward.
+        let low = Stage.place(under: CGRect(x: 300, y: 500, width: 900, height: 982 - 500 - 60), in: display)
+        #expect(low.origin.y == 982 - 500 + 10 && low.opensUpward)
+        // The whole display: inside its lower edge, opening upward into the capture.
+        let whole = Stage.place(under: CGRect(x: 0, y: 0, width: 1512, height: 982), in: display)
+        #expect(whole.origin == CGPoint(x: 756 - Toolbar.bar.width / 2, y: 14) && whole.opensUpward)
+        // At the edge of the display the tools stay on it, also on a display to the left of the main one.
+        let left = CGRect(x: -3440, y: 300, width: 3440, height: 1440)
+        let edge = Stage.place(under: CGRect(x: 0, y: 100, width: 200, height: 200), in: left)
+        #expect(edge.origin == CGPoint(x: -3440 + 8, y: 300 + 1440 - 300 - 10 - Toolbar.bar.height) && !edge.opensUpward)
+
+        // The window is the tools and the room for their shadow. The first row never moves.
+        let closed = Stage.frame(of: middle, hasDrawer: false), open = Stage.frame(of: middle, hasDrawer: true)
+        #expect(closed == CGRect(origin: middle.origin, size: Toolbar.bar).insetBy(dx: -Toolbar.margin, dy: -Toolbar.margin))
+        #expect(open.maxY == closed.maxY && open.height == both + Toolbar.margin * 2 && open.minX == closed.minX)
+        let up = Stage.frame(of: whole, hasDrawer: true)
+        #expect(up.minY == 14 - Toolbar.margin && up.height == both + Toolbar.margin * 2)
+        #expect(open.minY >= display.minY - Toolbar.margin && Stage.frame(of: low, hasDrawer: true).maxY <= display.maxY + Toolbar.margin)
+    }
+
+    @Test func aFrameStaysOpenToBePutRightUntilItIsAccepted() {
+        // A display of 800 by 500 points with one window on it.
+        var answers: [CGRect?] = []
+        let window = WindowInfo(id: 7, frame: CGRect(x: 500, y: 300, width: 200, height: 150), title: "Notes", app: "Editor")
+        let view = StageView(shot: Shot(image: picture(1600, 1000), scale: 2), display: CGMainDisplayID(), windows: [window]) { _, hole in answers.append(hole) }
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 500)
+        // The view counts from its top left; an event from the bottom left of what it lies in.
+        func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 500 - y), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                               eventNumber: 0, clickCount: clicks, pressure: 1)!
+        }
+        func drag(from start: CGPoint, to end: CGPoint) {
+            view.mouseDown(with: event(.leftMouseDown, start.x, start.y))
+            view.mouseDragged(with: event(.leftMouseDragged, end.x, end.y))
+            view.mouseUp(with: event(.leftMouseUp, end.x, end.y))
+        }
+
+        // A hand that only trembled drew nothing.
+        drag(from: CGPoint(x: 50, y: 50), to: CGPoint(x: 52, y: 51))
+        #expect(view.hole == nil && !view.isAdjusting)
+        // A frame that is drawn is not taken yet: it stays open.
+        drag(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 300, y: 220))
+        #expect(view.hole == CGRect(x: 100, y: 100, width: 200, height: 120) && view.isAdjusting && answers.isEmpty)
+        // A corner pulls two sides, an edge one.
+        drag(from: CGPoint(x: 300, y: 220), to: CGPoint(x: 340, y: 260))
+        #expect(view.hole == CGRect(x: 100, y: 100, width: 240, height: 160))
+        drag(from: CGPoint(x: 100, y: 180), to: CGPoint(x: 60, y: 400))
+        #expect(view.hole == CGRect(x: 60, y: 100, width: 280, height: 160))
+        // A side pulled past the one across from it stops short of it, and comes back.
+        drag(from: CGPoint(x: 200, y: 100), to: CGPoint(x: 200, y: 480))
+        #expect(view.hole == CGRect(x: 60, y: 248, width: 280, height: 12))
+        drag(from: CGPoint(x: 200, y: 248), to: CGPoint(x: 200, y: 100))
+        #expect(view.hole == CGRect(x: 60, y: 100, width: 280, height: 160))
+        // Held inside, the whole frame moves, and stays on the display.
+        drag(from: CGPoint(x: 200, y: 180), to: CGPoint(x: 230, y: 200))
+        #expect(view.hole == CGRect(x: 90, y: 120, width: 280, height: 160))
+        drag(from: CGPoint(x: 200, y: 180), to: CGPoint(x: 900, y: 900))
+        #expect(view.hole == CGRect(x: 520, y: 340, width: 280, height: 160) && view.isAdjusting && answers.isEmpty)
+        // Starting outside it draws a new one; a click on a window takes the window.
+        drag(from: CGPoint(x: 20, y: 20), to: CGPoint(x: 120, y: 90))
+        #expect(view.hole == CGRect(x: 20, y: 20, width: 100, height: 70))
+        drag(from: CGPoint(x: 600, y: 400), to: CGPoint(x: 600, y: 400))
+        #expect(view.hole == CGRect(x: 500, y: 300, width: 200, height: 150) && view.isAdjusting)
+
+        // The pointer says what a press would do: pull at a side, move the frame, or draw a new one.
+        #expect(view.cursor(at: CGPoint(x: 500, y: 375)) == .resizeLeftRight && view.cursor(at: CGPoint(x: 600, y: 450)) == .resizeUpDown)
+        #expect(view.cursor(at: CGPoint(x: 600, y: 380)) == .openHand && view.cursor(at: CGPoint(x: 100, y: 100)) == .crosshair)
+
+        // Return, OK or a double click inside says: this is the one.
+        view.accept()
+        #expect(answers == [CGRect(x: 500, y: 300, width: 200, height: 150)])
+        view.mouseDown(with: event(.leftMouseDown, 600, 400, clicks: 2))
+        #expect(answers.count == 2)
+        // A right click is the way out. Once a part is taken, the display takes nothing more.
+        view.rightMouseDown(with: event(.rightMouseDown, 10, 10))
+        #expect(answers.count == 3 && answers[2] == nil)
+        view.isLocked = true
+        drag(from: CGPoint(x: 20, y: 20), to: CGPoint(x: 120, y: 90))
+        view.accept()
+        view.rightMouseDown(with: event(.rightMouseDown, 10, 10))
+        #expect(answers.count == 3 && view.hole == CGRect(x: 500, y: 300, width: 200, height: 150))
+        #expect(view.cursor(at: CGPoint(x: 600, y: 380)) == .arrow)
+        // A capture that is only read is taken the moment the frame is drawn.
+        var direct: [CGRect?] = []
+        let quick = StageView(shot: Shot(image: picture(1600, 1000), scale: 2), display: CGMainDisplayID(), windows: [], isDirect: true) { _, hole in direct.append(hole) }
+        quick.frame = view.frame
+        quick.mouseDown(with: event(.leftMouseDown, 100, 100))
+        quick.mouseDragged(with: event(.leftMouseDragged, 300, 220))
+        quick.mouseUp(with: event(.leftMouseUp, 300, 220))
+        #expect(direct == [CGRect(x: 100, y: 100, width: 200, height: 120)] && !quick.isAdjusting)
+        // The part that was chosen comes out of the frozen picture at its full density.
+        #expect(view.piece(in: CGRect(x: 500, y: 300, width: 200, height: 150))?.image.width == 400)
     }
 
     @Test func aLargeCaptureIsWorkedOnInASmallerCopyAndSavedAtFullSize() throws {
