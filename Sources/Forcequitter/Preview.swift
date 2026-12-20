@@ -7,6 +7,7 @@ import ModuleKit
 import Observation
 import Processes
 import SwiftUI
+import Tools
 import UniformTypeIdentifiers
 
 /// Renders the panel with fixed content into image files: `Forcequitter --render <directory>`.
@@ -24,6 +25,11 @@ enum Preview {
         var scenes = ProcessesPreview.scenes.map { scene in (scene.name, shell([scene.manifest], root: scene.root)) }
         scenes += DisplaysPreview.scenes.map { scene in
             let shell = shell([ProcessesPreview.scenes[0].manifest, scene.manifest])
+            shell.open(scene.manifest.id)
+            return (scene.name, shell)
+        }
+        scenes += ToolsPreview.scenes.map { scene in
+            let shell = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest, scene.manifest])
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }

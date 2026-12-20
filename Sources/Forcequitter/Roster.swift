@@ -2,6 +2,7 @@ import Displays
 import Launcher
 import ModuleKit
 import Processes
+import Tools
 
 /// Every module the app ships, in the order of the dock. This is the only place that knows them
 /// all: a new feature area is two targets and one line here.
@@ -9,6 +10,7 @@ enum Roster {
     static let modules: [ModuleManifest] = [
         ProcessesModule.manifest,
         DisplaysModule.manifest,
+        ToolsModule.manifest,
         LauncherModule.manifest,
     ]
 

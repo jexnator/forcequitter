@@ -37,6 +37,10 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Forcequitter asks System Events to switch macOS between light and dark appearance.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Forcequitter switches Bluetooth off while the Mac sleeps, if you ask it to.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

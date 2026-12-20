@@ -1,6 +1,7 @@
 import Foundation
 import ForcequitterKit
 import ProcessesCore
+import ToolsCore
 @preconcurrency import XPC
 
 /// Privileged helper. launchd starts it as root when the app connects and it exits again once idle,
@@ -22,6 +23,7 @@ enum Helper {
 
         var router = Router()
         router.serve(ProcessesCall.self) { $0.perform() }
+        router.serve(ToolsCall.self) { $0.perform() }
         let served = router.namespaces + [Hello.namespace]
         router.serve(Hello.self) { _ in Hello.Reply(version: Wire.version, user: getuid(), namespaces: served) }
         let routes = router
