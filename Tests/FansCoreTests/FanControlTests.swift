@@ -141,6 +141,26 @@ struct FanControlTests {
         #expect(stubborn.writes == ["Ftst=01", "Ftst=00"])
     }
 
+    @Test func aControllerThatCarriesAWriteOutAMomentLaterIsGivenThatMoment() {
+        // What an M1 Pro does: the write is taken at once and shows a quarter of a second later.
+        let bus = mac()
+        bus.lag = 4
+        var pauses = 0
+        let control = FanControl(bus: bus) { _ in pauses += 1 }
+        #expect(control.hold(.level(1)) == FanReport(state: .held, targets: [5779, 6241], hottest: 60))
+        #expect(pauses > 0 && pauses <= 4 * 4, "waited, and not longer than it took")
+        #expect(bus.writes == ["F0Md=01", "F1Md=01", "F0Tg=\(hex(5779))", "F1Tg=\(hex(6241))"], "nothing is written twice while waiting")
+        control.release()
+        #expect(bus.number("F0Md") == 0 && bus.number("F1Md") == 0)
+
+        // A value that never shows is a refusal, after a second and with the reason.
+        let deaf = mac()
+        deaf.deaf = ["F0Md"]
+        pauses = 0
+        let report = FanControl(bus: deaf) { _ in pauses += 1 }.hold(.level(1))
+        #expect(report.state == .refused && pauses == 20 && report.detail == "fan 1, manual mode: taken, but still reads back 0 a second later")
+    }
+
     @Test func aCurveFollowsTheHeatUpAtOnceAndDownInSteps() {
         let plan = FanPlan.curve([.init(heat: 50, share: 0.2), .init(heat: 70, share: 0.6), .init(heat: 90, share: 1)])
         #expect(plan.share(at: 30) == 0.2 && plan.share(at: 50) == 0.2 && plan.share(at: 60) == 0.4)

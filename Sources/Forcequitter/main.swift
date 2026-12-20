@@ -1,4 +1,5 @@
 import AppKit
+import FansCore
 import ForcequitterKit
 import ModuleKit
 
@@ -19,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--check-helper") {
             exit(checkHelper() ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
+        if CommandLine.arguments.contains("--check-fans") {
+            exit(checkFans() ? EXIT_SUCCESS : EXIT_FAILURE)
         }
         // A second copy would fight the first one over the same processes.
         let twins = NSRunningApplication.runningApplications(withBundleIdentifier: Identity.app)
@@ -65,6 +69,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return helper.user == 0
         }
         return false
+    }
+
+    /// Asks the helper to take the fans for a moment and give them straight back:
+    /// `Forcequitter --check-fans`. Says whether this Mac hands them over and, if it does not, at
+    /// which step and with what answer of its controller.
+    private func checkFans() -> Bool {
+        guard let session = RootAccess.Session(onLoss: {}) else {
+            print("This build has no team signature, so it cannot reach the helper.")
+            return false
+        }
+        defer { session.close() }
+        guard case .success(let report) = session.send(FansCall.hold(.level(0.3))) else {
+            print("The helper did not answer. Root access is \(RootAccess.state).")
+            return false
+        }
+        let heat = report.hottest.map { " Hottest sensor \(Int($0.rounded()))°." } ?? ""
+        switch report.state {
+        case .held:
+            print("This Mac hands over its fans: asked for \(report.targets.map { String(Int($0)) }.joined(separator: " and ")) rpm, and it took that.\(heat)")
+            // Long enough for the helper to have looked after them a few times.
+            Thread.sleep(forTimeInterval: 6)
+            let later = try? session.send(FansCall.report).get()
+            print(later?.state == .held ? "Still held six seconds later." : "Not held any more: \(later?.state.rawValue ?? "no answer"), \(later?.detail ?? "no detail").")
+            _ = session.send(FansCall.release)
+            print("Given back to macOS.")
+            return later?.state == .held
+        default:
+            print("This Mac did not hand over its fans (\(report.state.rawValue)): \(report.detail ?? "no detail").\(heat)")
+            return false
+        }
     }
 
     /// `forcequitter://` links, for scripts and shortcuts.

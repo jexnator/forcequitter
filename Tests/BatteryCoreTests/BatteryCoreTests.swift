@@ -78,7 +78,7 @@ private final class Laptop: @unchecked Sendable {
     }
 
     var drain: Drain {
-        Drain(bus: bus, charge: { self.charge }, isOnBattery: { self.changesOver && self.bus.read("CHIE")?.bytes == [0x08] })
+        Drain(bus: bus, charge: { self.charge }, isOnBattery: { self.changesOver && self.bus.read("CHIE")?.bytes == [0x08] }, pause: { _ in })
     }
 }
 
@@ -106,7 +106,7 @@ struct DrainTests {
         laptop.charge = nil
         #expect(drain.start(to: 60).state == .refused && laptop.bus.writes.isEmpty)
         let bare = FakeSensors(["TB0T": FakeSensors.float(30)])
-        #expect(!Drain.isOffered(by: bare) && Drain(bus: bare, charge: { 90 }, isOnBattery: { false }).start(to: 60).state == .refused)
+        #expect(!Drain.isOffered(by: bare) && Drain(bus: bare, charge: { 90 }, isOnBattery: { false }, pause: { _ in }).start(to: 60).state == .refused)
 
         // The floor holds even if the level reported jumps past the target.
         let other = Laptop(), running = other.drain
@@ -148,6 +148,15 @@ struct DrainTests {
         #expect(other.tick().state == .refused && shared.bus.writes.isEmpty)
     }
 
+    @Test func aControllerThatCarriesAWriteOutAMomentLaterIsGivenThatMoment() {
+        let laptop = Laptop()
+        laptop.bus.lag = 4
+        let drain = laptop.drain
+        #expect(drain.start(to: 60).state == .draining && laptop.bus.writes == ["CHIE=08"])
+        drain.stop()
+        #expect(laptop.bus.writes == ["CHIE=08", "CHIE=00"] && laptop.bus.read("CHIE")?.bytes == [0])
+    }
+
     @Test func aSwitchSomeoneElseFlippedIsLeftAlone() {
         // Another program is running its own discharge.
         let laptop = Laptop()
@@ -162,7 +171,7 @@ struct DrainTests {
 
     @Test func olderFirmwareNamesTheSwitchDifferently() {
         let laptop = Laptop(key: "CH0I")
-        let drain = Drain(bus: laptop.bus, charge: { 90 }, isOnBattery: { true })
+        let drain = Drain(bus: laptop.bus, charge: { 90 }, isOnBattery: { true }, pause: { _ in })
         #expect(drain.start(to: 50).state == .draining && laptop.bus.writes == ["CH0I=01"])
         drain.stop()
         #expect(laptop.bus.writes == ["CH0I=01", "CH0I=00"] && drain.report() == DrainReport(state: .idle))

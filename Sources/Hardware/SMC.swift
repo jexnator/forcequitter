@@ -46,8 +46,33 @@ public protocol SensorBus: Sendable {
 /// ever asks: each caller writes the handful of keys it knows and checks every write by reading
 /// the key back.
 public protocol SensorControl: SensorBus {
+    /// Writes a value. Nil if the controller took it; otherwise what stood in the way, in a few
+    /// words that help to tell one Mac's refusal from another's.
+    func refusal(writing bytes: [UInt8], to key: String) -> String?
+}
+
+public extension SensorControl {
     /// False if the controller did not take the value: no such key, wrong size, not root.
-    func write(_ key: String, _ bytes: [UInt8]) -> Bool
+    func write(_ key: String, _ bytes: [UInt8]) -> Bool {
+        refusal(writing: bytes, to: key) == nil
+    }
+
+    /// Writes a value and waits until the controller shows it. The controller takes a value at
+    /// once and carries it out a moment later (a tenth to a quarter of a second on the Macs
+    /// measured), so reading back straight away shows the old one.
+    /// - Parameters:
+    ///   - pause: Waits between looks. Up to a second in all.
+    ///   - isSet: Whether what reads back is what was asked for.
+    /// - Returns: Nil once it reads back; otherwise what stood in the way.
+    func commit(_ bytes: [UInt8], to key: String, pause: (TimeInterval) -> Void, isSet: (SensorValue) -> Bool) -> String? {
+        if let refusal = refusal(writing: bytes, to: key) { return refusal }
+        for look in 0...20 {
+            if let value = read(key), isSet(value) { return nil }
+            if look < 20 { pause(0.05) }
+        }
+        let now = read(key).map { $0.number.map { String(Int($0)) } ?? $0.bytes.map { String(format: "%02x", $0) }.joined() } ?? "nothing"
+        return "taken, but still reads back \(now) a second later"
+    }
 }
 
 public extension SensorValue {
@@ -131,15 +156,19 @@ public final class SystemSensors: SensorControl, @unchecked Sendable {
         return SensorValue(type: Self.text(layout.type), bytes: bytes)
     }
 
-    public func write(_ key: String, _ bytes: [UInt8]) -> Bool {
+    public func refusal(writing bytes: [UInt8], to key: String) -> String? {
         // The controller is told the size it already has for the key, never a size of ours.
-        guard let layout = layout(of: key), bytes.count == Int(layout.size) else { return false }
-        var request = Request()
-        request.key = Self.code(key)
-        request.size = layout.size
-        request.command = Command.write
-        withUnsafeMutableBytes(of: &request.bytes) { $0.copyBytes(from: bytes) }
-        return call(request) != nil
+        guard let layout = layout(of: key) else { return "no such key" }
+        guard bytes.count == Int(layout.size) else { return "wrong size" }
+        var input = Request(), output = Request(), size = MemoryLayout<Request>.stride
+        input.key = Self.code(key)
+        input.size = layout.size
+        input.command = Command.write
+        withUnsafeMutableBytes(of: &input.bytes) { $0.copyBytes(from: bytes) }
+        let result = IOConnectCallStructMethod(connection, 2, &input, MemoryLayout<Request>.stride, &output, &size)
+        // The system refuses before the controller is asked, e.g. for anyone but root.
+        guard result == kIOReturnSuccess else { return String(format: "system 0x%08x", UInt32(bitPattern: result)) }
+        return output.result == 0 ? nil : String(format: "controller 0x%02x", output.result)
     }
 
     /// Encoding and size of a key. Nil for a key the controller does not have.

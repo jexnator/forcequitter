@@ -47,6 +47,7 @@ public final class Drain: @unchecked Sendable {
     private let bus: any SensorControl
     private let charge: () -> Int?
     private let isOnBattery: () -> Bool
+    private let pause: (TimeInterval) -> Void
     private let thermometer: Thermometer
     private var target: Int?
     private var checks = 0
@@ -55,10 +56,13 @@ public final class Drain: @unchecked Sendable {
     /// - Parameters:
     ///   - charge: The battery's level in percent; nil if there is no battery.
     ///   - isOnBattery: Whether the Mac draws from its battery right now.
-    public init(bus: any SensorControl, charge: @escaping () -> Int? = { Battery.reading()?.charge }, isOnBattery: @escaping () -> Bool = { Battery.isOnBattery }) {
+    ///   - pause: Waits while the controller carries a write out.
+    public init(bus: any SensorControl, charge: @escaping () -> Int? = { Battery.reading()?.charge }, isOnBattery: @escaping () -> Bool = { Battery.isOnBattery },
+                pause: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         self.bus = bus
         self.charge = charge
         self.isOnBattery = isOnBattery
+        self.pause = pause
         thermometer = Thermometer(bus: bus)
     }
 
@@ -81,7 +85,7 @@ public final class Drain: @unchecked Sendable {
         guard Self.levels.contains(target), let control, let charge = charge() else { return isActive ? settle(.refused) : leave(.refused) }
         guard charge > target else { return isActive ? settle(.done) : leave(.done, target: target) }
         guard (thermometer.temperatures().battery ?? 0) < Self.warm else { return isActive ? settle(.warm) : leave(.warm) }
-        guard bus.write(control.key, control.off), bus.read(control.key)?.bytes == control.off else { return settle(.refused) }
+        guard bus.commit(control.off, to: control.key, pause: pause, isSet: { $0.bytes == control.off }) == nil else { return settle(.refused) }
         self.target = target
         checks = 0
         last = DrainReport(state: .draining, target: target)
@@ -117,8 +121,8 @@ public final class Drain: @unchecked Sendable {
     /// Switches the adapter back on if it is off, and remembers why.
     private func settle(_ state: DrainReport.State) -> DrainReport {
         if let control, bus.read(control.key)?.bytes == control.off {
-            var attempts = 1
-            while !(bus.write(control.key, control.on) && bus.read(control.key)?.bytes == control.on), attempts < 3 { attempts += 1 }
+            var tries = 1
+            while bus.commit(control.on, to: control.key, pause: pause, isSet: { $0.bytes == control.on }) != nil, tries < 3 { tries += 1 }
         }
         let reached = target
         target = nil

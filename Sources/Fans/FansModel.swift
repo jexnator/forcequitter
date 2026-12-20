@@ -160,7 +160,7 @@ public final class FansModel {
     private func take(_ report: FanReport?, wanted: FanPreset) {
         guard let report, report.state == .held else {
             stop()
-            return show(Self.explanation(for: report?.state))
+            return show(Self.explanation(for: report?.state, detail: report?.detail))
         }
         preset = wanted
         targets = report.targets
@@ -176,20 +176,22 @@ public final class FansModel {
         Task {
             let report = await world.ask(.report)
             show(report?.state == .tooHot || report?.state == .noSensors || report?.state == .refused
-                 ? Self.explanation(for: report?.state)
+                 ? Self.explanation(for: report?.state, detail: report?.detail)
                  : Headline(title: "macOS has the fans again.", detail: "The helper stopped, and what it held went back.", isAlert: true))
             look()
         }
     }
 
-    static func explanation(for state: FanReport.State?) -> Headline {
+    /// - Parameter detail: What the controller answered, for a refusal.
+    static func explanation(for state: FanReport.State?, detail: String? = nil) -> Headline {
         switch state {
         case .tooHot:
             Headline(title: "Too hot. macOS has the fans.", detail: "At \(Int(FanControl.limit))° they always go back to macOS, whatever is set.", isAlert: true)
         case .noSensors:
             Headline(title: "No temperature to watch.", detail: "Without one the fans cannot be guarded, so they stay with macOS.", isAlert: true)
         case .refused:
-            Headline(title: "This Mac keeps its fans to itself.", detail: "It did not take the speed. macOS stays in control.", isAlert: true)
+            Headline(title: "This Mac keeps its fans to itself.", detail: detail.map { "macOS stays in control. Refused at \($0)." } ?? "It did not take the speed. macOS stays in control.",
+                     isAlert: true)
         default:
             Headline(title: "The helper did not answer.", detail: "Turn root access off and on again.", isAlert: true)
         }

@@ -68,11 +68,15 @@ public struct FanReport: Codable, Equatable, Sendable {
     public var targets: [Double]
     /// The hottest sensor that is watched, in degrees Celsius.
     public var hottest: Double?
+    /// For a refusal: at which step, and what the controller answered. Macs differ, and this
+    /// is what tells one refusal from another.
+    public var detail: String?
 
-    public init(state: State, targets: [Double] = [], hottest: Double? = nil) {
+    public init(state: State, targets: [Double] = [], hottest: Double? = nil, detail: String? = nil) {
         self.state = state
         self.targets = targets
         self.hottest = hottest
+        self.detail = detail
     }
 }
 
@@ -104,6 +108,8 @@ public final class FanControl: @unchecked Sendable {
     /// Whether the switch that makes macOS let go of the fans was set by us.
     private var isUnlocked = false
     private var last = FanReport(state: .system)
+    /// What stood in the way of the last step that failed.
+    private var complaint: String?
 
     /// - Parameter pause: Waits between attempts while macOS lets go of the fans.
     public init(bus: any SensorControl, pause: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
@@ -147,14 +153,21 @@ public final class FanControl: @unchecked Sendable {
     @discardableResult
     public func hold(_ plan: FanPlan) -> FanReport {
         // Refused before anything was written: fans we do not hold stay exactly as they are.
-        guard plan.isValid, let ranges else { return isHeld ? settle(.refused) : leave(.refused) }
+        complaint = nil
+        guard plan.isValid, let ranges else {
+            complaint = plan.isValid ? "the fans' keys are not the ones known" : "the plan makes no sense"
+            return isHeld ? settle(.refused) : leave(.refused)
+        }
         guard let heat = hottest else { return isHeld ? settle(.noSensors) : leave(.noSensors) }
         guard heat < Self.limit else { return isHeld ? settle(.tooHot) : leave(.tooHot) }
         // Apple silicon has a switch that tells macOS's own fan control to stand back. Until it
         // has, the mode of a fan cannot be changed, so that gets a few attempts.
         var attempts = 1
         if !isHeld, bus.read("Ftst") != nil {
-            guard bus.write("Ftst", [1]) else { return settle(.refused) }
+            if let refusal = bus.refusal(writing: [1], to: "Ftst") {
+                complaint = "asking macOS to let go: \(refusal)"
+                return settle(.refused)
+            }
             isUnlocked = true
             attempts = 30
         }
@@ -187,9 +200,15 @@ public final class FanControl: @unchecked Sendable {
         settle(.system)
     }
 
+    /// Writes a number and waits until the controller shows it.
+    private func set(_ key: String, _ bytes: [UInt8], isSet: (Double) -> Bool) -> String? {
+        bus.commit(bytes, to: key, pause: pause) { $0.number.map(isSet) == true }
+    }
+
     private func take(_ index: Int, attempts: Int) -> Bool {
         for attempt in 0..<attempts {
-            if bus.write("F\(index)Md", [1]), bus.read("F\(index)Md")?.number == 1 { return true }
+            guard let refusal = set("F\(index)Md", [1], isSet: { $0 == 1 }) else { return true }
+            complaint = "fan \(index + 1), manual mode: \(refusal)"
             if attempt + 1 < attempts { pause(0.1) }
         }
         return false
@@ -206,8 +225,11 @@ public final class FanControl: @unchecked Sendable {
             let next = current < 0 || share > current || current - share >= Self.step ? share : current
             let speed = (range.lowerBound + (range.upperBound - range.lowerBound) * next).rounded()
             if next != current {
-                guard let type = bus.read("F\(index)Tg")?.type, let bytes = SensorValue.encode(speed, as: type), bus.write("F\(index)Tg", bytes),
-                      let set = bus.read("F\(index)Tg")?.number, abs(set - speed) < 1 else { return settle(.refused) }
+                guard let type = bus.read("F\(index)Tg")?.type, let bytes = SensorValue.encode(speed, as: type) else { return settle(.refused) }
+                if let refusal = set("F\(index)Tg", bytes, isSet: { abs($0 - speed) < 1 }) {
+                    complaint = "fan \(index + 1), speed \(Int(speed)): \(refusal)"
+                    return settle(.refused)
+                }
                 shares[index] = next
             }
             targets.append(speed)
@@ -217,18 +239,16 @@ public final class FanControl: @unchecked Sendable {
     }
 
     private func leave(_ state: FanReport.State) -> FanReport {
-        last = FanReport(state: state, hottest: hottest)
+        last = FanReport(state: state, hottest: hottest, detail: state == .refused ? complaint : nil)
         return last
     }
 
     /// Hands every fan that is not in macOS's hands back to it, and remembers why.
     private func settle(_ state: FanReport.State) -> FanReport {
         for index in 0..<thermometer.fanCount where bus.read("F\(index)Md")?.number != 0 {
-            var attempts = 1
-            while !(bus.write("F\(index)Md", [0]) && bus.read("F\(index)Md")?.number == 0), attempts < 3 {
-                attempts += 1
-                pause(0.05)
-            }
+            // Giving back is tried again if it does not show, since it must not be left undone.
+            var tries = 1
+            while set("F\(index)Md", [0], isSet: { $0 == 0 }) != nil, tries < 3 { tries += 1 }
         }
         if isUnlocked {
             _ = bus.write("Ftst", [0])

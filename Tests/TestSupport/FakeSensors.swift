@@ -14,6 +14,10 @@ public final class FakeSensors: SensorControl, @unchecked Sendable {
     public var slow: [String: Int] = [:]
     /// Keys that say yes to a write and keep their old value.
     public var deaf: Set<String> = []
+    /// How many reads a written value takes to show, as on a controller that carries a write
+    /// out a moment after it took it.
+    public var lag = 0
+    private var pending: [String: (value: SensorValue, reads: Int)] = [:]
 
     public init(_ values: [String: SensorValue]) {
         self.values = values
@@ -41,20 +45,32 @@ public final class FakeSensors: SensorControl, @unchecked Sendable {
     public func read(_ key: String) -> SensorValue? {
         lock.withLock {
             reads += 1
+            if let waiting = pending[key] {
+                if waiting.reads > 1 {
+                    pending[key] = (waiting.value, waiting.reads - 1)
+                } else {
+                    values[key] = waiting.value
+                    pending[key] = nil
+                }
+            }
             return values[key]
         }
     }
 
-    public func write(_ key: String, _ bytes: [UInt8]) -> Bool {
+    public func refusal(writing bytes: [UInt8], to key: String) -> String? {
         lock.withLock {
-            guard let current = values[key], current.bytes.count == bytes.count, !locked.contains(key) else { return false }
+            guard let current = values[key] else { return "no such key" }
+            guard current.bytes.count == bytes.count else { return "wrong size" }
+            guard !locked.contains(key) else { return "controller 0x86" }
             if let left = slow[key], left > 0 {
                 slow[key] = left - 1
-                return false
+                return "controller 0x82"
             }
-            if !deaf.contains(key) { values[key] = SensorValue(type: current.type, bytes: bytes) }
+            if !deaf.contains(key) {
+                if lag > 0 { pending[key] = (SensorValue(type: current.type, bytes: bytes), lag) } else { values[key] = SensorValue(type: current.type, bytes: bytes) }
+            }
             writes.append("\(key)=" + bytes.map { String(format: "%02x", $0) }.joined())
-            return true
+            return nil
         }
     }
 
