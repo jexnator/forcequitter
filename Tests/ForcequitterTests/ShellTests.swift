@@ -30,7 +30,7 @@ struct ShellTests {
         static let `return`: UInt16 = 36, tab: UInt16 = 48, escape: UInt16 = 53, down: UInt16 = 125, up: UInt16 = 126, k: UInt16 = 40, comma: UInt16 = 43
     }
 
-    @Test func thePanelRendersLiveDataInBothAppearances() throws {
+    @Test func thePanelRendersLiveDataInBothAppearances() async throws {
         let (shell, _) = liveShell()
         shell.panelDidOpen()
         defer { shell.panelDidClose() }
@@ -45,6 +45,16 @@ struct ShellTests {
             if let directory = ProcessInfo.processInfo.environment["FORCEQUITTER_RENDER_DIR"] {
                 try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appending(path: "live-\(name).png"))
             }
+        }
+        // With the export asked for, every other module is shown as well, with what this Mac has to offer.
+        guard let directory = ProcessInfo.processInfo.environment["FORCEQUITTER_RENDER_DIR"] else { return }
+        for manifest in Roster.modules.dropFirst() {
+            shell.setEnabled(manifest.id, true)
+            shell.open(manifest.id)
+            // Hardware takes a moment to answer.
+            try await Task.sleep(for: .milliseconds(1200))
+            let bitmap = try #require(Preview.render(PanelView(shell: shell), size: Theme.panelSize, appearance: .darkAqua))
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appending(path: "live-\(manifest.id.rawValue).png"))
         }
     }
 
@@ -61,12 +71,13 @@ struct ShellTests {
                 witness.module = module
                 return module
             }
-            let registry = Registry(manifests: [watched], defaults: [manifest.id], host: host, pulse: pulse, directory: directory)
-            let context = try #require(witness.context)
+            // A folder of its own, so that what one module leaves behind is not the next one's starting point.
+            let registry = Registry(manifests: [watched], defaults: [manifest.id], host: host, pulse: pulse,
+                                    directory: directory.appending(path: manifest.id.rawValue))
+            let context = try #require(witness.context, "\(manifest.title) was not switched on")
 
-            // Switched on, panel closed, nothing configured: no clock, and nothing held that would be shown.
+            // Switched on with the panel closed: it may wait for events, but nothing ticks.
             #expect(!pulse.isRunning, "\(manifest.title) ticks with the panel closed")
-            #expect(registry.holdings(of: manifest.id).isEmpty, "\(manifest.title) holds something while idle")
 
             registry.panel(isOpen: true)
             registry.panel(isOpen: true, isCovered: true)

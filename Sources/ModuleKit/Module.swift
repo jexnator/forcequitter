@@ -167,6 +167,8 @@ public protocol ForcequitterModule: AnyObject {
     var headline: Headline { get }
     var scopes: [Scope] { get }
     var scope: Scope.ID { get set }
+    /// False for a module with nothing to search. Typing then goes straight to the command palette.
+    var isSearchable: Bool { get }
     /// What the user typed into the composer while this module is on screen.
     var query: String { get set }
     /// Placeholder of the composer.
@@ -195,6 +197,7 @@ public extension ForcequitterModule {
         get { "" }
         set {}
     }
+    var isSearchable: Bool { true }
     var prompt: String { "Search" }
     var actions: [Action] { [] }
     var states: [ActiveState] { [] }

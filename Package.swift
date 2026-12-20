@@ -4,29 +4,38 @@ import PackageDescription
 // No third-party dependencies on purpose: everything is built on frameworks that ship with macOS.
 //
 // Every feature area is a module made of two targets. `<Name>Core` holds its logic and never
-// imports a UI framework, so the privileged helper can link it. `<Name>` holds its views and its
-// conformance to the contract in ModuleKit. The app target is the only place that knows them all.
-let modules = ["Processes"]
+// imports a UI framework. `<Name>` holds its views and its conformance to the contract in
+// ModuleKit. The app target is the only place that knows them all, and the root helper links
+// only the cores that have something to do as root.
+let modules: [(name: String, core: [Target.Dependency], privileged: Bool)] = [
+    ("Processes", [], true),
+    ("Displays", ["Hardware"], false),
+]
 
 let package = Package(
     name: "Forcequitter",
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "ForcequitterKit"),
+        // Everything that talks to hardware over interfaces macOS does not document, each behind
+        // a protocol with a fallback.
+        .target(name: "Hardware"),
         .target(name: "DesignKit"),
         .target(name: "ModuleKit", dependencies: ["ForcequitterKit"]),
-        .executableTarget(name: "Forcequitter", dependencies: ["ForcequitterKit", "DesignKit", "ModuleKit"] + modules.map { .target(name: $0) }),
-        .executableTarget(name: "ForcequitterHelper", dependencies: ["ForcequitterKit"] + modules.map { .target(name: $0 + "Core") }),
-        .target(name: "TestSupport", dependencies: ["ProcessesCore"], path: "Tests/TestSupport"),
+        .executableTarget(name: "Forcequitter", dependencies: ["ForcequitterKit", "DesignKit", "ModuleKit"] + modules.map { .target(name: $0.name) }),
+        .executableTarget(name: "ForcequitterHelper",
+                          dependencies: ["ForcequitterKit"] + modules.filter(\.privileged).map { .target(name: $0.name + "Core") }),
+        .target(name: "TestSupport", dependencies: ["ProcessesCore", "Hardware"], path: "Tests/TestSupport"),
         .testTarget(name: "ForcequitterKitTests", dependencies: ["ForcequitterKit"]),
+        .testTarget(name: "HardwareTests", dependencies: ["Hardware", "TestSupport"]),
         .testTarget(name: "ModuleKitTests", dependencies: ["ModuleKit"]),
         .testTarget(name: "ForcequitterTests", dependencies: ["Forcequitter", "TestSupport"]),
-    ] + modules.flatMap { name -> [Target] in
+    ] + modules.flatMap { module -> [Target] in
         [
-            .target(name: name + "Core", dependencies: ["ForcequitterKit"]),
-            .target(name: name, dependencies: [.target(name: name + "Core"), "ForcequitterKit", "DesignKit", "ModuleKit"]),
-            .testTarget(name: name + "CoreTests", dependencies: [.target(name: name + "Core"), "TestSupport"]),
-            .testTarget(name: name + "Tests", dependencies: [.target(name: name), "TestSupport"]),
+            .target(name: module.name + "Core", dependencies: ["ForcequitterKit"] + module.core),
+            .target(name: module.name, dependencies: [.target(name: module.name + "Core"), "ForcequitterKit", "DesignKit", "ModuleKit"]),
+            .testTarget(name: module.name + "CoreTests", dependencies: [.target(name: module.name + "Core"), "TestSupport"]),
+            .testTarget(name: module.name + "Tests", dependencies: [.target(name: module.name), "TestSupport"]),
         ]
     }
 )

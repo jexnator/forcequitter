@@ -1,3 +1,4 @@
+import Displays
 import ModuleKit
 import Processes
 
@@ -6,6 +7,7 @@ import Processes
 enum Roster {
     static let modules: [ModuleManifest] = [
         ProcessesModule.manifest,
+        DisplaysModule.manifest,
     ]
 
     /// What is switched on before the user has chosen anything.

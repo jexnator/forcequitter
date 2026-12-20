@@ -15,7 +15,7 @@ ARCH_FLAGS  := $(foreach arch,$(ARCHS),--arch $(arch))
 IDENTITY    ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk -F'"' 'NF > 2 { print $$2; exit }')
 SIGN        := $(if $(IDENTITY),$(IDENTITY),-)
 
-.PHONY: app install uninstall test test-system assets footprint clean
+.PHONY: app install uninstall test test-system test-hardware assets footprint clean
 
 ## Build, bundle and sign build/Forcequitter.app
 app:
@@ -52,6 +52,11 @@ test:
 ## Also runs the tests that load a throwaway job into the caller's launchd session
 test-system:
 	FORCEQUITTER_SYSTEM_TESTS=1 swift test
+
+## Also talks to the displays that are connected. Reads only; add FORCEQUITTER_HARDWARE_WRITES=1
+## to let it dip the brightness for a moment and put it back
+test-hardware:
+	FORCEQUITTER_HARDWARE_TESTS=1 swift test --filter RealDisplayTests
 
 ## Regenerate the app icon and the README screenshots from the real views
 assets:

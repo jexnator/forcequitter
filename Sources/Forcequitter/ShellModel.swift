@@ -132,7 +132,7 @@ final class ShellModel {
     var text: String {
         get { overlay == nil ? registry.current?.query ?? "" : search }
         set {
-            if overlay == nil, let module = registry.current {
+            if overlay == nil, let module = registry.current, module.isSearchable {
                 module.query = newValue
             } else {
                 guard newValue != search else { return }
@@ -148,7 +148,7 @@ final class ShellModel {
         switch overlay {
         case .modules: "Search modules and settings"
         case .palette: "Run a command"
-        case nil: registry.current?.prompt ?? "Search"
+        case nil: registry.current.map { $0.isSearchable ? $0.prompt : "Run a command" } ?? "Search"
         }
     }
 
@@ -156,7 +156,7 @@ final class ShellModel {
     var commands: [Command] {
         let fromModules = registry.commands(matching: search).map { manifest, command in
             Command(id: command.id, title: command.title, detail: [manifest.title, command.detail].compactMap { $0 }.joined(separator: " · "),
-                    icon: command.icon) { [weak self] in
+                    icon: command.icon, isAnswer: command.isAnswer) { [weak self] in
                 if command.opensModule { self?.registry.show(manifest.id) }
                 command.run()
             }

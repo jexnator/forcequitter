@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import DesignKit
+import Displays
 import ModuleKit
 import Observation
 import Processes
@@ -20,6 +21,11 @@ enum Preview {
         ProcessesPreview.seedIcons()
 
         var scenes = ProcessesPreview.scenes.map { scene in (scene.name, shell([scene.manifest], root: scene.root)) }
+        scenes += DisplaysPreview.scenes.map { scene in
+            let shell = shell([ProcessesPreview.scenes[0].manifest, scene.manifest])
+            shell.open(scene.manifest.id)
+            return (scene.name, shell)
+        }
         scenes += shellScenes
         for (name, shell) in scenes {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {

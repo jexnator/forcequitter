@@ -14,21 +14,26 @@ public struct Command: Identifiable {
     public let icon: Icon
     /// Brings its module on screen before it runs, for commands that lead somewhere.
     public let opensModule: Bool
+    /// The command was made for this very query (a result, a value read out of it), so it is
+    /// listed first whether or not its title contains what was typed.
+    public let isAnswer: Bool
     public let run: @MainActor () -> Void
 
-    public init(id: String, title: String, detail: String? = nil, icon: Icon, opensModule: Bool = false,
+    public init(id: String, title: String, detail: String? = nil, icon: Icon, opensModule: Bool = false, isAnswer: Bool = false,
                 run: @escaping @MainActor () -> Void) {
         self.id = id
         self.title = title
         self.detail = detail
         self.icon = icon
         self.opensModule = opensModule
+        self.isAnswer = isAnswer
         self.run = run
     }
 
     /// How well the title answers a query: nil for no match, higher is better.
     /// Deliberately simple and predictable: start of the title, start of a word, anywhere.
     func rank(for query: String) -> Int? {
+        if isAnswer { return 4 }
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return 0 }
         let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]

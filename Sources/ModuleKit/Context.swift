@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -62,6 +63,16 @@ public final class ModuleContext {
     @discardableResult
     public func hold(_ note: String, release: @escaping @MainActor () -> Void) -> Hold {
         enter(note, release: release)
+    }
+
+    /// Hooks into the stream of input events, to take over a key or to lock the keyboard.
+    /// Nil if macOS does not allow it yet, see `Permission.accessibility`.
+    /// - Parameters:
+    ///   - events: The kinds of events the handler gets to see, and no others.
+    ///   - handler: Returns true to swallow the event.
+    public func tap(_ events: CGEventMask, _ note: String, handler: @escaping @MainActor (CGEvent) -> Bool) -> Hold? {
+        guard !isRevoked, let tap = EventTap(events, handler: handler) else { return nil }
+        return enter(note) { tap.stop() }
     }
 
     /// Runs `work` once after a delay, unless the returned hold is released or the module is

@@ -180,3 +180,54 @@ public struct KeyCap: View {
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.tertiary.opacity(0.45), lineWidth: 1))
     }
 }
+
+/// A slider in the app's own look: what it sets and where it stands, above a track with a knob.
+public struct Fader: View {
+    private let symbol: String
+    private let title: String
+    private let text: String
+    @Binding private var value: Double
+    private let onEnd: () -> Void
+
+    /// - Parameters:
+    ///   - text: The value as the user reads it, e.g. "70" or "Off".
+    ///   - value: Position between 0 and 1.
+    ///   - onEnd: Called when the knob is let go.
+    public init(symbol: String, title: String, text: String, value: Binding<Double>, onEnd: @escaping () -> Void = {}) {
+        self.symbol = symbol
+        self.title = title
+        self.text = text
+        _value = value
+        self.onEnd = onEnd
+    }
+
+    public var body: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.tertiary).frame(width: 16)
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.secondary)
+                Spacer()
+                Text(text).font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(Theme.primary)
+            }
+            GeometryReader { box in
+                let travel = max(box.size.width - 16, 1)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.highlight).frame(height: 6)
+                    Capsule().fill(Theme.signal).frame(width: 8 + travel * value, height: 6)
+                    Circle().fill(.white).frame(width: 16, height: 16).shadow(color: .black.opacity(0.25), radius: 2, y: 1).offset(x: travel * value)
+                }
+                .frame(height: 16)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value = min(max(($0.location.x - 8) / travel, 0), 1) }
+                    .onEnded { _ in onEnd() })
+            }
+            .frame(height: 16)
+        }
+        .accessibilityRepresentation {
+            Slider(value: $value) { Text(title) } onEditingChanged: { isEditing in
+                if !isEditing { onEnd() }
+            }
+        }
+    }
+}
