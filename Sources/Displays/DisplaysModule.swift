@@ -76,6 +76,10 @@ extension DisplaysModel: ForcequitterModule {
         }
         commands.append(Command(id: "displays.keys", title: usesKeys ? "Give the brightness keys back to macOS" : "Use the Mac keys for external displays",
                                 icon: .symbol("keyboard")) { [weak self] in self?.toggleKeys() })
+        if usesKeys {
+            commands.append(Command(id: "displays.together", title: movesTogether ? "Brightness keys: the display under the pointer" : "Brightness keys: all displays together",
+                                    icon: .symbol("rectangle.on.rectangle")) { [weak self] in self?.toggleTogether() })
+        }
         return commands
     }
 
@@ -104,6 +108,14 @@ struct DisplaysView: View {
                 } trailing: {
                     Toggle("Mac brightness and volume keys", isOn: Binding(get: { model.usesKeys }, set: { _ in model.toggleKeys() }))
                         .toggleStyle(SwitchStyle())
+                }
+                if model.usesKeys {
+                    ListRow(title: "All displays together", detail: model.movesTogether ? "One press moves every display" : "A press moves the display under the pointer") {
+                        SymbolIcon("rectangle.on.rectangle")
+                    } trailing: {
+                        Toggle("All displays together", isOn: Binding(get: { model.movesTogether }, set: { _ in model.toggleTogether() }))
+                            .toggleStyle(SwitchStyle())
+                    }
                 }
             }
             .padding(.horizontal, 12)

@@ -75,11 +75,14 @@ struct DeviceTests {
         #expect(guess("anything", own: true) == .thisMac && guess("Sonos", gateway: true) == .router)
         #expect(guess(nil, nil, "Linux UPnP/1.0 Sonos/80.1") == .speaker && guess("Living-Room-AppleTV") == .tv)
         #expect(guess("HP-LaserJet-M404") == .printer && guess("DiskStation") == .storage && guess(nil, "Espressif Inc.") == .home)
-        #expect(guess("Noras-iPhone", hidden: true) == .phone && guess("Annas-MacBook-Air") == .computer && guess("office-nas") == .storage)
+        #expect(guess("Noras-iPhone", hidden: true) == .phone && guess("Annas-MacBook-Air") == .laptop && guess("office-nas") == .storage)
+        #expect(guess("iMac-Studio") == .computer && guess("Annas-Apple-Watch", hidden: true) == .watch && guess("proxmox-01") == .server)
+        #expect(guess("USW-Lite-8") == .networkSwitch && guess("core-switch") == .networkSwitch && guess("Nintendo-Switch") == .console)
+        #expect(guess("garage-camera") == .camera && guess("raspberrypi") == .server && guess("UAP-AC-Pro") == .router)
         #expect(guess("Hanspeter") == .unknown && guess("garden-shed") == .unknown, "parts of words give nothing away")
         // Nothing to go by: a made-up address is at least a hint, otherwise it stays unknown.
         #expect(guess(nil, nil, nil, hidden: true) == .hidden && guess(nil, "Some Maker Ltd.") == .unknown)
-        #expect(DeviceKind.hidden.symbol == "iphone" && DeviceKind.router.title == "Router")
+        #expect(DeviceKind.hidden.symbol == "iphone" && DeviceKind.router.title == "Router or access point" && DeviceKind.watch.symbol == "applewatch")
         #expect(Device(mac: "a", ip: "b", name: "den", vendor: "Maker").title == "den" && Device(mac: "a", ip: "b", vendor: "Maker").title == "Maker device")
         #expect(Device(mac: "a", ip: "b", kind: .printer).title == "Printer")
     }

@@ -89,6 +89,29 @@ struct DisplaysModelTests {
         #expect(model.shade(of: old) > 0.05)
     }
 
+    @Test func oneKeyPressCanMoveEveryDisplayTogether() throws {
+        let model = model([wide(70), old], usesKeys: true)
+        // As it was: only the display under the pointer moves, and the key ends here.
+        #expect(model.brightnessKey(up: false, pointer: wide().id))
+        #expect(model.monitors[0].readings[.brightness]?.current == 64 && model.shade(of: old) == 0)
+        #expect(!model.brightnessKey(up: false, pointer: 999), "a display that is not ours lets the key pass")
+
+        model.toggleTogether()
+        #expect(model.movesTogether)
+        // Wherever the pointer is: both take the step, each in its own way.
+        #expect(model.brightnessKey(up: false, pointer: 999))
+        #expect(model.monitors[0].readings[.brightness]?.current == 58 && model.shade(of: old) > 0.05)
+        // The release of the key changes nothing, and is treated like the press.
+        #expect(model.brightnessKey(up: false, pointer: 999, isPress: false) && model.monitors[0].readings[.brightness]?.current == 58)
+        #expect(model.brightnessKey(up: true, pointer: nil))
+        #expect(model.monitors[0].readings[.brightness]?.current == 64 && model.shade(of: old) == 0)
+
+        try #require(model.commands(matching: "").first { $0.title == "Brightness keys: the display under the pointer" }).run()
+        #expect(!model.movesTogether)
+        // Without the keys the switch is not offered at all.
+        #expect(!self.model([wide()]).commands(matching: "").contains { $0.id == "displays.together" })
+    }
+
     @Test func thePaletteSetsABrightnessReadFromTheQuery() throws {
         let model = model([wide(), old, builtin])
         #expect(DisplaysModel.brightness(in: "bri 40") == 40)

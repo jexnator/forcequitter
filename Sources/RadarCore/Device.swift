@@ -3,20 +3,26 @@ import Foundation
 /// What kind of thing a device most likely is. A guess from what the device says about itself,
 /// never from what it does.
 public enum DeviceKind: String, Codable, Sendable {
-    case router, thisMac, computer, phone, tv, speaker, printer, storage, home
+    case router, networkSwitch, thisMac, laptop, computer, server, phone, watch, tv, speaker, console, printer, camera, storage, home
     /// Shows a made-up hardware address, as phones, tablets and watches do.
     case hidden
     case unknown
 
     public var title: String {
         switch self {
-        case .router: "Router"
+        case .router: "Router or access point"
+        case .networkSwitch: "Network switch"
         case .thisMac: "This Mac"
+        case .laptop: "Laptop"
         case .computer: "Computer"
+        case .server: "Server"
         case .phone: "Phone or tablet"
+        case .watch: "Watch"
         case .tv: "TV or streaming box"
         case .speaker: "Speaker"
+        case .console: "Game console"
         case .printer: "Printer"
+        case .camera: "Camera"
         case .storage: "Network storage"
         case .home: "Smart home device"
         case .hidden: "Private address, likely a phone"
@@ -27,28 +33,40 @@ public enum DeviceKind: String, Codable, Sendable {
     public var symbol: String {
         switch self {
         case .router: "wifi.router"
-        case .thisMac: "laptopcomputer"
+        case .networkSwitch: "point.3.filled.connected.trianglepath.dotted"
+        case .thisMac, .laptop: "laptopcomputer"
         case .computer: "desktopcomputer"
+        case .server: "server.rack"
         case .phone, .hidden: "iphone"
+        case .watch: "applewatch"
         case .tv: "tv"
         case .speaker: "hifispeaker"
+        case .console: "gamecontroller"
         case .printer: "printer"
+        case .camera: "web.camera"
         case .storage: "externaldrive.connected.to.line.below"
         case .home: "lightbulb"
         case .unknown: "questionmark.circle"
         }
     }
 
-    /// Words that give a device away, in its name, its maker's name or what it announces.
+    /// Words that give a device away, in its name, its maker's name or what it announces. The
+    /// order settles what a name with two such words is: a "nintendo-switch" is a console.
     private static let hints: [(kind: DeviceKind, words: [String])] = [
         (.speaker, ["sonos", "homepod", "speaker", "soundbar", "bose", "denon", "heos"]),
         (.tv, ["appletv", "roku", "chromecast", "bravia", "webos", "tizen", "shield", "firetv", "smarttv", "television"]),
+        (.console, ["nintendo", "playstation", "ps4", "ps5", "xbox", "steamdeck"]),
         (.printer, ["printer", "laserjet", "officejet", "deskjet", "envy", "epson", "brother", "canon", "lexmark", "kyocera"]),
+        (.camera, ["camera", "ipcam", "webcam", "reolink", "hikvision", "doorbell", "dahua"]),
         (.storage, ["synology", "diskstation", "qnap", "truenas", "readynas", "mycloud", "nas"]),
+        (.watch, ["watch", "applewatch"]),
         (.phone, ["iphone", "ipad", "pixel", "galaxy", "android", "oneplus", "phone"]),
         (.home, ["hue", "shelly", "tasmota", "espressif", "esp32", "esp8266", "nest", "homeassistant", "tado", "tradfri", "ikea", "netatmo", "tuya"]),
-        (.computer, ["macbook", "imac", "macmini", "macstudio", "macpro", "thinkpad", "desktop", "laptop", "surface", "workstation", "pc"]),
-        (.router, ["router", "gateway", "fritz", "ubiquiti", "unifi", "mikrotik", "openwrt"]),
+        (.server, ["server", "srv", "proxmox", "esxi", "unraid", "raspberry", "raspberrypi", "homeserver"]),
+        (.laptop, ["macbook", "laptop", "notebook", "thinkpad", "surface", "latitude", "elitebook", "zenbook"]),
+        (.computer, ["imac", "macmini", "macstudio", "macpro", "desktop", "workstation", "pc"]),
+        (.networkSwitch, ["switch", "catalyst", "procurve", "usw"]),
+        (.router, ["router", "gateway", "fritz", "ubiquiti", "unifi", "mikrotik", "openwrt", "accesspoint", "uap"]),
     ]
 
     /// - Parameter clues: Whatever is known about the device, in any order.

@@ -139,6 +139,17 @@ import TestSupport
         #expect(KeyRouting.brightnessTarget(under: 2, in: all)?.id == 2)
         #expect(KeyRouting.brightnessTarget(under: 4, in: all)?.id == 4)
         #expect(KeyRouting.brightnessTarget(under: nil, in: all) == nil)
+        #expect(KeyRouting.brightness(under: 2, in: all, together: false) == .init(targets: [dell], passesOn: false))
+        #expect(KeyRouting.brightness(under: 1, in: all, together: false) == nil)
+
+        // Together: every display Forcequitter reaches takes the step, wherever the pointer is,
+        // and the key travels on so that macOS moves its own panel by the same step.
+        #expect(KeyRouting.brightness(under: 1, in: all, together: true) == .init(targets: [dell, mute, shaded], passesOn: true))
+        #expect(KeyRouting.brightness(under: nil, in: all, together: true)?.targets.count == 3)
+        // Lid closed: there is nothing left for macOS to move, so the key ends here.
+        #expect(KeyRouting.brightness(under: 2, in: [dell, shaded], together: true) == .init(targets: [dell, shaded], passesOn: false))
+        // Only the Mac's own panel: the key is none of our business.
+        #expect(KeyRouting.brightness(under: 1, in: [native], together: true) == nil)
 
         // Volume keys only when the sound goes to a display macOS cannot turn down.
         #expect(KeyRouting.volumeTarget(for: nil, in: all) == nil)
@@ -153,7 +164,9 @@ import TestSupport
     @Test func aShadeIsRememberedPerDisplay() throws {
         var settings = DisplaySettings()
         let dell = DisplayIdentity(vendor: 0x10AC, model: 0xA0E8, serial: 7), other = DisplayIdentity(vendor: 0x10AC, model: 0xA0E8, serial: 8)
-        #expect(!settings.usesKeys && settings.shade(for: dell) == 0)
+        #expect(!settings.usesKeys && settings.movesTogether == nil && settings.shade(for: dell) == 0)
+        // Settings written before the switch existed still load.
+        #expect(try JSONDecoder().decode(DisplaySettings.self, from: Data(#"{"usesKeys":true,"shades":{}}"#.utf8)).usesKeys)
         settings.setShade(0.4, for: dell)
         settings.setShade(2, for: other)
         #expect(settings.shade(for: dell) == 0.4 && settings.shade(for: other) == Level.deepest)

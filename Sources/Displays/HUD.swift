@@ -6,12 +6,13 @@ import SwiftUI
 /// display the key acted on, since that may not be the one the user is looking at.
 @MainActor
 final class HUD {
-    private var window: NSPanel?
+    /// One sign per display, since one press can move several displays at once.
+    private var windows: [CGDirectDisplayID: NSPanel] = [:]
 
     func show(symbol: String, fraction: Double, on display: CGDirectDisplayID) {
         guard let screen = NSScreen.screens.first(where: { $0.displayID == display }) else { return }
-        let window = self.window ?? make()
-        self.window = window
+        let window = windows[display] ?? make()
+        windows[display] = window
         window.contentView = NSHostingView(rootView: Gauge(symbol: symbol, fraction: fraction))
         let size = CGSize(width: 232, height: 48)
         window.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.visibleFrame.minY + 96, width: size.width, height: size.height), display: true)
@@ -19,7 +20,7 @@ final class HUD {
     }
 
     func hide() {
-        window?.orderOut(nil)
+        windows.values.forEach { $0.orderOut(nil) }
     }
 
     private func make() -> NSPanel {

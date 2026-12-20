@@ -16,6 +16,7 @@ public final class DisplaysModel {
         var names: [CGDirectDisplayID: String] = [:]
         var shades: [CGDirectDisplayID: Double] = [:]
         var usesKeys = false
+        var movesTogether = false
         var keysAllowed = true
         var userName = "jexnator"
     }
@@ -24,6 +25,8 @@ public final class DisplaysModel {
     /// How much of its light the shade takes from a display. No entry means no shade.
     private(set) var shades: [CGDirectDisplayID: Double] = [:]
     private(set) var usesKeys = false
+    /// One press of a brightness key moves every display at once.
+    private(set) var movesTogether = false
     /// False once macOS has refused to let the keys be taken over.
     private(set) var keysAllowed = true
     /// True until the displays have been asked for the first time.
@@ -58,10 +61,12 @@ public final class DisplaysModel {
             monitors = fixture.monitors
             shades = fixture.shades
             usesKeys = fixture.usesKeys
+            movesTogether = fixture.movesTogether
             keysAllowed = fixture.keysAllowed
         } else {
             settings = store.load() ?? DisplaySettings()
             usesKeys = settings.usesKeys
+            movesTogether = settings.movesTogether ?? false
             isLooking = true
         }
     }
@@ -200,6 +205,20 @@ public final class DisplaysModel {
         armKeys()
     }
 
+    func toggleTogether() {
+        movesTogether.toggle()
+        settings.movesTogether = movesTogether
+        if isLive { save() }
+    }
+
+    /// One press of a brightness key, as the tap sees it.
+    /// - Returns: Whether the key was dealt with here for good and must not travel on.
+    func brightnessKey(up: Bool, fine: Bool = false, pointer: CGDirectDisplayID?, isPress: Bool = true) -> Bool {
+        guard let route = KeyRouting.brightness(under: pointer, in: monitors, together: movesTogether) else { return false }
+        if isPress { route.targets.forEach { step($0, up: up, fine: fine) } }
+        return !route.passesOn
+    }
+
     // MARK: Keys
 
     /// Listens for the keys only while they are wanted and there is a display they could act on.
@@ -231,8 +250,7 @@ public final class DisplaysModel {
         switch key {
         case .brightnessUp, .brightnessDown:
             let pointer = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }?.displayID
-            guard let monitor = KeyRouting.brightnessTarget(under: pointer, in: monitors) else { return false }
-            if isPress { step(monitor, up: key == .brightnessUp, fine: fine) }
+            return brightnessKey(up: key == .brightnessUp, fine: fine, pointer: pointer, isPress: isPress)
         case .volumeUp, .volumeDown, .mute:
             guard let monitor = KeyRouting.volumeTarget(for: AudioOutput.displayWithoutVolume(), in: monitors),
                   let reading = monitor.readings[.volume] else { return false }

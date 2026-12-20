@@ -58,6 +58,25 @@ public enum KeyRouting {
         monitors.first { $0.id == pointer && $0.reach != .native }
     }
 
+    /// What one press of a brightness key acts on.
+    public struct BrightnessRoute: Equatable, Sendable {
+        /// The displays Forcequitter steps itself.
+        public let targets: [Monitor]
+        /// The key also travels on to macOS, which steps the displays it looks after.
+        public let passesOn: Bool
+    }
+
+    /// - Parameter together: One press moves every display, wherever the pointer is. The key is
+    ///   then handed on as well, so that the Mac's own panel takes the same step from macOS.
+    /// - Returns: Nil if the key is none of Forcequitter's business and simply passes.
+    public static func brightness(under pointer: CGDirectDisplayID?, in monitors: [Monitor], together: Bool) -> BrightnessRoute? {
+        guard together else {
+            return brightnessTarget(under: pointer, in: monitors).map { BrightnessRoute(targets: [$0], passesOn: false) }
+        }
+        let own = monitors.filter { $0.reach != .native }
+        return own.isEmpty ? nil : BrightnessRoute(targets: own, passesOn: own.count < monitors.count)
+    }
+
     /// A volume key acts on a display only if the sound goes there and macOS cannot set its volume.
     /// - Parameter output: Name of the device the sound goes to, or nil if macOS can set its volume.
     public static func volumeTarget(for output: String?, in monitors: [Monitor]) -> Monitor? {
