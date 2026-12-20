@@ -110,6 +110,12 @@ public final class Registry {
         states.forEach { $0.end() }
     }
 
+    /// The app is about to end: every module hands back to macOS what it took over. Which modules
+    /// are switched on is not touched, so the next launch finds them as they were.
+    public func shutDown() {
+        Array(live.keys).forEach(switchOff)
+    }
+
     /// What the switched-on modules offer to the palette, each with the module it comes from.
     public func commands(matching query: String) -> [(manifest: ModuleManifest, command: Command)] {
         running.flatMap { manifest in

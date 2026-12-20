@@ -6,6 +6,8 @@ import ModuleKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
+    private var registry: Registry?
+    private var signals: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
@@ -27,12 +29,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let registry = Registry(manifests: Roster.modules, defaults: Roster.defaults, host: host, pulse: pulse)
         let menuBar = MenuBarController(shell: ShellModel(registry: registry, host: host, pulse: pulse))
         self.menuBar = menuBar
+        self.registry = registry
+        // Being told to end (logout, `kill`, an update) is answered like Quit: in order, so that
+        // nothing a module holds back or keeps changed outlives the app.
+        signals = [SIGTERM, SIGINT, SIGHUP].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { NSApp.terminate(nil) }
+            source.resume()
+            return source
+        }
         // The very first start shows where the app lives; after that it stays quiet in the menu bar.
         if !UserDefaults.standard.bool(forKey: "hasLaunched") {
             UserDefaults.standard.set(true, forKey: "hasLaunched")
             // Give macOS a moment to place the new status item, so the panel knows where to hang.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { menuBar.open() }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        registry?.shutDown()
     }
 
     /// One round trip through the real helper that changes nothing: `Forcequitter --check-helper`.

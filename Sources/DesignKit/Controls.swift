@@ -140,6 +140,40 @@ public struct PillButton: View {
     }
 }
 
+/// A choice between a few words, all of them visible at once.
+public struct Choice<Value: Hashable>: View {
+    private let options: [(value: Value, title: String)]
+    private let selection: Value
+    private let onSelect: (Value) -> Void
+
+    public init(_ options: [(Value, String)], selection: Value, onSelect: @escaping (Value) -> Void) {
+        self.options = options.map { (value: $0.0, title: $0.1) }
+        self.selection = selection
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
+        HStack(spacing: 1) {
+            ForEach(options, id: \.value) { option in
+                Button { onSelect(option.value) } label: {
+                    Text(option.title)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(option.value == selection ? Theme.primary : Theme.tertiary)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(option.value == selection ? Theme.chrome : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(option.value == selection ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Theme.control.opacity(0.55), in: Capsule())
+        .fixedSize()
+    }
+}
+
 /// The look of an on/off switch. Used with `Toggle`, which keeps its accessibility behaviour.
 public struct SwitchStyle: ToggleStyle {
     public init() {}

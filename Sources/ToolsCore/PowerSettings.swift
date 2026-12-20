@@ -25,7 +25,7 @@ public typealias PowerProfile = [PowerSource: [PowerSwitch: Bool]]
 public enum PowerSettings {
     /// What is set right now, per power source. A switch this Mac does not have is left out.
     public static func current() -> PowerProfile {
-        parse(run("/usr/bin/pmset", ["-g", "custom"]) ?? "")
+        parse(Tool.run("/usr/bin/pmset", ["-g", "custom"]) ?? "")
     }
 
     /// Reads the output of `pmset -g custom`: a heading per power source, then one switch per line.
@@ -43,18 +43,6 @@ public enum PowerSettings {
         }
         return profile
     }
-
-    private static func run(_ tool: String, _ arguments: [String]) -> String? {
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
-    }
 }
 
 /// What the app may ask of the root helper for this module: flipping the switches above, and
@@ -69,21 +57,12 @@ public enum ToolsCall: HelperCall {
     /// 0 or 1 can reach `pmset`, because nothing else can be decoded into this call.
     public func perform() -> Bool {
         switch self {
-        case .power(let source, let switches):
-            guard !switches.isEmpty else { return true }
-            let arguments = [source.flag] + switches.sorted { $0.key.rawValue < $1.key.rawValue }.flatMap { [$0.key.rawValue, $0.value ? "1" : "0"] }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-            process.arguments = arguments
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            do { try process.run() } catch { return false }
-            process.waitUntilExit()
-            return process.terminationStatus == 0
+        case .power(_, let switches):
+            return switches.isEmpty || Tool.run("/usr/bin/pmset", arguments) != nil
         }
     }
 
-    /// The arguments `perform` hands to `pmset`, for tests.
+    /// The arguments `perform` hands to `pmset`.
     var arguments: [String] {
         switch self {
         case .power(let source, let switches):

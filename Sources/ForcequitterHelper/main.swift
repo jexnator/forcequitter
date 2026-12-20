@@ -1,3 +1,4 @@
+import BoostCore
 import Foundation
 import ForcequitterKit
 import ProcessesCore
@@ -24,6 +25,7 @@ enum Helper {
         var router = Router()
         router.serve(ProcessesCall.self) { $0.perform() }
         router.serve(ToolsCall.self) { $0.perform() }
+        router.serve(BoostCall.self) { $0.perform() }
         let served = router.namespaces + [Hello.namespace]
         router.serve(Hello.self) { _ in Hello.Reply(version: Wire.version, user: getuid(), namespaces: served) }
         let routes = router

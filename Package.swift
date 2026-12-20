@@ -13,6 +13,7 @@ let modules: [(name: String, core: [Target.Dependency], privileged: Bool)] = [
     ("Launcher", [], false),
     ("Tools", ["Hardware"], true),
     ("Telemetry", ["Hardware"], false),
+    ("Boost", ["ProcessesCore"], true),
 ]
 
 let package = Package(
