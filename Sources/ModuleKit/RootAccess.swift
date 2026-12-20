@@ -3,6 +3,39 @@ import Foundation
 import ServiceManagement
 @preconcurrency import XPC
 
+/// An open line to the helper for one kind of call, as a module sees it. What the helper holds
+/// for the app it holds for as long as the line is up; closing it gives everything back.
+public struct HelperLine<Call: HelperCall>: Sendable {
+    /// Sends a call and waits for the answer. Nil if the helper did not give one.
+    public var send: @Sendable (Call) async -> Call.Reply?
+    public var close: @Sendable () -> Void
+
+    public init(send: @escaping @Sendable (Call) async -> Call.Reply?, close: @escaping @Sendable () -> Void) {
+        self.send = send
+        self.close = close
+    }
+
+    /// Opens a line to the real helper. Nil for a build without a team signature.
+    /// - Parameter onLoss: The line went down without being closed: the helper took back what it
+    ///   held, or is gone. Called once, on a background queue.
+    public static func open(onLoss: @escaping @Sendable () -> Void) -> HelperLine? {
+        guard let session = RootAccess.Session(onLoss: onLoss) else { return nil }
+        return HelperLine(send: { call in await background { try? session.send(call).get() } }, close: { session.close() })
+    }
+
+    /// One question to the helper without a line.
+    public static func ask(_ call: Call) async -> Call.Reply? {
+        await background { try? RootAccess.send(call).get() }
+    }
+}
+
+/// Runs work that blocks on a background queue and waits for it without blocking the caller.
+public func background<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+    }
+}
+
 /// Client side of the privileged helper: registration with macOS and the transport for calls.
 public enum RootAccess {
     public enum State: Sendable {

@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import Battery
 import Boost
 import DesignKit
 import Displays
@@ -33,6 +34,11 @@ enum Preview {
         }
         scenes += TelemetryPreview.scenes.map { scene in
             let shell = shell([ProcessesPreview.scenes[0].manifest, scene.manifest, DisplaysPreview.scenes[0].manifest])
+            shell.open(scene.manifest.id)
+            return (scene.name, shell)
+        }
+        scenes += BatteryPreview.scenes.map { scene in
+            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: .on)
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }

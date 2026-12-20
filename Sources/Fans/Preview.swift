@@ -15,7 +15,7 @@ public enum FansPreview {
         FansModel.World(read: {
             (zip(speeds, [5779.0, 6241]).map { Fan(speed: $0, minimum: 1200, maximum: $1) }, heat)
         }, connect: { _ in
-            FansModel.Line(send: { _ in report }, close: {})
+            HelperLine(send: { _ in report }, close: {})
         }, ask: { _ in report })
     }
 

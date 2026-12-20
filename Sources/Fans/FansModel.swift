@@ -39,39 +39,24 @@ struct FanSettings: Codable, Equatable, Sendable {
 @MainActor
 @Observable
 public final class FansModel {
-    /// An open line to the helper. The helper holds the fans for as long as it is up.
-    struct Line: Sendable {
-        var send: @Sendable (FansCall) async -> FanReport?
-        var close: @Sendable () -> Void
-    }
-
     /// Everything the module touches outside of the app. Replaced in previews and tests.
     struct World: Sendable {
         /// Speeds and the hottest sensor. Reading needs no root.
         var read: @Sendable () async -> (fans: [Fan], heat: Double?)
-        /// Opens a line. `onLoss` is called if it goes down without being closed.
-        var connect: @Sendable (_ onLoss: @escaping @Sendable () -> Void) -> Line?
+        /// Opens a line; the helper holds the fans for as long as it is up.
+        var connect: @Sendable (_ onLoss: @escaping @Sendable () -> Void) -> HelperLine<FansCall>? = { HelperLine.open(onLoss: $0) }
         /// One question to the helper without a line, for after a line went down.
-        var ask: @Sendable (FansCall) async -> FanReport?
+        var ask: @Sendable (FansCall) async -> FanReport? = { await HelperLine.ask($0) }
 
         /// The world as it is.
         static func real() -> World {
             let thermometer = Lazy { SystemSensors().map(Thermometer.init) }
-            let queue = DispatchQueue(label: "fans", qos: .utility)
-            @Sendable func off<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
-                await withCheckedContinuation { continuation in queue.async { continuation.resume(returning: work()) } }
-            }
             return World(read: {
-                await off {
+                await background {
                     guard let thermometer = thermometer.value else { return ([], nil) }
                     let heat = thermometer.temperatures()
                     return (thermometer.fans(), [heat.processor, heat.graphics].compactMap { $0 }.max())
                 }
-            }, connect: { onLoss in
-                guard let session = RootAccess.Session(onLoss: onLoss) else { return nil }
-                return Line(send: { call in await off { try? session.send(call).get() } }, close: { session.close() })
-            }, ask: { call in
-                await off { try? RootAccess.send(call).get() }
             })
         }
     }
@@ -91,7 +76,7 @@ public final class FansModel {
     @ObservationIgnored private let context: ModuleContext
     @ObservationIgnored private let store: Store<FanSettings>
     @ObservationIgnored private let isLive: Bool
-    @ObservationIgnored private var line: Line?
+    @ObservationIgnored private var line: HelperLine<FansCall>?
     @ObservationIgnored private var noticeEnd: Hold?
     /// Tells apart the line that is open now from one that was closed before its loss was reported.
     @ObservationIgnored private var generation = 0
@@ -234,22 +219,3 @@ public final class FansModel {
     }
 }
 
-/// A value that is worked out on first use, from whichever thread comes first.
-private final class Lazy<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private let make: () -> Value
-    private var made: Value?
-
-    init(_ make: @escaping () -> Value) {
-        self.make = make
-    }
-
-    var value: Value {
-        lock.withLock {
-            if let made { return made }
-            let value = make()
-            made = value
-            return value
-        }
-    }
-}

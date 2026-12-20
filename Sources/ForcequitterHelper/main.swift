@@ -1,3 +1,4 @@
+import BatteryCore
 import BoostCore
 import FansCore
 import Foundation
@@ -24,16 +25,23 @@ enum Helper {
         // Set on the listener, the requirement makes XPC drop every request from any other sender.
         guard xpc_connection_set_peer_code_signing_requirement(listener, requirement) == 0 else { exit(EX_CONFIG) }
 
-        // What is held for an app (fan speeds) is taken back when that app goes away. Should a
-        // helper before this one have died while holding, that is undone before anything else.
-        let fans = FanKeeper(bus: SystemSensors(), queue: queue)
-        queue.sync { fans.recover() }
+        // What is held for an app (fan speeds, a discharge) is taken back when that app goes
+        // away. Should a helper before this one have died while it held something, that is
+        // undone before anything else.
+        let sensors = SystemSensors()
+        let fans = FanKeeper(bus: sensors, queue: queue)
+        let battery = BatteryKeeper(drain: sensors.map { Drain(bus: $0) }, queue: queue)
+        queue.sync {
+            fans.recover()
+            battery.recover()
+        }
 
         var router = Router()
         router.serve(ProcessesCall.self) { $0.perform() }
         router.serve(ToolsCall.self) { $0.perform() }
         router.serve(BoostCall.self) { $0.perform() }
         router.serve(FansCall.self) { fans.answer($0, from: $1) }
+        router.serve(BatteryCall.self) { battery.answer($0, from: $1) }
         let served = router.namespaces + [Hello.namespace]
         router.serve(Hello.self) { _ in Hello.Reply(version: Wire.version, user: getuid(), namespaces: served) }
         let routes = router

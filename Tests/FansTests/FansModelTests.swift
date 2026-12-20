@@ -37,7 +37,7 @@ private final class Bench: @unchecked Sendable {
                         connect: { onLoss in
                             guard self.hasHelper else { return nil }
                             self.lock.withLock { self.loss = onLoss }
-                            return FansModel.Line(send: { call in self.lock.withLock { self.asked.append(call); return self.reply } },
+                            return HelperLine(send: { call in self.lock.withLock { self.asked.append(call); return self.reply } },
                                                   close: { self.lock.withLock { self.closed += 1; self.loss = nil } })
                         },
                         ask: { call in self.lock.withLock { self.asked.append(call); return self.later } })
