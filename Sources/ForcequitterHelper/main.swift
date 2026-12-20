@@ -4,6 +4,7 @@ import FansCore
 import Foundation
 import ForcequitterKit
 import Hardware
+import LockdownCore
 import ProcessesCore
 import ToolsCore
 @preconcurrency import XPC
@@ -42,6 +43,7 @@ enum Helper {
         router.serve(BoostCall.self) { $0.perform() }
         router.serve(FansCall.self) { fans.answer($0, from: $1) }
         router.serve(BatteryCall.self) { battery.answer($0, from: $1) }
+        router.serve(LockdownCall.self) { $0.perform() }
         let served = router.namespaces + [Hello.namespace]
         router.serve(Hello.self) { _ in Hello.Reply(version: Wire.version, user: getuid(), namespaces: served) }
         let routes = router

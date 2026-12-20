@@ -7,6 +7,7 @@ import DesignKit
 import Displays
 import Fans
 import Launcher
+import Lockdown
 import ModuleKit
 import Observation
 import Processes
@@ -61,6 +62,11 @@ enum Preview {
         }
         scenes += RadarPreview.scenes.map { scene in
             let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest])
+            shell.open(scene.manifest.id)
+            return (scene.name, shell)
+        }
+        scenes += LockdownPreview.scenes.map { scene in
+            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: .on)
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }

@@ -4,6 +4,7 @@ import Capture
 import Displays
 import Fans
 import Launcher
+import Lockdown
 import ModuleKit
 import Processes
 import Radar
@@ -22,6 +23,7 @@ enum Roster {
         BoostModule.manifest,
         CaptureModule.manifest,
         RadarModule.manifest,
+        LockdownModule.manifest,
         ToolsModule.manifest,
         LauncherModule.manifest,
     ]
