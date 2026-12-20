@@ -21,7 +21,7 @@ extension CaptureModel: ForcequitterModule {
         if !isAllowed {
             return Headline(title: "Capture needs your say.", detail: "macOS asks for Screen Recording at the first capture.")
         }
-        return Headline(title: "What should be in the picture?", detail: hasShortcut ? "\(Self.shortcut.label) starts a capture from anywhere." : "Draw on it right where you took it.")
+        return Headline(title: "What should be in the picture?", detail: keys(for: .pick).map { "\($0) starts a capture from any app." } ?? "Draw on it right where you took it.")
     }
 
     public var isSearchable: Bool { false }
@@ -66,22 +66,21 @@ struct CaptureView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                row("viewfinder", "Area or window", "Drag a frame, or click a window") { PillButton("Capture") { model.shoot(.pick) } }
+                row("viewfinder", "Area or window", "Drag a frame, or click a window") { keyed(.pick) { PillButton("Capture") { model.shoot(.pick) } } }
+                row("display", "This display", model.displays.count > 1 ? "The one the pointer is on" : "The whole display") {
+                    keyed(.screen) {
+                        PillButton("In 5 s") { model.shoot(.screen, after: 5) }
+                        PillButton("Capture") { model.shoot(.screen) }
+                    }
+                }
                 if model.displays.count > 1 {
                     // Each display by its name, and all of them at once.
                     ForEach(model.displays) { display in
                         row("display", display.name, "The whole display") { PillButton("Capture") { model.shoot(.display(display.id)) } }
                     }
                     row("display.2", "All displays", "One file each, nothing to draw") { PillButton("Capture") { model.shoot(.everything) } }
-                } else {
-                    row("display", "Screen", "The whole display") {
-                        HStack(spacing: 6) {
-                            PillButton("In 5 s") { model.shoot(.screen, after: 5) }
-                            PillButton("Capture") { model.shoot(.screen) }
-                        }
-                    }
                 }
-                row("text.viewfinder", "Text", "Reads what is in a frame and copies it") { PillButton("Read") { model.shoot(.text) } }
+                row("text.viewfinder", "Text", "Reads what is in a frame and copies it") { keyed(.text) { PillButton("Read") { model.shoot(.text) } } }
                 SectionTitle("Latest")
                 if model.recent.isEmpty {
                     Text("Nothing saved yet.")
@@ -113,6 +112,14 @@ struct CaptureView: View {
 
     private func row(_ symbol: String, _ title: String, _ detail: String, @ViewBuilder trailing: () -> some View) -> some View {
         ListRow(title: title, detail: detail) { SymbolIcon(symbol) } trailing: { trailing() }
+    }
+
+    /// Buttons with the keys that do the same from any app written next to them.
+    private func keyed(_ mode: CaptureModel.Mode, @ViewBuilder buttons: () -> some View) -> some View {
+        HStack(spacing: 6) {
+            if let keys = model.keys(for: mode) { KeyCap(keys).help("Works in every app. Change it under Modules and settings.") }
+            buttons()
+        }
     }
 
     /// The file's name carries when it was taken: "Capture 2026-12-20 at 17.50.12".

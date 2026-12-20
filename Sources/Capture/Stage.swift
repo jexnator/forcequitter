@@ -171,8 +171,14 @@ private final class Session {
         guard let canvas else {
             switch event.keyCode {
             case 53: finish(nil)
-            // Return or Space: the whole display, without dragging across all of it.
-            case 36, 49: edit(view.bounds, on: view)
+            // Return: the frame that is being put right is the one. Without a frame, Return or
+            // Space takes the whole display, to save dragging across all of it.
+            case 36, 76, 49:
+                if view.isAdjusting {
+                    if event.keyCode != 49 { view.accept() }
+                } else {
+                    edit(view.bounds, on: view)
+                }
             default: return false
             }
             return true
@@ -241,6 +247,10 @@ private final class StagePanel: NSPanel {
 
 /// One display standing still: its picture, the veil over it, and the part that was chosen.
 /// Flipped, so that its coordinates are those of the display counted from the top left.
+///
+/// Choosing has two steps. First a frame is drawn or a window is clicked. Then the frame stays
+/// open to be put right: moved as a whole, or pulled at its corners and edges, until Return, a
+/// double click or the OK button says that it is the one. Only then does it become the canvas.
 private final class StageView: NSView {
     let display: CGDirectDisplayID
     /// Set once a part was chosen on any display: from then on nothing else can be chosen.
@@ -249,10 +259,23 @@ private final class StageView: NSView {
     private let shot: Shot
     private let windows: [CGRect]
     private let onChoose: @MainActor (StageView, CGRect?) -> Void
-    private let picture = CALayer(), veil = CAShapeLayer(), rim = CAShapeLayer(), label = CATextLayer()
-    private var anchor: CGPoint?
+    private let picture = CALayer(), veil = CAShapeLayer(), rim = CAShapeLayer(), knobs = CAShapeLayer(), label = CATextLayer()
+    private var confirm: NSView?
     private var hole: CGRect?
+    /// The frame is drawn and can still be put right.
+    private(set) var isAdjusting = false
     private var isChosen = false
+    private var grip: Grip?
+
+    /// What the pointer has hold of while its button is down.
+    private enum Grip {
+        /// A new frame, from where the button went down.
+        case drawing(from: CGPoint)
+        /// The whole frame, held at this distance from its corner.
+        case moving(offset: CGSize)
+        /// A corner or an edge: which of the four sides follow the pointer.
+        case pulling(left: Bool, top: Bool, right: Bool, bottom: Bool)
+    }
 
     /// - Parameter onChoose: A part of this display was chosen; nil if the user backed out.
     init(shot: Shot, display: CGDirectDisplayID, windows: [WindowInfo], onChoose: @escaping @MainActor (StageView, CGRect?) -> Void) {
@@ -271,15 +294,18 @@ private final class StageView: NSView {
         rim.fillColor = nil
         rim.lineWidth = 1.5
         rim.strokeColor = NSColor(Theme.signal).cgColor
+        knobs.fillColor = NSColor.white.cgColor
+        knobs.strokeColor = NSColor(Theme.signal).cgColor
+        knobs.lineWidth = 1.5
         label.fontSize = 11
         label.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         label.alignmentMode = .center
         label.foregroundColor = NSColor.white.cgColor
         label.backgroundColor = NSColor(Theme.signal).cgColor
         label.cornerRadius = 5
-        [picture, veil, rim, label].forEach { layer?.addSublayer($0) }
+        [picture, veil, rim, knobs, label].forEach { layer?.addSublayer($0) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
-        setAccessibilityLabel("Frozen display. Drag a frame, click a window, or press Return for the whole display.")
+        setAccessibilityLabel("Frozen display. Drag a frame or click a window, put it right, then press Return. Return alone takes the whole display.")
     }
 
     @available(*, unavailable)
@@ -313,39 +339,81 @@ private final class StageView: NSView {
         return Composer.crop(shot.image, to: area).map { Shot(image: $0, scale: shot.scale) }
     }
 
+    /// The frame as it stands is the one: it becomes the canvas.
+    func accept() {
+        guard isAdjusting, let hole, !isLocked else { return }
+        onChoose(self, hole.integral)
+    }
+
     /// The canvas takes the place of the hole; from here on it has the pointer.
     func begin(_ canvas: CanvasView, in hole: CGRect) {
         self.hole = hole
         isChosen = true
+        isAdjusting = false
+        confirm?.removeFromSuperview()
+        confirm = nil
         addSubview(canvas)
         window?.invalidateCursorRects(for: self)
         show()
     }
 
+    /// The eight places a frame can be pulled at: its corners and the middles of its edges.
+    private static func handles(of rect: CGRect) -> [(point: CGPoint, left: Bool, top: Bool, right: Bool, bottom: Bool)] {
+        [(CGPoint(x: rect.minX, y: rect.minY), true, true, false, false), (CGPoint(x: rect.midX, y: rect.minY), false, true, false, false),
+         (CGPoint(x: rect.maxX, y: rect.minY), false, true, true, false), (CGPoint(x: rect.maxX, y: rect.midY), false, false, true, false),
+         (CGPoint(x: rect.maxX, y: rect.maxY), false, false, true, true), (CGPoint(x: rect.midX, y: rect.maxY), false, false, false, true),
+         (CGPoint(x: rect.minX, y: rect.maxY), true, false, false, true), (CGPoint(x: rect.minX, y: rect.midY), true, false, false, false)]
+    }
+
     private func show() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        [picture, veil, rim].forEach { $0.frame = bounds }
-        let shade = CGMutablePath(), frame = CGMutablePath()
+        [picture, veil, rim, knobs].forEach { $0.frame = bounds }
+        let shade = CGMutablePath(), frame = CGMutablePath(), dots = CGMutablePath()
         shade.addRect(bounds)
         if let hole, hole.width > 0, hole.height > 0 {
             shade.addRect(hole)
             frame.addRect(hole.insetBy(dx: -0.75, dy: -0.75))
+            if isAdjusting {
+                for handle in Self.handles(of: hole) { dots.addEllipse(in: CGRect(x: handle.point.x - 4.5, y: handle.point.y - 4.5, width: 9, height: 9)) }
+            }
         }
         veil.path = shade
         // A light veil says "this stands still"; once something is chosen the rest steps back.
         veil.opacity = hole == nil ? 0.22 : 0.55
         rim.path = frame
+        knobs.path = dots
         if let hole, hole.width > 0, !isChosen {
             let text = "\(Int(hole.width)) × \(Int(hole.height))"
             let width = CGFloat(text.count) * 7 + 12
             label.string = text
             label.isHidden = false
-            label.frame = CGRect(x: min(hole.minX, bounds.maxX - width - 4), y: min(hole.maxY + 6, bounds.maxY - 22), width: width, height: 17)
+            label.frame = CGRect(x: min(hole.minX, bounds.maxX - width - 4), y: max(hole.minY - 23, 4), width: width, height: 17)
         } else {
             label.isHidden = true
         }
         CATransaction.commit()
+        place()
+    }
+
+    /// The OK button stands under the frame's right corner, or inside it where there is no room.
+    private func place() {
+        guard isAdjusting, let hole else {
+            confirm?.removeFromSuperview()
+            return confirm = nil
+        }
+        let size = ConfirmBar.size
+        let bar = confirm ?? NSHostingView(rootView: ConfirmBar(onAccept: { [weak self] in self?.accept() }, onCancel: { [weak self] in
+            guard let self else { return }
+            onChoose(self, nil)
+        }))
+        if confirm == nil {
+            confirm = bar
+            addSubview(bar)
+        }
+        let below = hole.maxY + 8
+        let y = below + size.height <= bounds.maxY - 4 ? below : hole.maxY - size.height - 8
+        bar.frame = CGRect(x: min(max(hole.maxX - size.width, 4), bounds.maxX - size.width - 4), y: y, width: size.width, height: size.height)
     }
 
     private func point(of event: NSEvent) -> CGPoint {
@@ -353,7 +421,7 @@ private final class StageView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard !isLocked, anchor == nil else { return }
+        guard !isLocked, grip == nil, !isAdjusting else { return }
         // The window under the pointer lights up: a click takes it as it is.
         let point = point(of: event)
         hole = windows.first { $0.contains(point) }?.intersection(bounds)
@@ -363,25 +431,49 @@ private final class StageView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard !isLocked else { return }
         window?.makeKey()
-        anchor = point(of: event)
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        if !isLocked { onChoose(self, nil) }
+        let point = point(of: event)
+        if isAdjusting, let hole {
+            if let handle = Self.handles(of: hole).first(where: { hypot($0.point.x - point.x, $0.point.y - point.y) <= 9 }) {
+                return grip = .pulling(left: handle.left, top: handle.top, right: handle.right, bottom: handle.bottom)
+            }
+            if hole.contains(point) {
+                // A double click inside says: this is it.
+                if event.clickCount == 2 { return accept() }
+                return grip = .moving(offset: CGSize(width: point.x - hole.minX, height: point.y - hole.minY))
+            }
+        }
+        // Anywhere else a new frame begins.
+        isAdjusting = false
+        grip = .drawing(from: point)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !isLocked, let anchor else { return }
+        guard !isLocked, let grip else { return }
         let point = point(of: event)
-        let dragged = CGRect(x: min(anchor.x, point.x), y: min(anchor.y, point.y), width: abs(point.x - anchor.x), height: abs(point.y - anchor.y)).intersection(bounds)
-        // A hand that only trembled did not mean to draw a frame.
-        if dragged.width >= 4 || dragged.height >= 4 { hole = dragged }
+        switch grip {
+        case .drawing(let anchor):
+            let dragged = CGRect(x: min(anchor.x, point.x), y: min(anchor.y, point.y), width: abs(point.x - anchor.x), height: abs(point.y - anchor.y)).intersection(bounds)
+            // A hand that only trembled did not mean to draw a frame.
+            if dragged.width >= 4 || dragged.height >= 4 { hole = dragged }
+        case .moving(let offset):
+            guard let hole else { return }
+            let x = min(max(point.x - offset.width, 0), bounds.width - hole.width), y = min(max(point.y - offset.height, 0), bounds.height - hole.height)
+            self.hole = CGRect(x: x, y: y, width: hole.width, height: hole.height)
+        case .pulling(let left, let top, let right, let bottom):
+            guard let hole else { return }
+            let x = min(max(point.x, 0), bounds.width), y = min(max(point.y, 0), bounds.height)
+            // A side that is pulled past its opposite stops a little before it.
+            let minX = left ? min(x, hole.maxX - 12) : hole.minX, maxX = right ? max(x, hole.minX + 12) : hole.maxX
+            let minY = top ? min(y, hole.maxY - 12) : hole.minY, maxY = bottom ? max(y, hole.minY + 12) : hole.maxY
+            self.hole = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        }
         show()
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard !isLocked, let anchor else { return }
-        self.anchor = nil
+        guard !isLocked, let grip else { return }
+        self.grip = nil
+        guard case .drawing(let anchor) = grip else { return show() }
         let point = point(of: event), isClick = hypot(point.x - anchor.x, point.y - anchor.y) < 4
         // A click takes the window under it; a drag takes the frame that was drawn.
         let chosen = isClick ? windows.first { $0.contains(point) }?.intersection(bounds) : hole
@@ -390,6 +482,48 @@ private final class StageView: NSView {
             return show()
         }
         hole = chosen.integral
-        onChoose(self, chosen.integral)
+        isAdjusting = true
+        show()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if !isLocked { onChoose(self, nil) }
+    }
+}
+
+/// Says that the frame is the one, or that it is not wanted after all.
+private struct ConfirmBar: View {
+    let onAccept: () -> Void
+    let onCancel: () -> Void
+
+    static let size = CGSize(width: 132, height: 34)
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onAccept) {
+                HStack(spacing: 5) {
+                    Text("OK").font(.system(size: 12.5, weight: .semibold))
+                    Image(systemName: "return").font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(Theme.onSignal)
+                .padding(.horizontal, 13)
+                .frame(height: 28)
+                .background(Theme.signal, in: Capsule())
+            }
+            .buttonStyle(Pressable())
+            .help("Take this frame (Return, or double click inside it)")
+            Button(action: onCancel) {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.primary).frame(width: 28, height: 28)
+                    .background(Theme.control, in: Circle())
+            }
+            .buttonStyle(Pressable())
+            .help("Leave (Esc)")
+            .accessibilityLabel("Leave")
+        }
+        .padding(3)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(Theme.canvas, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1))
+        .fontDesign(.rounded)
     }
 }

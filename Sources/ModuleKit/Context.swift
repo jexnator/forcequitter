@@ -90,13 +90,17 @@ public final class ModuleContext {
         return enter(note) { tap.stop() }
     }
 
-    /// Registers a shortcut that works in every app. Nothing runs until it is pressed.
-    /// Nil if macOS does not give the combination away, e.g. because another app has it.
-    public func hotkey(_ shortcut: Shortcut, _ note: String, action: @escaping @MainActor () -> Void) -> Hold? {
-        guard !isRevoked else { return nil }
-        let hotkey = Hotkey(action: action)
-        guard hotkey.set(shortcut) else { return nil }
-        return enter(note) { hotkey.set(nil) }
+    /// Offers a shortcut that works in every app. It appears in the list of shortcuts, where the
+    /// user can give it other keys or none. Nothing runs until it is pressed.
+    /// - Parameters:
+    ///   - id: Stable name, under which the user's choice is remembered.
+    ///   - title: What it does, in the words of a command.
+    ///   - fallback: The keys it has until the user chooses others.
+    @discardableResult
+    public func shortcut(_ id: String, _ title: String, fallback: Shortcut? = nil, action: @escaping @MainActor () -> Void) -> Hold {
+        guard !isRevoked else { return Hold {} }
+        host.shortcuts.offer(id, title, fallback: fallback, action: action)
+        return enter(nil) { [host] in host.shortcuts.withdraw(id) }
     }
 
     /// Runs `work` once after a delay, unless the returned hold is released or the module is

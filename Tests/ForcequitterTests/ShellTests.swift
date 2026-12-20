@@ -1,5 +1,6 @@
 import AppKit
 import DesignKit
+import ForcequitterKit
 import Foundation
 import Launcher
 import Processes
@@ -229,42 +230,71 @@ struct ShellTests {
         #expect(first.commands.first?.title == "Show blocked programs")
     }
 
-    @Test func aShortcutForThePaletteIsRecordedCheckedAndRemembered() throws {
+    @Test func shortcutsAreRecordedCheckedAndRememberedInOneList() throws {
         let manifests = [ProcessesPreview.scenes[0].manifest]
+        var registered: [String?] = []
+        let taken: Set<String> = ["⌘Space"]
         func shell() -> ShellModel {
-            let host = ModuleHost(root: .off), pulse = Pulse()
+            // A book that keeps its choices in the test's folder and takes nothing from this Mac.
+            let book = ShortcutBook(directory: directory) { _, shortcut in
+                registered.append(shortcut?.label)
+                return shortcut.map { !taken.contains($0.label) } ?? true
+            }
+            let host = ModuleHost(root: .off, shortcuts: book), pulse = Pulse()
             let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
-            return ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
+            let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
+            book.offer(ShellModel.paletteShortcut, "Open the command palette") {}
+            book.offer("test.other", "Do something else", fallback: Shortcut.shiftCommand(0, "A")) {}
+            return shell
         }
-        let first = shell()
-        var registered: [String?] = [], taken: Set<String> = ["⌘Space"]
-        first.registerShortcut = { shortcut in
-            registered.append(shortcut?.label)
-            return shortcut.map { !taken.contains($0.label) } ?? true
-        }
-        #expect(first.shortcut == nil)
+        let first = shell(), book = first.host.shortcuts
+        #expect(book.label(ShellModel.paletteShortcut) == nil && book.label("test.other") == "⇧⌘A")
 
         // While recording, every key goes to the recorder. A key without ⌘, ⌥ or ⌃ is waited out.
-        first.recordShortcut()
-        #expect(press(first, 40, "k") && first.isRecordingShortcut && first.shortcut == nil)
+        book.record(ShellModel.paletteShortcut)
+        #expect(press(first, 40, "k") && book.recording == ShellModel.paletteShortcut)
         // What macOS does not give away is refused, and nothing changes.
-        #expect(press(first, 49, " ", .command) && !first.isRecordingShortcut)
-        #expect(first.shortcut == nil && first.headline.title == "⌘Space is taken." && first.headline.isAlert)
+        #expect(press(first, 49, " ", .command) && book.recording == nil)
+        #expect(book.label(ShellModel.paletteShortcut) == nil && first.headline.title == "⌘Space is taken." && first.headline.isAlert)
+        // Keys that another entry of the app has are not handed out twice.
+        book.record(ShellModel.paletteShortcut)
+        #expect(press(first, 0, "a", [.shift, .command]))
+        #expect(first.headline.detail == "“Do something else” has it. Clear that one first." && book.label(ShellModel.paletteShortcut) == nil)
 
-        first.recordShortcut()
+        book.record(ShellModel.paletteShortcut)
         #expect(press(first, 49, " ", .option))
-        #expect(first.shortcut?.label == "⌥Space" && first.headline.title == "⌥Space opens the palette.")
-        first.recordShortcut()
-        #expect(press(first, Code.escape) && first.shortcut?.label == "⌥Space")
-        first.recordShortcut()
-        #expect(press(first, 40, "k", [.control, .option, .shift, .command]) && first.shortcut?.label == "⌃⌥⇧⌘K")
-        #expect(registered == ["⌘Space", nil, "⌥Space", "⌃⌥⇧⌘K"])
+        #expect(book.label(ShellModel.paletteShortcut) == "⌥Space" && first.headline == Headline(title: "⌥Space is set.", detail: "Open the command palette, from any app."))
+        book.record(ShellModel.paletteShortcut)
+        #expect(press(first, Code.escape) && book.label(ShellModel.paletteShortcut) == "⌥Space")
+        book.record(ShellModel.paletteShortcut)
+        #expect(press(first, 40, "k", [.control, .option, .shift, .command]) && book.label(ShellModel.paletteShortcut) == "⌃⌥⇧⌘K")
+        // Taking the keys away from an entry is remembered like giving it others.
+        book.set(nil, for: "test.other")
+        #expect(book.label("test.other") == nil && registered.contains("⌃⌥⇧⌘K"))
 
-        // The next launch knows it, and clearing it leaves nothing behind.
-        let second = shell()
-        #expect(second.shortcut == first.shortcut)
-        second.clearShortcut()
-        #expect(second.shortcut == nil && shell().shortcut == nil)
+        // The next launch finds every choice again, also the choice to have none.
+        let second = shell().host.shortcuts
+        #expect(second.label(ShellModel.paletteShortcut) == "⌃⌥⇧⌘K" && second.label("test.other") == nil)
+        // Closing the panel gives up a recording that was not finished.
+        book.record("test.other")
+        first.panelDidClose()
+        #expect(book.recording == nil)
+        // An entry that is withdrawn gives its keys back.
+        registered = []
+        book.withdraw(ShellModel.paletteShortcut)
+        #expect(registered == [nil] && book.entries.map(\.id) == ["test.other"])
+    }
+
+    @Test func aShortcutFromBeforeTheListMovesIntoIt() throws {
+        let manifests = [ProcessesPreview.scenes[0].manifest]
+        let old = Store<Shortcut>(file: directory.appending(path: "shortcut.json"))
+        try old.save(Shortcut.shiftCommand(40, "K"))
+        let host = ModuleHost(root: .off), pulse = Pulse()
+        let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
+        let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
+        host.shortcuts.offer(ShellModel.paletteShortcut, "Open the command palette") {}
+        shell.adoptOldShortcut()
+        #expect(host.shortcuts.label(ShellModel.paletteShortcut) == "⇧⌘K" && old.load() == nil)
     }
 
     @Test func macOSAcceptsAShortcutAndGivesItBack() throws {

@@ -1,4 +1,5 @@
 import AppKit
+import ForcequitterKit
 import Observation
 import ServiceManagement
 
@@ -11,6 +12,8 @@ public final class ModuleHost {
     public private(set) var launchesAtLogin: Bool
     /// Counts finished actions; the mark in the header is pressed once for each.
     public private(set) var beat = 0
+    /// The shortcuts that work in every app, the shell's and the modules'.
+    @ObservationIgnored public let shortcuts: ShortcutBook
 
     /// Set by the shell: light up the status item, bring the panel back, say something in the header.
     @ObservationIgnored public var onFlash: @MainActor () -> Void = {}
@@ -25,14 +28,17 @@ public final class ModuleHost {
     /// The host of the running app.
     public init() {
         isLive = true
+        shortcuts = ShortcutBook(directory: Files.home)
         root = RootAccess.state
         launchesAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     /// A host that starts out as described and only changes when it is told to. It neither reads
     /// the machine nor registers anything with macOS.
-    public init(root: RootAccess.State, launchesAtLogin: Bool = false) {
+    public init(root: RootAccess.State, launchesAtLogin: Bool = false, shortcuts: ShortcutBook? = nil) {
         isLive = false
+        // Kept in memory, and nothing is taken from the Mac.
+        self.shortcuts = shortcuts ?? ShortcutBook(directory: nil) { _, _ in true }
         self.root = root
         self.launchesAtLogin = launchesAtLogin
     }

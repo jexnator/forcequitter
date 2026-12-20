@@ -74,8 +74,6 @@ public final class CaptureModel {
     private(set) var isBusy = false
     /// How many captures are pinned on screen.
     private(set) var pinned = 0
-    /// Whether ⇧⌘A is taken; false if another app holds it.
-    private(set) var hasShortcut = false
     /// The result of the last action, shown for a moment.
     private(set) var notice: Headline?
 
@@ -86,8 +84,14 @@ public final class CaptureModel {
     @ObservationIgnored private var pins: [URL: (hold: Hold, close: @MainActor () -> Void)] = [:]
     @ObservationIgnored private var countdown: Hold?
 
-    /// The shortcut that starts a capture from any app.
-    static let shortcut = Shortcut.shiftCommand(0, "A")
+    /// The shortcuts that start a capture from any app, without a detour through the panel. One
+    /// key for all of them, the A, and one more modifier for each other kind: easy to keep in the
+    /// hand. The user can give each one other keys in the list of shortcuts.
+    static let shortcuts: [(mode: Mode, id: String, title: String, fallback: Shortcut)] = [
+        (.pick, "capture.pick", "Capture an area or a window", .shiftCommand(0, "A")),
+        (.screen, "capture.screen", "Capture the display under the pointer", .shiftCommand(0, "A", control: true)),
+        (.text, "capture.text", "Copy text from the screen", .shiftCommand(0, "A", option: true)),
+    ]
 
     public convenience init(context: ModuleContext) {
         self.init(context: context, world: World(), isLive: true)
@@ -101,10 +105,16 @@ public final class CaptureModel {
 
     // MARK: Lifecycle
 
-    /// Takes the shortcut. It costs nothing until it is pressed.
+    /// Offers the shortcuts. They cost nothing until one is pressed.
     public func start() {
-        guard isLive else { return }
-        hasShortcut = context.hotkey(Self.shortcut, "Listens for \(Self.shortcut.label)") { [weak self] in self?.shoot(.pick) } != nil
+        for shortcut in Self.shortcuts {
+            context.shortcut(shortcut.id, shortcut.title, fallback: shortcut.fallback) { [weak self] in self?.shoot(shortcut.mode) }
+        }
+    }
+
+    /// The keys that start a kind of capture right now, as they are written; nil if it has none.
+    func keys(for mode: Mode) -> String? {
+        Self.shortcuts.first { $0.mode == mode }.flatMap { context.host.shortcuts.label($0.id) }
     }
 
     public func attention(_ isOnScreen: Bool) {

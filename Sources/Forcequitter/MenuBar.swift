@@ -18,11 +18,6 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     /// What the status item shows right now, to redraw only when it changes.
     private var shown: (indicators: [Indicator], isDark: Bool) = ([], true)
     private var animation: Timer?
-    /// The shortcut that works in every app: it brings up the palette, and puts it away again.
-    private lazy var hotkey = Hotkey { [weak self] in
-        guard let self else { return }
-        if panel != nil, shell.overlay == .palette { close() } else { follow(.palette) }
-    }
 
     init(shell: ShellModel) {
         self.shell = shell
@@ -31,8 +26,12 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         shell.host.onReveal = { [weak self] in self?.open() }
         shell.host.onDismiss = { [weak self] in self?.close() }
         shell.close = { [weak self] in self?.close() }
-        shell.registerShortcut = { [weak self] in self?.hotkey.set($0) ?? false }
-        if let shortcut = shell.shortcut, !hotkey.set(shortcut) { shell.clearShortcut() }
+        // The shell's own shortcut: it brings up the palette from any app, and puts it away again.
+        shell.host.shortcuts.offer(ShellModel.paletteShortcut, "Open the command palette") { [weak self] in
+            guard let self else { return }
+            if panel != nil, shell.overlay == .palette { close() } else { follow(.palette) }
+        }
+        shell.adoptOldShortcut()
         // Nobody reads the menu bar while every display is off.
         for (name, isResting) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

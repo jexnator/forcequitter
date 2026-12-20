@@ -234,6 +234,22 @@ struct CaptureModelTests {
         try? FileManager.default.removeItem(at: bench.folder)
     }
 
+    @Test func everyKindOfCaptureHasKeysOfItsOwnThatStartItFromAnyApp() async {
+        let bench = Bench(), (model, context) = model(bench)
+        #expect(model.keys(for: .pick) == nil, "nothing is taken before the module starts")
+        model.start()
+        let book = context.host.shortcuts
+        #expect(book.entries.map(\.id) == ["capture.pick", "capture.screen", "capture.text"])
+        #expect(model.keys(for: .pick) == "⇧⌘A" && model.keys(for: .screen) == "⌃⇧⌘A" && model.keys(for: .text) == "⌥⇧⌘A" && model.keys(for: .everything) == nil)
+        #expect(model.headline.detail == "⇧⌘A starts a capture from any app.")
+        // The user's own keys show up where the default ones did.
+        book.set(Shortcut.shiftCommand(1, "S", control: true), for: "capture.pick")
+        #expect(model.keys(for: .pick) == "⌃⇧⌘S")
+        // Switching the module off gives every shortcut back.
+        context.revoke()
+        #expect(book.entries.isEmpty)
+    }
+
     @Test func thePaletteNamesEveryDisplayWhenThereIsMoreThanOne() async throws {
         let bench = Bench(), (model, _) = model(bench)
         #expect(model.commands(matching: "").map(\.id) == ["capture.pick", "capture.screen", "capture.screen.5", "capture.text", "capture.display.1", "capture.display.2", "capture.everything"])

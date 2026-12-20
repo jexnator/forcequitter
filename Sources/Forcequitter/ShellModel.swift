@@ -49,16 +49,13 @@ final class ShellModel {
     private(set) var highlighted = 0
     /// Something the shell itself has to say; takes the place of the module's headline for a moment.
     private(set) var notice: Headline?
-    /// The shortcut that brings up the palette from any app, if one is set.
-    private(set) var shortcut: Shortcut?
-    /// The next key combination becomes the shortcut.
-    private(set) var isRecordingShortcut = false
+    /// The name of the shell's own shortcut in the list of shortcuts.
+    static let paletteShortcut = "shell.palette"
 
     /// Closes the panel. Set by the menu bar controller.
     @ObservationIgnored var close: () -> Void = {}
-    /// Registers the shortcut with macOS. Set by the menu bar controller; false if macOS refuses it.
-    @ObservationIgnored var registerShortcut: (Shortcut?) -> Bool = { _ in true }
-    @ObservationIgnored private let shortcutStore: Store<Shortcut>
+    /// Where versions before the list of shortcuts kept the one shortcut there was.
+    @ObservationIgnored private let oldShortcut: Store<Shortcut>
     @ObservationIgnored private var isOpen = false
     @ObservationIgnored private let pulse: Pulse
     @ObservationIgnored private let userName: String?
@@ -76,8 +73,7 @@ final class ShellModel {
         self.userName = userName
         usesStore = Store(file: directory.appending(path: "palette.json"))
         uses = usesStore.load() ?? [:]
-        shortcutStore = Store(file: directory.appending(path: "shortcut.json"))
-        shortcut = shortcutStore.load()
+        oldShortcut = Store(file: directory.appending(path: "shortcut.json"))
         host.onAnnounce = { [weak self] in self?.show($0) }
     }
 
@@ -104,7 +100,7 @@ final class ShellModel {
         stopRefreshing = nil
         noticeExpiry?.cancel()
         notice = nil
-        isRecordingShortcut = false
+        host.shortcuts.record(nil)
         isOpen = false
         overlay = nil
         search = ""
@@ -246,39 +242,35 @@ final class ShellModel {
         if registry.current == nil { overlay = .modules }
     }
 
-    // MARK: The shortcut
+    // MARK: Shortcuts
 
-    /// Waits for the next key combination and makes it the shortcut. Escape leaves things as they are.
-    func recordShortcut() {
-        isRecordingShortcut = true
-    }
-
-    func clearShortcut() {
-        isRecordingShortcut = false
-        shortcut = nil
-        _ = registerShortcut(nil)
-        try? FileManager.default.removeItem(at: shortcutStore.file)
+    /// A shortcut that was set before there was a list of them moves into the list, once.
+    func adoptOldShortcut() {
+        guard let old = oldShortcut.load() else { return }
+        if host.shortcuts.label(Self.paletteShortcut) == nil { host.shortcuts.set(old, for: Self.paletteShortcut) }
+        try? FileManager.default.removeItem(at: oldShortcut.file)
     }
 
     private func record(_ event: NSEvent) {
         // Escape gives up; a key without ⌘, ⌥ or ⌃ is waited out, the user is still reaching for the keys.
-        if event.keyCode == 53 { return isRecordingShortcut = false }
-        guard let pressed = Shortcut(event) else { return }
-        isRecordingShortcut = false
-        guard registerShortcut(pressed) else {
-            _ = registerShortcut(shortcut)
-            return show(Headline(title: "\(pressed.label) is taken.", detail: "macOS or another app keeps that shortcut. Try another one.", isAlert: true))
+        if event.keyCode == 53 { return host.shortcuts.record(nil) }
+        guard let pressed = Shortcut(event), let id = host.shortcuts.recording else { return }
+        let title = host.shortcuts.entries.first { $0.id == id }?.title ?? ""
+        switch host.shortcuts.take(pressed) {
+        case nil:
+            show(Headline(title: "\(pressed.label) is set.", detail: "\(title), from any app."))
+        case .own(let other):
+            show(Headline(title: "\(pressed.label) is taken.", detail: "“\(other)” has it. Clear that one first.", isAlert: true))
+        case .foreign:
+            show(Headline(title: "\(pressed.label) is taken.", detail: "macOS or another app keeps that shortcut. Try another one.", isAlert: true))
         }
-        shortcut = pressed
-        try? shortcutStore.save(pressed)
-        show(Headline(title: "\(pressed.label) opens the palette.", detail: "From any app, also while the panel is closed."))
     }
 
     // MARK: Keyboard
 
     /// Keyboard control of the panel. Returns false for keys that belong to the text field.
     func handle(_ event: NSEvent) -> Bool {
-        if isRecordingShortcut {
+        if host.shortcuts.recording != nil {
             record(event)
             return true
         }

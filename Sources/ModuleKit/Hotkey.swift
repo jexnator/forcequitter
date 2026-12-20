@@ -15,9 +15,10 @@ public struct Shortcut: Codable, Equatable, Sendable {
         self.label = label
     }
 
-    /// ⇧⌘ and a letter key, by the key's position on the keyboard.
-    public static func shiftCommand(_ keyCode: Int, _ letter: String) -> Shortcut {
-        Shortcut(keyCode: UInt32(keyCode), modifiers: UInt32(cmdKey | shiftKey), label: "⇧⌘" + letter)
+    /// ⇧⌘ and a letter key, by the key's position on the keyboard, with ⌃ or ⌥ on top if asked for.
+    public static func shiftCommand(_ keyCode: Int, _ letter: String, control: Bool = false, option: Bool = false) -> Shortcut {
+        Shortcut(keyCode: UInt32(keyCode), modifiers: UInt32(cmdKey | shiftKey | (control ? controlKey : 0) | (option ? optionKey : 0)),
+                 label: (control ? "⌃" : "") + (option ? "⌥" : "") + "⇧⌘" + letter)
     }
 
     /// Reads a combination out of a key press. Nil unless ⌘, ⌥ or ⌃ is held: a key by itself

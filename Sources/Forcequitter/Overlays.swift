@@ -25,17 +25,6 @@ struct ModulesSheet: View {
                     Toggle("Launch at login", isOn: Binding(get: { shell.host.launchesAtLogin }, set: { _ in shell.toggleLaunchAtLogin() }))
                         .toggleStyle(SwitchStyle())
                 }
-                ListRow(title: "Palette from anywhere",
-                        detail: shell.isRecordingShortcut ? "Press the keys now, Esc gives up" : shell.shortcut.map { "\($0.label) opens it in every app" } ?? "A shortcut that works in every app",
-                        detailTint: shell.isRecordingShortcut ? Theme.accent : Theme.tertiary) {
-                    SymbolIcon("command")
-                } trailing: {
-                    if shell.shortcut != nil, !shell.isRecordingShortcut {
-                        PillButton("Clear", action: shell.clearShortcut)
-                    } else if !shell.isRecordingShortcut {
-                        PillButton("Set", action: shell.recordShortcut)
-                    }
-                }
                 ListRow(title: "Root access", detail: root.detail) {
                     SymbolIcon(shell.host.root == .on ? "lock.open.fill" : "lock.fill")
                 } trailing: {
@@ -45,6 +34,23 @@ struct ModulesSheet: View {
                     SymbolIcon("xmark")
                 } trailing: {
                     PillButton("Quit") { NSApp.terminate(nil) }
+                }
+                // Every shortcut that works in all apps, the shell's and the modules', in one list.
+                SectionTitle("Shortcuts in every app")
+                ForEach(shell.host.shortcuts.entries) { entry in
+                    let isWaiting = shell.host.shortcuts.recording == entry.id
+                    ListRow(title: entry.title, detail: isWaiting ? "Press the keys now, Esc gives up" : entry.shortcut == nil ? "No keys" : "",
+                            detailTint: isWaiting ? Theme.accent : Theme.tertiary) {
+                        SymbolIcon("command")
+                    } trailing: {
+                        HStack(spacing: 6) {
+                            if let shortcut = entry.shortcut, !isWaiting { KeyCap(shortcut.label) }
+                            if !isWaiting {
+                                PillButton(entry.shortcut == nil ? "Set" : "Change") { shell.host.shortcuts.record(entry.id) }
+                                if entry.shortcut != nil { PillButton("Clear") { shell.host.shortcuts.set(nil, for: entry.id) } }
+                            }
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 8)
