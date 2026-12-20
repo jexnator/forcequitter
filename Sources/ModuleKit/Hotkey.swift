@@ -21,6 +21,11 @@ public struct Shortcut: Codable, Equatable, Sendable {
                  label: (control ? "⌃" : "") + (option ? "⌥" : "") + "⇧⌘" + letter)
     }
 
+    /// ⌃⌥ and a key, by the key's position on the keyboard, with ⌘ on top if asked for.
+    public static func controlOption(_ keyCode: Int, _ key: String, command: Bool = false) -> Shortcut {
+        Shortcut(keyCode: UInt32(keyCode), modifiers: UInt32(controlKey | optionKey | (command ? cmdKey : 0)), label: "⌃⌥" + (command ? "⌘" : "") + key)
+    }
+
     /// Reads a combination out of a key press. Nil unless ⌘, ⌥ or ⌃ is held: a key by itself
     /// would be taken away from typing everywhere.
     public init?(_ event: NSEvent) {

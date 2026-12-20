@@ -5,6 +5,7 @@ import RadarCore
 import SoundCore
 import ForcequitterKit
 import ModuleKit
+import Windows
 
 /// Menu bar app: no Dock icon, no main window, just the status item and its panel.
 @MainActor
@@ -48,6 +49,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--check-speed") {
             let report = checkSpeed()
+            if CommandLine.arguments.indices.contains(flag + 1) {
+                try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
+            } else {
+                print(report)
+            }
+            exit(EXIT_SUCCESS)
+        }
+        if let flag = CommandLine.arguments.firstIndex(where: { $0 == "--check-windows" || $0 == "--check-windows-move" }) {
+            let report = WindowsCheck.report(moves: CommandLine.arguments[flag] == "--check-windows-move")
             if CommandLine.arguments.indices.contains(flag + 1) {
                 try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
             } else {

@@ -11,6 +11,7 @@ import Radar
 import Sound
 import Telemetry
 import Tools
+import Windows
 
 /// Every module the app ships, in the order of the dock. This is the only place that knows them
 /// all: a new feature area is two targets and one line here.
@@ -19,6 +20,7 @@ enum Roster {
         ProcessesModule.manifest,
         TelemetryModule.manifest,
         DisplaysModule.manifest,
+        WindowsModule.manifest,
         SoundModule.manifest,
         BatteryModule.manifest,
         FansModule.manifest,

@@ -17,6 +17,7 @@ import SwiftUI
 import Telemetry
 import Tools
 import UniformTypeIdentifiers
+import Windows
 
 /// Renders the panel with fixed content into image files: `Forcequitter --render <directory>`.
 /// Debug builds only. Produces the README pictures and the app icon, and lets every state be
@@ -61,6 +62,11 @@ enum Preview {
         }
         scenes += CapturePreview.scenes.map { scene in
             let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest])
+            shell.open(scene.manifest.id)
+            return (scene.name, shell)
+        }
+        scenes += WindowsPreview.scenes.map { scene in
+            let shell = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest, scene.manifest])
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }
