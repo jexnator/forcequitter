@@ -5,6 +5,8 @@ import Dispatch
 ///
 /// Event driven: one kqueue holds a kernel note per live process and wakes us on fork, exec and exit.
 /// There is no polling, so an idle system costs nothing, and nothing runs at all while the block list is empty.
+/// A busy system (a build, a shell script) raises hundreds of events a second; those are taken in
+/// batches, so the cost stays at a handful of wakeups whatever happens around us.
 public final class Sentinel: @unchecked Sendable {
     private let queue = DispatchQueue(label: "ch.jexnator.forcequitter.sentinel", qos: .userInitiated)
     private let onMatch: @Sendable (Target) -> Void
@@ -12,12 +14,11 @@ public final class Sentinel: @unchecked Sendable {
     private var known = Set<pid_t>()
     private var source: DispatchSourceRead?
     private var descriptor: Int32 = -1
-    private var scanPending = false
-    private var lastScan = DispatchTime(uptimeNanoseconds: 0)
+    private var isResting = false
 
-    /// At most one scan per window: a single fork is answered at once, a burst (a build, a shell
-    /// script) is batched.
-    private static let spacing = DispatchTimeInterval.milliseconds(15)
+    /// After a batch of events the watch rests this long. A single start is answered at once;
+    /// in a burst, a start is noticed this much later at worst.
+    private static let rest = DispatchTimeInterval.milliseconds(100)
     private static let notes = NOTE_EXIT | UInt32(NOTE_FORK) | UInt32(NOTE_EXEC)
 
     /// - Parameter onMatch: Called on a private queue, once per scan for each target found running.
@@ -26,6 +27,7 @@ public final class Sentinel: @unchecked Sendable {
     }
 
     deinit {
+        if isResting { source?.resume() }
         source?.cancel()
     }
 
@@ -53,6 +55,9 @@ public final class Sentinel: @unchecked Sendable {
     }
 
     private func stop() {
+        // A dispatch source must not be cancelled while it is suspended.
+        if isResting { source?.resume() }
+        isResting = false
         source?.cancel()
         source = nil
         descriptor = -1
@@ -74,16 +79,21 @@ public final class Sentinel: @unchecked Sendable {
                 if event.fflags & UInt32(NOTE_FORK) != 0 { forked = true }
             }
         }
-        guard forked, !scanPending else { return }
-        let earliest = lastScan + Self.spacing
-        if earliest <= .now() {
-            scan()
-        } else {
-            scanPending = true
-            queue.asyncAfter(deadline: earliest) { [weak self] in
-                self?.scanPending = false
-                self?.scan()
-            }
+        if forked { scan() }
+        rest()
+    }
+
+    /// Stops listening for a moment. Whatever happens meanwhile waits in the kernel queue and is
+    /// taken in one go afterwards.
+    private func rest() {
+        guard let source, !isResting else { return }
+        isResting = true
+        source.suspend()
+        queue.asyncAfter(deadline: .now() + Self.rest) { [weak self] in
+            // Stopped or restarted in the meantime: that source has been resumed already.
+            guard let self, isResting, self.source === source else { return }
+            isResting = false
+            source.resume()
         }
     }
 
@@ -91,7 +101,6 @@ public final class Sentinel: @unchecked Sendable {
     /// process may itself have forked before its note was attached.
     private func scan() {
         guard descriptor >= 0 else { return }
-        lastScan = .now()
         var hits = Set<Target>(), gone = Set<pid_t>()
         while case let fresh = ProcessTable.pids().filter({ $0 > 0 && !known.contains($0) && !gone.contains($0) }), !fresh.isEmpty {
             for pid in fresh {

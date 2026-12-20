@@ -109,6 +109,8 @@ public final class ProcessesModel {
     @ObservationIgnored private var isOpen = false
     /// Row of the last plain click; a shift-click selects everything from here to there.
     @ObservationIgnored private var anchor: Program.ID?
+    /// Rules with a strike under way, and whether the program showed up again in the meantime.
+    @ObservationIgnored private var strikes: [String: Bool] = [:]
 
     private static let ownRoot = ProcessTable.path(of: getpid()).map(Location.root(of:))
 
@@ -439,9 +441,14 @@ public final class ProcessesModel {
     private func strike(_ target: Target, rule id: String) {
         // A program that is known to be shielded is left alone: another signal changes nothing.
         guard rules.contains(where: { $0.id == id }), diagnoses[id] == nil else { return }
+        // A program that restarts itself raises a burst of matches. One strike at a time deals with
+        // them; whatever arrives while it runs is covered by one more pass afterwards.
+        guard strikes[id] == nil else { return strikes[id] = true }
+        strikes[id] = false
         let escalate = hasRoot
         Task {
             let outcome = await Engine.run { Engine.terminate(target, .block, escalate: escalate) }
+            if strikes.removeValue(forKey: id) == true { strike(target, rule: id) }
             // The rule may have been lifted while the kill was running.
             guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
             record(outcome, for: id)
