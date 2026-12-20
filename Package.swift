@@ -10,6 +10,7 @@ import PackageDescription
 let modules: [(name: String, core: [Target.Dependency], privileged: Bool)] = [
     ("Processes", [], true),
     ("Displays", ["Hardware"], false),
+    ("Launcher", [], false),
 ]
 
 let package = Package(

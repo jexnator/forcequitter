@@ -1,4 +1,5 @@
 import AppKit
+import ForcequitterKit
 import ModuleKit
 import Observation
 
@@ -36,7 +37,11 @@ final class ShellModel {
     let registry: Registry
     let host: ModuleHost
     private(set) var overlay: Overlay? {
-        didSet { sync() }
+        didSet {
+            sync()
+            // Modules that look things up for the palette start with it and stop with it.
+            if overlay == .palette { registry.seek(search) } else if oldValue == .palette { registry.seek(nil) }
+        }
     }
     /// What was typed while the palette or the list of modules is up.
     private(set) var search = ""
@@ -52,12 +57,19 @@ final class ShellModel {
     @ObservationIgnored private let userName: String?
     @ObservationIgnored private var stopRefreshing: (@MainActor () -> Void)?
     @ObservationIgnored private var noticeExpiry: DispatchWorkItem?
+    /// How often each command was run. The ones used most come first among equal matches.
+    @ObservationIgnored private var uses: [String: Int]
+    @ObservationIgnored private let usesStore: Store<[String: Int]>
 
-    init(registry: Registry, host: ModuleHost, pulse: Pulse, userName: String? = NSFullUserName().split(separator: " ").first.map(String.init)) {
+    init(registry: Registry, host: ModuleHost, pulse: Pulse, directory: URL = Files.home,
+         userName: String? = NSFullUserName().split(separator: " ").first.map(String.init)) {
         self.registry = registry
         self.host = host
         self.pulse = pulse
         self.userName = userName
+        usesStore = Store(file: directory.appending(path: "palette.json"))
+        uses = usesStore.load() ?? [:]
+        host.onAnnounce = { [weak self] in self?.show($0) }
     }
 
     /// Undoes everything Forcequitter changed on this Mac: `Forcequitter --reset`, used by `make uninstall`.
@@ -139,7 +151,7 @@ final class ShellModel {
                 search = newValue
                 highlighted = 0
                 // Typing over the list of modules searches it, and everything else with it.
-                if !newValue.isEmpty { overlay = .palette }
+                if !newValue.isEmpty, overlay != .palette { overlay = .palette } else if overlay == .palette { registry.seek(newValue) }
             }
         }
     }
@@ -161,7 +173,18 @@ final class ShellModel {
                 command.run()
             }
         }
-        return Command.ranked(fromModules + ownCommands, for: search)
+        return Command.ranked(fromModules + ownCommands, for: search, uses: uses)
+    }
+
+    /// The rest of the highlighted command's name, if what was typed is the beginning of it.
+    /// Shown faintly after the text; Tab takes it over.
+    var completion: String? {
+        guard overlay == .palette, !search.isEmpty else { return nil }
+        let commands = self.commands
+        guard commands.indices.contains(highlighted) else { return nil }
+        let title = commands[highlighted].title
+        guard !commands[highlighted].isAnswer, title.count > search.count, title.lowercased().hasPrefix(search.lowercased()) else { return nil }
+        return String(title.dropFirst(search.count))
     }
 
     private var ownCommands: [Command] {
@@ -190,6 +213,13 @@ final class ShellModel {
     }
 
     func run(_ command: Command) {
+        // An answer is made anew for every query; counting it would only fill the file.
+        if !command.isAnswer {
+            uses[command.id, default: 0] += 1
+            // Paths that were opened once long ago must not pile up for ever.
+            if uses.count > 400 { uses = Dictionary(uniqueKeysWithValues: uses.sorted { $0.value > $1.value }.prefix(300).map { ($0.key, $0.value) }) }
+            try? usesStore.save(uses)
+        }
         // Closed first, so a command may put up an overlay of its own.
         overlay = registry.current == nil ? .modules : nil
         search = ""
@@ -234,6 +264,10 @@ final class ShellModel {
         case 48 where flags.contains(.control):
             guard let module else { return false }
             cycleScope(of: module, by: shift ? -1 : 1)
+        case 48 where overlay == .palette:
+            // Tab takes over the name that the faint text after the cursor suggests, spelled as it is.
+            let commands = self.commands
+            if completion != nil, commands.indices.contains(highlighted) { text = commands[highlighted].title }
         default:
             guard command, let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
             switch key {

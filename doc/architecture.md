@@ -27,6 +27,7 @@ flowchart TD
 | Target               | Holds                                                        | May import                         |
 | -------------------- | ------------------------------------------------------------ | ---------------------------------- |
 | `ForcequitterKit`    | Identity, wire format, JSON store                            | Foundation, Security, XPC          |
+| `Hardware`           | Everything that reaches hardware over undocumented interfaces, each behind a protocol | IOKit, CoreGraphics |
 | `<Name>Core`         | Logic of one module, and what the helper does for it         | ForcequitterKit, system frameworks without interface code |
 | `DesignKit`          | Tokens, the mark, shared controls and rows                   | SwiftUI, AppKit                    |
 | `ModuleKit`          | Module contract, registry, context, pulse, helper client     | ForcequitterKit, SwiftUI           |
@@ -40,7 +41,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 
 | Member                  | Purpose                                                                    |
 | ----------------------- | -------------------------------------------------------------------------- |
-| `ModuleManifest`        | Everything known without creating the module: name, symbol, a probe of the machine, a factory |
+| `ModuleManifest`        | Everything known without creating the module: name, symbol, placement (dock or palette only), a probe of the machine, a factory |
 | `start()`               | Wires up what reacts to events. Called once, right after creation          |
 | `attention(_:)`         | The module came on screen or left it                                       |
 | `stop()`                | Hands back to macOS whatever the module took over                          |
@@ -49,7 +50,8 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | `query`, `prompt`       | The composer's search                                                      |
 | `actions`               | Buttons in the composer. Return runs the primary one, ⌘Return the secondary one |
 | `states`                | What the module is changing on the system right now, shown as chips        |
-| `commands(matching:)`   | Entries for the command palette                                            |
+| `commands(matching:)`   | Entries for the command palette. A command can be the answer to the query itself, as a sum or `bri 40` |
+| `seek(_:)`              | The palette's text changed. Modules whose answers take time start looking here |
 | `view()`                | The content between header and composer                                    |
 
 ## Zero Idle Cost
@@ -91,7 +93,9 @@ Modules decide what they can do by probing the machine at hand, never from a lis
 
 Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `FORCEQUITTER_HOME` to an absolute path moves it, which measurements and manual tests use to stay away from real settings.
 
-| File             | Holds                     |
-| ---------------- | ------------------------- |
-| `modules.json`   | The modules switched on   |
-| `blocklist.json` | Blocked programs          |
+| File             | Holds                                              |
+| ---------------- | -------------------------------------------------- |
+| `modules.json`   | The modules switched on                            |
+| `palette.json`   | How often each command was run, for ranking        |
+| `blocklist.json` | Blocked programs                                   |
+| `displays.json`  | Whether the Mac's keys are used, and shades per display |

@@ -10,6 +10,7 @@ import Testing
 final class Probe: ForcequitterModule {
     @ObservationIgnored let context: ModuleContext
     var log: [String] = []
+    var sought: [String?] = []
     var ticks = 0
     /// Stands for an intervention on the system, like keeping the Mac awake.
     var isAwake = false
@@ -45,6 +46,10 @@ final class Probe: ForcequitterModule {
     func commands(matching query: String) -> [Command] {
         [Command(id: "probe.wake", title: "Keep awake", icon: .symbol("cup.and.saucer")) { [weak self] in self?.isAwake = true }]
     }
+
+    func seek(_ query: String?) {
+        sought.append(query)
+    }
 }
 
 /// Builds registries around probes and keeps hold of what they create without keeping it alive.
@@ -61,8 +66,12 @@ final class Bench {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// Modules with these names live in the palette only.
+    var paletteOnly: Set<ModuleID> = []
+
     func manifest(_ id: ModuleID) -> ModuleManifest {
         ModuleManifest(id: id, title: id.rawValue.capitalized, symbol: "circle", summary: "A probe",
+                       placement: paletteOnly.contains(id) ? .palette : .dock,
                        probe: { [weak self] in self?.availability ?? .ready }) { [weak self] context in
             let probe = Probe(context: context)
             self?.created += 1
@@ -190,6 +199,34 @@ final class Bench {
         // A module that no longer exists is simply forgotten.
         registry = bench.registry(["a", "b"], defaults: ["a"])
         #expect(registry.enabled.isEmpty)
+    }
+
+    @Test func aModuleOfThePaletteHasNoScreenButTakesPartInEverythingElse() {
+        let bench = Bench()
+        bench.paletteOnly = ["p"]
+        let registry = bench.registry(["p", "a"], defaults: ["p", "a"])
+        // It runs, but it is not in the dock and can never be the module on screen.
+        #expect(registry.enabled == ["p", "a"] && registry.dock.map(\.id) == ["a"] && registry.active == "a")
+        registry.show("p")
+        #expect(registry.active == "a")
+        registry.panel(isOpen: true)
+        #expect(bench.probe("p")?.log == ["start"] && bench.probe("a")?.log == ["start", "watched"])
+
+        // Its commands and what it is doing to the system count like anybody's.
+        #expect(registry.commands(matching: "").map(\.manifest.id) == ["p", "a"])
+        bench.probe("p")?.isAwake = true
+        #expect(registry.states.count == 1)
+
+        // Everyone hears what the palette is looking for, and when it closes.
+        registry.seek("saf")
+        registry.seek(nil)
+        #expect(bench.probe("p")?.sought == ["saf", nil] && bench.probe("a")?.sought == ["saf", nil])
+
+        // With only palette modules left there is nothing to show, and nothing breaks.
+        registry.setEnabled("a", false)
+        #expect(registry.active == nil && registry.current == nil && registry.enabled == ["p"])
+        registry.setEnabled("a", true)
+        #expect(registry.active == "a")
     }
 
     @Test func everythingBackToMacOSEndsEveryIntervention() throws {

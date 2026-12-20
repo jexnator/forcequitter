@@ -27,19 +27,28 @@ public enum Availability: Equatable, Sendable {
 /// Everything known about a module without creating it. A module that is switched off exists only
 /// as this value: no object, no timer, no observer.
 public struct ModuleManifest: Identifiable, Sendable {
+    /// Where a module shows itself.
+    public enum Placement: Sendable {
+        /// It has a screen of its own and an entry in the dock.
+        case dock
+        /// It lives in the command palette only.
+        case palette
+    }
+
     public let id: ModuleID
     public let title: String
     /// SF Symbol for the dock.
     public let symbol: String
     /// One line that says what switching it on gets you.
     public let summary: String
+    public let placement: Placement
     /// Cheap look at the machine, taken when the list of modules is shown.
     public let probe: @MainActor @Sendable () -> Availability
     public let make: @MainActor @Sendable (ModuleContext) -> any ForcequitterModule
     /// Undoes what the module changed on this Mac for good. Part of `Forcequitter --reset`.
     public let reset: @MainActor @Sendable () -> Void
 
-    public init(id: ModuleID, title: String, symbol: String, summary: String,
+    public init(id: ModuleID, title: String, symbol: String, summary: String, placement: Placement = .dock,
                 probe: @escaping @MainActor @Sendable () -> Availability = { .ready },
                 reset: @escaping @MainActor @Sendable () -> Void = {},
                 make: @escaping @MainActor @Sendable (ModuleContext) -> any ForcequitterModule) {
@@ -47,6 +56,7 @@ public struct ModuleManifest: Identifiable, Sendable {
         self.title = title
         self.symbol = symbol
         self.summary = summary
+        self.placement = placement
         self.probe = probe
         self.reset = reset
         self.make = make
@@ -178,8 +188,12 @@ public protocol ForcequitterModule: AnyObject {
 
     /// The content between header and composer.
     func view() -> AnyView
-    /// What the module offers to the command palette for a query.
+    /// What the module offers to the command palette for a query. Asked while the palette is drawn,
+    /// so it answers from what the module already knows.
     func commands(matching query: String) -> [Command]
+    /// The palette's text changed, or the palette closed (nil). A module whose answers take time
+    /// starts looking here and lets `commands(matching:)` return what has arrived so far.
+    func seek(_ query: String?)
     /// Returns false for a key it has no use for.
     func handle(_ key: Key) -> Bool
 }
@@ -188,6 +202,7 @@ public extension ForcequitterModule {
     func attention(_ isOnScreen: Bool) {}
     func stop() {}
 
+    var headline: Headline { Headline(title: "") }
     var scopes: [Scope] { [] }
     var scope: Scope.ID {
         get { "" }
@@ -202,6 +217,8 @@ public extension ForcequitterModule {
     var actions: [Action] { [] }
     var states: [ActiveState] { [] }
 
+    func view() -> AnyView { AnyView(EmptyView()) }
     func commands(matching query: String) -> [Command] { [] }
+    func seek(_ query: String?) {}
     func handle(_ key: Key) -> Bool { false }
 }

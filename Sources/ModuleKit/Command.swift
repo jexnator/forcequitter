@@ -42,11 +42,13 @@ public struct Command: Identifiable {
         return title[..<hit.lowerBound].last?.isLetter == false ? 2 : 1
     }
 
-    /// The commands that answer a query, best first. Equal ranks keep the order they came in.
-    public static func ranked(_ commands: [Command], for query: String) -> [Command] {
+    /// The commands that answer a query, best first. Among equally good matches the ones used
+    /// more often come first, and after that the order they came in.
+    /// - Parameter uses: How often each command was run, by its identifier.
+    public static func ranked(_ commands: [Command], for query: String, uses: [String: Int] = [:]) -> [Command] {
         commands.enumerated()
-            .compactMap { index, command in command.rank(for: query).map { (command, $0, index) } }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }
-            .map(\.0)
+            .compactMap { index, command in command.rank(for: query).map { (command: command, rank: $0, uses: uses[command.id] ?? 0, index: index) } }
+            .sorted { ($1.rank, $1.uses, $0.index) < ($0.rank, $0.uses, $1.index) }
+            .map(\.command)
     }
 }

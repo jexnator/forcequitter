@@ -1,6 +1,7 @@
 import AppKit
 import DesignKit
 import Foundation
+import Launcher
 import Processes
 import Testing
 @testable import Forcequitter
@@ -17,7 +18,7 @@ struct ShellTests {
     private func liveShell() -> (shell: ShellModel, pulse: Pulse) {
         let host = ModuleHost(root: .off), pulse = Pulse()
         let registry = Registry(manifests: Roster.modules, defaults: Roster.defaults, host: host, pulse: pulse, directory: directory)
-        return (ShellModel(registry: registry, host: host, pulse: pulse, userName: "Ada"), pulse)
+        return (ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada"), pulse)
     }
 
     private func press(_ shell: ShellModel, _ code: UInt16, _ characters: String = "", _ flags: NSEvent.ModifierFlags = []) -> Bool {
@@ -106,9 +107,9 @@ struct ShellTests {
         #expect(press(shell, Code.return))
         #expect(shell.overlay == nil && module.scope == "3" && shell.text.isEmpty)
 
-        // An empty palette is a menu of everything, modules first, then the app itself.
+        // An empty palette is a menu of everything: what was used leads, then the modules, then the app itself.
         #expect(press(shell, Code.k, "k", .command))
-        #expect(shell.commands.first?.title == "Show apps" && shell.commands.last?.title == "Quit Forcequitter")
+        #expect(shell.commands.prefix(2).map(\.title) == ["Show blocked programs", "Show apps"] && shell.commands.last?.title == "Quit Forcequitter")
         #expect(shell.commands.contains { $0.title == "Turn off Processes" })
         #expect(press(shell, Code.down) && press(shell, Code.down) && shell.highlighted == 2)
         #expect(press(shell, Code.up) && shell.highlighted == 1)
@@ -180,6 +181,60 @@ struct ShellTests {
         shell.panelDidClose()
         shell.panelDidOpen()
         #expect(shell.overlay == nil)
+    }
+
+    @Test func thePaletteCompletesSuggestsAndRemembers() throws {
+        let manifests = [ProcessesPreview.scenes[0].manifest, LauncherPreview.manifest]
+        func shell() -> ShellModel {
+            let host = ModuleHost(root: .off), pulse = Pulse()
+            let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
+            let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
+            shell.panelDidOpen()
+            return shell
+        }
+        var first = shell()
+        // The launcher has no screen: the dock is hidden and the panel shows the process lists.
+        #expect(first.registry.dock.map(\.id) == ["processes"] && first.overlay == nil)
+
+        #expect(press(first, Code.k, "k", .command))
+        #expect(first.completion == nil)
+        first.text = "cal"
+        // What was typed is the beginning of the first hit: the rest is offered, and Tab takes it.
+        #expect(first.commands.first?.title == "Calculator" && first.completion == "culator")
+        #expect(press(first, Code.down) && first.completion == "endar")
+        #expect(press(first, Code.tab, "\t") && first.text == "Calendar" && first.completion == nil)
+        // A sum leads the list and has nothing to complete.
+        first.text = "2 + 2"
+        #expect(first.commands.first?.title == "= 4" && first.completion == nil)
+        #expect(press(first, Code.tab, "\t") && first.text == "2 + 2")
+        // Typed in the middle of a name, nothing can be completed at the cursor.
+        first.text = "lendar"
+        #expect(first.commands.first?.title == "Calendar" && first.completion == nil)
+
+        // What is run often comes first the next time, also after a restart.
+        for _ in 0..<2 {
+            first.text = "quit forcequitter"
+            first.text = ""
+            if first.overlay != .palette { first.togglePalette() }
+            let command = try #require(first.commands.first { $0.title == "Show blocked programs" })
+            first.run(command)
+        }
+        first = shell()
+        first.togglePalette()
+        #expect(first.commands.first?.title == "Show blocked programs")
+        // Answers are made anew every time and are not counted.
+        first.text = "2 + 2"
+        first.run(try #require(first.commands.first))
+        first.togglePalette()
+        #expect(first.commands.first?.title == "Show blocked programs")
+    }
+
+    @Test func aModuleCanSpeakInTheHeader() {
+        let shell = Preview.shell([ProcessesPreview.scenes[0].manifest, LauncherPreview.manifest])
+        shell.host.announce("Copied 42.")
+        #expect(shell.headline.title == "Copied 42." && !shell.headline.isAlert)
+        shell.host.announce("That did not work.", detail: "Why", isAlert: true)
+        #expect(shell.headline == Headline(title: "That did not work.", detail: "Why", isAlert: true))
     }
 
     @Test func linksLeadSomewhereAndNeverDoAnything() throws {

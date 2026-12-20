@@ -18,6 +18,16 @@ struct Composer: View {
                 .font(.system(size: 15))
                 .foregroundStyle(Theme.primary)
                 .focused($isFocused)
+                .overlay(alignment: .leading) {
+                    // What Tab would complete, in the place where it would appear.
+                    if let completion = shell.completion {
+                        (Text(shell.text).foregroundColor(.clear) + Text(completion).foregroundColor(Theme.tertiary))
+                            .font(.system(size: 15))
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .padding(.leading, leading.isEmpty ? 9 : 0)
                 .accessibilityLabel(shell.prompt)
             if shell.overlay == .palette {

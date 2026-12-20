@@ -12,9 +12,10 @@ public final class ModuleHost {
     /// Counts finished actions; the mark in the header is pressed once for each.
     public private(set) var beat = 0
 
-    /// Set by the shell: light up the status item, bring the panel back.
+    /// Set by the shell: light up the status item, bring the panel back, say something in the header.
     @ObservationIgnored public var onFlash: @MainActor () -> Void = {}
     @ObservationIgnored public var onReveal: @MainActor () -> Void = {}
+    @ObservationIgnored public var onAnnounce: @MainActor (Headline) -> Void = { _ in }
 
     /// False for a host that keeps its state to itself and never touches the machine,
     /// as previews and tests use it.
@@ -64,6 +65,12 @@ public final class ModuleHost {
     /// Something happened while nobody was looking.
     public func flash() {
         onFlash()
+    }
+
+    /// Says something in the header for a moment, whatever module is on screen. For results of
+    /// commands that have no screen of their own to report on.
+    public func announce(_ title: String, detail: String? = nil, isAlert: Bool = false) {
+        onAnnounce(Headline(title: title, detail: detail, isAlert: isAlert))
     }
 
     /// Brings the panel back after a system dialog took its place.

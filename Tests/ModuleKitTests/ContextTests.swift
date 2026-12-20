@@ -98,6 +98,15 @@ import Testing
         #expect(Command.ranked(all, for: "wake").map(\.title) == ["Wake the display", "Keep awake", "Awake for one hour"])
         #expect(Command.ranked(all, for: "  SCREEN ").map(\.title) == ["Take a screenshot"])
         #expect(Command.ranked(all, for: "xyz").isEmpty)
+
+        // A command made for this very query leads, whatever its name.
+        let answer = Command(id: "sum", title: "= 4", icon: .symbol("equal"), isAnswer: true) {}
+        #expect(Command.ranked(all + [answer], for: "wake").first?.title == "= 4")
+        // Among equally good matches, what is used more often comes first.
+        #expect(Command.ranked(all, for: "", uses: ["Take a screenshot": 3, "Keep awake": 9]).map(\.title)
+            == ["Keep awake", "Take a screenshot", "Wake the display", "Awake for one hour"])
+        #expect(Command.ranked(all, for: "wake", uses: ["Awake for one hour": 50]).map(\.title)
+            == ["Wake the display", "Awake for one hour", "Keep awake"])
     }
 
     @Test func aHostOfItsOwnNeverTouchesTheMachine() throws {

@@ -2,6 +2,7 @@
 import AppKit
 import DesignKit
 import Displays
+import Launcher
 import ModuleKit
 import Observation
 import Processes
@@ -45,9 +46,10 @@ enum Preview {
     /// A shell around fixed modules, opened the way the panel opens it.
     static func shell(_ manifests: [ModuleManifest], root: RootAccess.State = .off) -> ShellModel {
         let host = ModuleHost(root: root), pulse = Pulse()
-        let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse,
-                                directory: FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-\(getpid())"))
-        let shell = ShellModel(registry: registry, host: host, pulse: pulse, userName: "jexnator")
+        // A folder of its own for every shell: none of them reads what another one left behind.
+        let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-\(getpid())-\(UUID().uuidString)")
+        let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
+        let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "jexnator")
         shell.panelDidOpen()
         return shell
     }
@@ -69,11 +71,17 @@ enum Preview {
 
         let modules = shell([processes], root: .on)
         modules.toggleModules()
-        let palette = shell([processes])
+        let palette = shell([processes, LauncherPreview.manifest])
         palette.togglePalette()
         palette.text = "sy"
-        let paletteEmpty = shell([processes])
+        let paletteEmpty = shell([processes, LauncherPreview.manifest])
         paletteEmpty.togglePalette()
+        let sum = shell([processes, LauncherPreview.manifest])
+        sum.togglePalette()
+        sum.text = "1250 + 7.7%"
+        let completing = shell([processes, LauncherPreview.manifest])
+        completing.togglePalette()
+        completing.text = "cal"
 
         let dock = shell([processes, standIn(planned[1]), standIn(planned[9])])
         let full = shell([processes] + planned.map { standIn($0) })
@@ -86,7 +94,8 @@ enum Preview {
         sheet.toggleModules()
         let nothing = shell([processes])
         nothing.setEnabled(processes.id, false)
-        return [("modules", modules), ("palette", palette), ("palette-all", paletteEmpty), ("check-dock", dock), ("check-dock-full", full),
+        return [("modules", modules), ("palette", palette), ("palette-all", paletteEmpty), ("palette-sum", sum), ("palette-complete", completing),
+                ("check-dock", dock), ("check-dock-full", full),
                 ("check-chips", chips), ("check-chips-many", manyChips), ("check-modules", sheet), ("check-nothing-on", nothing)]
     }
 

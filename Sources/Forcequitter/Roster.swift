@@ -1,4 +1,5 @@
 import Displays
+import Launcher
 import ModuleKit
 import Processes
 
@@ -8,8 +9,9 @@ enum Roster {
     static let modules: [ModuleManifest] = [
         ProcessesModule.manifest,
         DisplaysModule.manifest,
+        LauncherModule.manifest,
     ]
 
     /// What is switched on before the user has chosen anything.
-    static let defaults: [ModuleID] = [ProcessesModule.manifest.id]
+    static let defaults: [ModuleID] = [ProcessesModule.manifest.id, LauncherModule.manifest.id]
 }

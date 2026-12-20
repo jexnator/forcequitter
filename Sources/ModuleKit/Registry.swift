@@ -45,8 +45,11 @@ public final class Registry {
         active = dock.first?.id
     }
 
-    /// The switched-on modules in their fixed order.
-    public var dock: [ModuleManifest] { manifests.filter { enabled.contains($0.id) } }
+    /// The switched-on modules that have a screen of their own, in their fixed order.
+    public var dock: [ModuleManifest] { running.filter { $0.placement == .dock } }
+
+    /// Everything that is switched on, including what lives in the palette only.
+    private var running: [ModuleManifest] { manifests.filter { enabled.contains($0.id) } }
 
     public var current: (any ForcequitterModule)? { active.flatMap { live[$0]?.module } }
 
@@ -67,7 +70,7 @@ public final class Registry {
         guard let manifest = manifests.first(where: { $0.id == id }), enabled.contains(id) != isOn else { return }
         if isOn {
             wanted.insert(id)
-            if switchOn(manifest), active == nil { active = id }
+            if switchOn(manifest), active == nil { active = dock.first?.id }
         } else {
             wanted.remove(id)
             switchOff(id)
@@ -80,7 +83,7 @@ public final class Registry {
 
     /// Brings a switched-on module on screen.
     public func show(_ id: ModuleID) {
-        guard enabled.contains(id), active != id else { return }
+        guard dock.contains(where: { $0.id == id }), active != id else { return }
         active = id
         retarget()
     }
@@ -94,7 +97,7 @@ public final class Registry {
 
     /// Everything the modules are changing on the system right now.
     public var states: [ActiveState] {
-        dock.flatMap { live[$0.id]?.module.states ?? [] }
+        running.flatMap { live[$0.id]?.module.states ?? [] }
     }
 
     /// The kill switch for Forcequitter itself: ends every running intervention.
@@ -104,9 +107,14 @@ public final class Registry {
 
     /// What the switched-on modules offer to the palette, each with the module it comes from.
     public func commands(matching query: String) -> [(manifest: ModuleManifest, command: Command)] {
-        dock.flatMap { manifest in
+        running.flatMap { manifest in
             (live[manifest.id]?.module.commands(matching: query) ?? []).map { (manifest, $0) }
         }
+    }
+
+    /// Tells every module what is being looked for in the palette, or that the palette closed.
+    public func seek(_ query: String?) {
+        live.values.forEach { $0.module.seek(query) }
     }
 
     @discardableResult
