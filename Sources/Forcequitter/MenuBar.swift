@@ -15,6 +15,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     /// Exists only while it is on screen; its view tree is released when it closes.
     private var panel: Panel?
     private var closedAt = Date.distantPast
+    /// What the status item shows right now, to redraw only when it changes.
+    private var shown: (indicators: [Indicator], isDark: Bool) = ([], true)
     private var animation: Timer?
     /// The shortcut that works in every app: it brings up the palette, and puts it away again.
     private lazy var hotkey = Hotkey { [weak self] in
@@ -54,16 +56,31 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     /// Puts the readings the modules ask for to the left of the mark, and follows them as they change.
     private func showIndicators() {
-        let text = withObservationTracking {
-            shell.registry.indicators.map(\.text).joined(separator: "  ")
+        let indicators = withObservationTracking {
+            shell.registry.indicators
         } onChange: { [weak self] in
             Task { @MainActor in self?.showIndicators() }
         }
-        guard let button = item.button, text != button.title.trimmingCharacters(in: .whitespaces) || text.isEmpty != (item.length == NSStatusItem.squareLength) else { return }
-        item.length = text.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
-        button.imagePosition = text.isEmpty ? .imageOnly : .imageRight
-        button.attributedTitle = NSAttributedString(string: text.isEmpty ? "" : text + " ",
-                                                    attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)])
+        guard let button = item.button else { return }
+        // The menu bar is light or dark with the wallpaper behind it, whatever the app looks like.
+        let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .vibrantDark, .aqua, .vibrantLight]).map { $0 == .darkAqua || $0 == .vibrantDark } ?? true
+        guard indicators != shown.indicators || isDark != shown.isDark else { return }
+        shown = (indicators, isDark)
+        guard let strip = StatusStrip.image(indicators, isDark: isDark, scale: button.window?.backingScaleFactor ?? 2) else {
+            item.length = NSStatusItem.squareLength
+            button.imagePosition = .imageOnly
+            button.attributedTitle = NSAttributedString()
+            return button.setAccessibilityValue(nil)
+        }
+        // The strip travels as the button's title, so AppKit lays it out next to the mark itself.
+        let attachment = NSTextAttachment()
+        attachment.image = strip
+        // Centred on the line of the menu bar instead of standing on the baseline.
+        attachment.bounds = CGRect(x: 0, y: -5, width: strip.size.width, height: strip.size.height)
+        item.length = NSStatusItem.variableLength
+        button.imagePosition = .imageRight
+        button.attributedTitle = NSAttributedString(attachment: attachment)
+        button.setAccessibilityValue(indicators.map(\.text).joined(separator: ", "))
     }
 
     @objc private func clicked() {

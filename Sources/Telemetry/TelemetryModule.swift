@@ -62,15 +62,34 @@ extension TelemetryModel: ForcequitterModule {
     public var indicators: [Indicator] {
         guard hasReadings else { return [] }
         return Reading.allCases.filter(shown.contains).compactMap { reading in
+            let id = "telemetry.\(reading.rawValue)"
             // Each reading keeps its width while its digits change, so the menu bar does not twitch.
-            let text: String? = switch reading {
-            case .processor: Format.padded("\(Int((now.load * 100).rounded()))", to: 3) + "%"
-            case .memory: Format.padded(String(format: "%.1f", Double(now.memoryUsed) / 1_073_741_824), to: 4) + "G"
-            case .heat: now.temperatures.processor.map { Format.padded("\(Int($0.rounded()))", to: 3) + "°" }
-            case .network: "↓" + Format.padded(Format.size(now.received).replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "B", with: ""), to: 4)
+            switch reading {
+            case .processor:
+                let cores = Self.bars(now.cores, isMinor: now.isEfficiency)
+                return Indicator(id: id, text: Format.padded("\(Int((now.load * 100).rounded()))", to: 3) + "%", gauge: .bars(cores.values, isMinor: cores.isMinor),
+                                 isAlert: now.load >= 0.9)
+            case .memory:
+                return Indicator(id: id, text: Format.padded(String(format: "%.1f", Double(now.memoryUsed) / 1_073_741_824), to: 4) + "G",
+                                 gauge: .ring(Double(now.memoryUsed) / Double(max(now.memoryTotal, 1))), isAlert: now.pressure != .normal)
+            case .heat:
+                // A Mac that hands out no temperature has no such reading, instead of a made-up one.
+                guard let heat = now.temperatures.processor else { return nil }
+                return Indicator(id: id, text: Format.padded("\(Int(heat.rounded()))", to: 3) + "°", gauge: .column((heat - 30) / 70), isAlert: heat >= 90)
+            case .network:
+                return Indicator(id: id, text: "↓" + Format.padded(Format.brief(now.received), to: 4), gauge: .trace(Array(traffic.scaled().suffix(16))))
             }
-            return text.map { Indicator(id: "telemetry.\(reading.rawValue)", text: $0) }
         }
+    }
+
+    /// The cores as bars for the menu bar: one each, or groups of neighbours on a Mac with more
+    /// cores than fit.
+    static func bars(_ cores: [Double], isMinor: [Bool], limit: Int = 12) -> (values: [Double], isMinor: [Bool]) {
+        guard cores.count > limit else { return (cores, cores.indices.map { isMinor.indices.contains($0) && isMinor[$0] }) }
+        let size = Int((Double(cores.count) / Double(limit)).rounded(.up))
+        let groups = stride(from: 0, to: cores.count, by: size).map { Array($0..<min($0 + size, cores.count)) }
+        return (groups.map { group in group.map { cores[$0] }.reduce(0, +) / Double(group.count) },
+                groups.map { group in group.allSatisfy { isMinor.indices.contains($0) && isMinor[$0] } })
     }
 
     public func view() -> AnyView {

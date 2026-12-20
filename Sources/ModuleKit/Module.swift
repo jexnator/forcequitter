@@ -157,14 +157,33 @@ public struct ActiveState: Identifiable {
     }
 }
 
-/// A reading for the menu bar, shown next to the mark: a few characters that are worth a glance.
+/// A reading for the menu bar, shown next to the mark: a small gauge and a few characters that
+/// are worth a glance.
 public struct Indicator: Identifiable, Equatable, Sendable {
+    /// A small drawing that shows a reading at a glance, before its number is read.
+    public enum Gauge: Equatable, Sendable {
+        /// One bar per value between 0 and 1, e.g. one per processor core. `isMinor` marks the
+        /// bars that count for less and are drawn fainter.
+        case bars([Double], isMinor: [Bool])
+        /// A ring filled to a share.
+        case ring(Double)
+        /// A column filled from the bottom to a share, like a thermometer.
+        case column(Double)
+        /// A line through recent values between 0 and 1, oldest first.
+        case trace([Double])
+    }
+
     public let id: String
     public let text: String
+    public let gauge: Gauge?
+    /// The reading is out of the ordinary and is drawn in the signal colour.
+    public let isAlert: Bool
 
-    public init(id: String, text: String) {
+    public init(id: String, text: String, gauge: Gauge? = nil, isAlert: Bool = false) {
         self.id = id
         self.text = text
+        self.gauge = gauge
+        self.isAlert = isAlert
     }
 }
 

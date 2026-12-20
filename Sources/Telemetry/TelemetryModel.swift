@@ -182,6 +182,19 @@ enum Format {
         return (unit > 1 && value < 100 ? String(format: "%.1f", value) : String(Int(value.rounded()))) + " " + units[unit]
     }
 
+    /// A rate in at most four characters for the menu bar: "0K", "84K", "1.2M", "12M", "1.5G".
+    /// Anything below a kilobyte is nothing worth a digit.
+    static func brief(_ bytes: Double) -> String {
+        var value = max(bytes, 0) / 1024
+        for unit in ["K", "M", "G"] {
+            if value < 1000 || unit == "G" {
+                return (unit != "K" && value < 10 ? String(format: "%.1f", value) : String(Int(value.rounded()))) + unit
+            }
+            value /= 1024
+        }
+        return "0K"
+    }
+
     static func degrees(_ value: Double) -> String {
         "\(Int(value.rounded()))°"
     }

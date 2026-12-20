@@ -95,6 +95,10 @@ enum Preview {
         }, to: directory.appending(path: "demo.gif"))
         write(render(AppIcon(), size: CGSize(width: 512, height: 512), appearance: .darkAqua), to: directory.appending(path: "icon.png"))
         write(render(MenuBarSample(), size: CGSize(width: 120, height: 24), appearance: .aqua), to: directory.appending(path: "menubar.png"))
+        for isDark in [true, false] {
+            write(render(StripSample(isDark: isDark), size: CGSize(width: 330, height: 24), appearance: isDark ? .darkAqua : .aqua),
+                  to: directory.appending(path: "strip-\(isDark ? "dark" : "light").png"))
+        }
         return true
     }
 
@@ -264,6 +268,27 @@ private struct AppIcon: View {
 }
 
 /// The status item at its real size, idle and lit, to judge it at 18 points.
+/// The readings in the menu bar the way they sit there, calm and with one out of the ordinary.
+private struct StripSample: View {
+    let isDark: Bool
+
+    private static let indicators = [
+        Indicator(id: "processor", text: "\u{2007}34%", gauge: .bars([0.5, 0.3, 0.7, 0.9, 0.45, 0.2, 0.6, 0.35, 0.15, 0.25], isMinor: [true, true] + [Bool](repeating: false, count: 8))),
+        Indicator(id: "memory", text: "17.5G", gauge: .ring(0.55)),
+        Indicator(id: "heat", text: "\u{2007}91°", gauge: .column(0.87), isAlert: true),
+        Indicator(id: "network", text: "↓1.2M", gauge: .trace([0.1, 0.12, 0.3, 0.9, 0.5, 0.2, 0.15, 0.4, 0.8, 1, 0.6, 0.3, 0.2, 0.45, 0.7, 0.5])),
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            StatusStrip(indicators: Self.indicators, isDark: isDark)
+            Image(nsImage: Mark.statusImage(lit: false)).renderingMode(.template).foregroundStyle(isDark ? .white : .black)
+        }
+        .frame(width: 330, height: 24)
+        .background(isDark ? Color(white: 0.16) : Color(white: 0.92))
+    }
+}
+
 private struct MenuBarSample: View {
     var body: some View {
         HStack(spacing: 14) {

@@ -115,7 +115,7 @@ struct TelemetryModelTests {
         pulse.beat()
         pulse.beat()
         await settle { model.hasReadings }
-        #expect(model.indicators == [Indicator(id: "telemetry.processor", text: "\u{2007}\u{2007}7%")])
+        #expect(model.indicators == [Indicator(id: "telemetry.processor", text: "\u{2007}\u{2007}7%", gauge: .bars([0.07, 0.07], isMinor: [false, false]))])
         // While no display is on, nobody reads it, and nothing is read.
         pulse.isResting = true
         #expect(!pulse.isRunning && pulse.hasSubscribers)
@@ -138,9 +138,19 @@ struct TelemetryModelTests {
         #expect(model.indicators.map(\.text) == ["100%", "18.4G", "101°", "↓1.2M"])
         model.take(reading(load: 0.04) { $0.memoryUsed = 9 << 30; $0.temperatures = Temperatures(processor: 38); $0.received = 84_000 })
         #expect(model.indicators.map(\.text) == ["\u{2007}\u{2007}4%", "\u{2007}9.0G", "\u{2007}38°", "↓\u{2007}82K"])
+        // Each reading brings a gauge of its own kind, and says when it is out of the ordinary.
+        model.take(reading(load: 0.95) { $0.memoryUsed = 12 << 30; $0.pressure = .warning; $0.temperatures = Temperatures(processor: 93); $0.isEfficiency = [true, false] })
+        #expect(model.indicators.map(\.isAlert) == [true, true, true, false])
+        #expect(model.indicators[0].gauge == .bars([0.95, 0.95], isMinor: [true, false]) && model.indicators[1].gauge == .ring(0.75))
+        #expect(model.indicators[2].gauge == .column(0.9))
+        if case .trace(let values) = model.indicators[3].gauge { #expect(!values.isEmpty && values.allSatisfy { (0...1).contains($0) }) } else { Issue.record("no trace") }
         // A Mac that hands out no temperature has no such reading, instead of a made-up one.
         model.take(reading())
-        #expect(model.indicators.map(\.id) == ["telemetry.processor", "telemetry.memory", "telemetry.network"])
+        #expect(model.indicators.map(\.id) == ["telemetry.processor", "telemetry.memory", "telemetry.network"] && model.indicators.allSatisfy { !$0.isAlert })
+        // More cores than fit are shown in groups of neighbours.
+        let many = TelemetryModel.bars((0..<28).map { Double($0) / 28 }, isMinor: [Bool](repeating: true, count: 4) + [Bool](repeating: false, count: 24))
+        #expect(many.values.count == 10 && many.isMinor.prefix(2) == [true, false] && abs(many.values[0] - 1.0 / 28) < 0.0001)
+        #expect(TelemetryModel.bars([0.1, 0.2], isMinor: []).isMinor == [false, false])
     }
 
     @Test func portsAreListedSearchedAndEnded() async {
@@ -198,5 +208,7 @@ struct TelemetryModelTests {
         #expect(Format.size(1_258_291) == "1.2 MB" && Format.size(19_756_849_561) == "18.4 GB" && Format.size(150 * 1_048_576) == "150 MB")
         #expect(Format.rate(1_258_291) == "1.2 MB/s")
         #expect(Format.padded("7", to: 3) == "\u{2007}\u{2007}7" && Format.padded("1234", to: 3) == "1234")
+        // Four characters at most for the menu bar, always with a unit.
+        #expect([0, 500, 86_016, 1_023_000, 1_258_291, 13_000_000, 1_600_000_000].map(Format.brief) == ["0K", "0K", "84K", "999K", "1.2M", "12M", "1.5G"])
     }
 }
