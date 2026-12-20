@@ -268,13 +268,13 @@ struct FenceTests {
         #expect(table?.neighbors.map(\.ip) == ["10.0.0.56"] && table?.others.map(\.ip) == ["fe80::1"] && table?.isFenced == false)
 
         let tv = [Barred(address: "10.0.0.56", interface: "en0"), Barred(address: "fe80::1", interface: "en0")]
-        #expect(keeper.answer(.fence(tv), from: app) == RadarReply(isFenced: true) && machine.isEnabled && machine.rules(in: .radar).contains("from 10.0.0.56 to any"))
+        #expect(keeper.answer(.fence(tv), from: app) == RadarReply(isFenced: true, filterRuns: true) && machine.isEnabled && machine.rules(in: .radar).contains("from 10.0.0.56 to any"))
         #expect(Lease.active == 1 && keeper.answer(.neighbors, from: app)?.isFenced == true)
         // Another set replaces the first; nothing of the old one stays.
         #expect(keeper.answer(.fence([Barred(address: "10.0.0.9", interface: "en0")]), from: app)?.isFenced == true)
         #expect(!machine.rules(in: .radar).contains("10.0.0.56") && machine.rules(in: .radar).contains("10.0.0.9") && Lease.active == 1)
         // What is not an address is refused, and the fence does not stay half up.
-        #expect(keeper.answer(.fence([Barred(address: "10.0.0.9; pass all", interface: "en0")]), from: app) == RadarReply(isFenced: false, didWork: false))
+        #expect(keeper.answer(.fence([Barred(address: "10.0.0.9; pass all", interface: "en0")]), from: app) == RadarReply(isFenced: false, didWork: false, filterRuns: false))
         #expect(machine.rules(in: .radar).isEmpty && !machine.isEnabled && Lease.active == 0)
         #expect(keeper.answer(.fence((1...65).map { Barred(address: "10.0.1.\($0)", interface: "en0") }), from: app) == nil)
 
@@ -285,8 +285,8 @@ struct FenceTests {
         // No address lifts it, and lifting what is not there is harmless.
         let next = Peer()
         #expect(keeper.answer(.fence(tv), from: next)?.isFenced == true)
-        #expect(keeper.answer(.fence([]), from: next) == RadarReply(isFenced: false) && !machine.isEnabled)
-        #expect(keeper.answer(.fence([]), from: next) == RadarReply(isFenced: false))
+        #expect(keeper.answer(.fence([]), from: next) == RadarReply(isFenced: false, filterRuns: false) && !machine.isEnabled)
+        #expect(keeper.answer(.fence([]), from: next) == RadarReply(isFenced: false, filterRuns: false))
         // A helper that died while the fence stood finds it at its next start and takes it down.
         #expect(keeper.answer(.fence(tv), from: next)?.isFenced == true)
         let reborn = FenceKeeper(fence: fence(machine), queue: queue, directory: directory) { ([], []) }

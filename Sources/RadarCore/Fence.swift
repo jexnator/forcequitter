@@ -56,7 +56,7 @@ public struct Fence: Sendable {
 
     private let filter: PacketFilter
 
-    public init(filter: PacketFilter = PacketFilter(.radar)) {
+    public init(filter: PacketFilter = PacketFilter(.radar, yieldsToOthers: true)) {
         self.filter = filter
     }
 
@@ -94,6 +94,9 @@ public struct Fence: Sendable {
     public func lower() {
         filter.clear()
     }
+
+    /// Whether the filter of macOS runs at all, for this fence or for anybody else.
+    public var filterRuns: Bool { filter.isRunning }
 }
 
 /// What the helper answers for Radar.
@@ -106,12 +109,16 @@ public struct RadarReply: Codable, Equatable, Sendable {
     public var isFenced: Bool
     /// Whether the last request did what it was asked to.
     public var didWork: Bool
+    /// Whether the packet filter of macOS runs at all after the request, for the fence or for
+    /// anything else. Nil where it was not looked at.
+    public var filterRuns: Bool?
 
-    public init(neighbors: [Neighbor] = [], others: [Neighbor] = [], isFenced: Bool = false, didWork: Bool = true) {
+    public init(neighbors: [Neighbor] = [], others: [Neighbor] = [], isFenced: Bool = false, didWork: Bool = true, filterRuns: Bool? = nil) {
         self.neighbors = neighbors
         self.others = others
         self.isFenced = isFenced
         self.didWork = didWork
+        self.filterRuns = filterRuns
     }
 }
 
@@ -161,7 +168,7 @@ public final class FenceKeeper: @unchecked Sendable {
             guard barred.count <= Fence.limit else { return nil }
             let didWork = fence.raise(barred)
             if didWork, !barred.isEmpty { lease.begin(for: peer) } else { lease.end() }
-            return RadarReply(isFenced: lease.isHeld, didWork: didWork)
+            return RadarReply(isFenced: lease.isHeld, didWork: didWork, filterRuns: fence.filterRuns)
         }
     }
 }

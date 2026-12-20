@@ -16,6 +16,13 @@ extension RadarModel: ForcequitterModule {
     public var headline: Headline {
         if let notice { return notice }
         if area == .speed { return speedHeadline }
+        if let device = selection {
+            // What is picked takes the headline: what it is, how quick, and how long it is known.
+            let facts = [device.title == device.kind.title ? nil : device.kind.title,
+                         device.kind == .thisMac ? nil : device.latency.map { "answers in \(Latency.text($0))" } ?? "keeps silent",
+                         device.isBarred ? (isFenced ? "shut out" : "shut out once root access is on") : nil].compactMap { $0 }
+            return Headline(title: renaming == device.id ? "What do you call it?" : device.title, detail: renaming == device.id ? "↩ keeps the name, Esc leaves it." : facts.joined(separator: " · "))
+        }
         if isLooking, look == nil { return Headline(title: "Looking around.", detail: "Takes two or three seconds.") }
         switch look {
         case nil:
@@ -67,14 +74,43 @@ extension RadarModel: ForcequitterModule {
 
     public var isSearchable: Bool { area != .speed }
 
+    /// The text field at the bottom searches the devices, and takes a name while one is given.
     public var query: String {
-        get { search }
-        set { search = newValue }
+        get { renaming == nil ? search : draft }
+        set { if renaming == nil { search = newValue } else { draft = newValue } }
     }
 
-    public var prompt: String { "Search devices" }
+    public var prompt: String {
+        selection.flatMap { renaming == $0.id ? "A name for \($0.name ?? $0.vendor.map { "the \($0) device" } ?? "this device")" : nil } ?? "Search devices"
+    }
+
+    public func handle(_ key: Key) -> Bool {
+        guard area == .devices else { return false }
+        switch key {
+        case .escape:
+            // One layer at a time: the name that is being typed, then what is picked.
+            if renaming != nil { stopRenaming() } else if selected != nil { select(selected) } else { return false }
+        case .down, .up:
+            let devices = self.devices
+            guard !devices.isEmpty, renaming == nil else { return false }
+            let index = devices.firstIndex { $0.id == selected }
+            let next: Int = switch (key, index) {
+            case (.down, let index?): min(index + 1, devices.count - 1)
+            case (.up, let index?): max(index - 1, 0)
+            case (.down, nil): 0
+            default: devices.count - 1
+            }
+            if devices[next].id != selected { select(devices[next].id) }
+        case .selectAll:
+            return false
+        }
+        return true
+    }
 
     public var actions: [Action] {
+        if area == .devices, renaming != nil {
+            return [Action(id: "radar.name", symbol: "checkmark", label: "Keep the name", role: .primary) { [weak self] in self?.keepName() }]
+        }
         if area == .speed {
             return [isMeasuring
                 ? Action(id: "radar.stop", symbol: "stop.fill", label: "Call the measurement off", role: .primary) { [weak self] in self?.cancelMeasure() }
@@ -84,7 +120,12 @@ extension RadarModel: ForcequitterModule {
     }
 
     public var states: [ActiveState] {
-        isMeasuring ? [ActiveState(id: "radar.speed", symbol: "speedometer", title: "Measuring") { [weak self] in self?.cancelMeasure() }] : []
+        var states: [ActiveState] = []
+        if isMeasuring { states.append(ActiveState(id: "radar.speed", symbol: "speedometer", title: "Measuring") { [weak self] in self?.cancelMeasure() }) }
+        if isFenced {
+            states.append(ActiveState(id: "radar.fence", symbol: "nosign", title: barredCount == 1 ? "1 device shut out" : "\(barredCount) devices shut out") { [weak self] in self?.letAllIn() })
+        }
+        return states
     }
 
     public func view() -> AnyView {
@@ -136,55 +177,7 @@ struct RadarView: View {
         if model.area == .speed {
             SpeedView(model: model)
         } else {
-            devices
-        }
-    }
-
-    @ViewBuilder private var devices: some View {
-        let devices = model.devices
-        if devices.isEmpty {
-            EmptyState(text)
-        } else {
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(devices) { device in
-                        ListRow(title: device.title, detail: detail(device), detailTint: device.isNew ? Theme.accent : Theme.tertiary) {
-                            SymbolIcon(device.kind.symbol)
-                        } trailing: {
-                            if device.isNew { Tag("NEW") }
-                        }
-                        .contextMenu {
-                            Button("Copy address") { model.copy(device.ip, as: "Address") }
-                            Button("Copy hardware address") { model.copy(device.mac, as: "Hardware address") }
-                        }
-                        .help(device.announcement ?? device.kind.title)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 10)
-            }
-        }
-    }
-
-    private var text: String {
-        if model.isLooking { return "Looking around." }
-        if model.total > 0 { return "No match for “\(model.search)”." }
-        switch model.look {
-        case .blocked: return "Allow “Local Network” for Forcequitter, then look again."
-        case .unread: return "Unlock root access at the top right, then look again."
-        case .offline: return "No network, no neighbours."
-        default: return "Nothing has answered yet."
-        }
-    }
-
-    /// Devices says what it is. Details adds where it is and who built it.
-    private func detail(_ device: Device) -> String {
-        switch model.area {
-        case .details:
-            // The maker is not said twice where the title already is the maker.
-            return [device.ip, device.mac, device.name == nil ? nil : device.vendor].compactMap { $0 }.joined(separator: " · ")
-        default:
-            return device.title == device.kind.title ? device.ip : device.kind.title
+            DevicesView(model: model)
         }
     }
 }

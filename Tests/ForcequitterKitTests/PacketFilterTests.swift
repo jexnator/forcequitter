@@ -63,6 +63,39 @@ struct PacketFilterTests {
         }
     }
 
+    @Test func aSetThatYieldsLeavesTheFilterToAProgramWithRulesOfItsOwn() {
+        let machine = FakeFilter()
+        let polite = PacketFilter(.radar, yieldsToOthers: true, run: machine.run, base: { FakeFilter.base }, directory: directory)
+        // The filter as macOS leaves it, and with our own lockdown hooked in: nothing foreign.
+        #expect(!polite.hasForeignRules)
+        #expect(filter(.lockdown, machine).load("block drop quick all\n") && !polite.hasForeignRules)
+        filter(.lockdown, machine).clear()
+
+        // A VPN put its kill switch into the main rules. Hooking in would wipe it: nothing is touched.
+        machine.foreign = ["block drop out quick on ! utun4 all"]
+        let before = machine.log.count
+        #expect(polite.hasForeignRules && !polite.load("block drop in quick from 10.0.0.9 to any\n"))
+        #expect(machine.log.dropFirst(before).allSatisfy { $0.contains(" -s ") }, "only looked, nothing loaded")
+        #expect(machine.rules(in: .radar).isEmpty && !machine.isEnabled)
+        polite.clear()
+        #expect(machine.log.dropFirst(before).allSatisfy { $0.contains(" -s ") }, "clearing what is not there does not touch the filter either")
+
+        // The VPN comes after the set is up: taking the set down leaves the VPN's rules where they are.
+        machine.foreign = []
+        #expect(polite.load("block drop in quick from 10.0.0.9 to any\n"))
+        machine.foreign = ["block drop out quick on ! utun4 all"]
+        let loaded = machine.loaded
+        polite.clear()
+        #expect(machine.rules(in: .radar).isEmpty && !machine.isEnabled && machine.loaded == loaded)
+
+        // A lockdown does not yield: it goes up whatever else is in the filter.
+        #expect(filter(.lockdown, machine).load("block drop quick all\n"))
+        // A system file with rules of somebody's own is theirs to keep in step: nothing to compare with.
+        #expect(PacketFilter.hasRulesOfItsOwn("anchor \"com.apple/*\"\npass in proto tcp to port 22\n") && !PacketFilter.hasRulesOfItsOwn(FakeFilter.base + "# a note\n\n"))
+        let custom = PacketFilter(.radar, yieldsToOthers: true, run: machine.run, base: { "anchor \"com.apple/*\"\nblock in on en9 all\n" }, directory: directory)
+        #expect(!custom.hasForeignRules)
+    }
+
     @Test func hooksAndReferencesAreReadStrictly() {
         #expect(PacketFilter.Anchor.lockdown.name == "ch.jexnator.forcequitter.lockdown" && PacketFilter.Anchor.radar.name == "ch.jexnator.forcequitter.radar")
         // Hooking in twice leaves one hook; rules without any anchor get it at the end; no set, no hook.

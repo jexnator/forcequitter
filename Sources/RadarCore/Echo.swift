@@ -39,6 +39,19 @@ public enum Echo {
         return best
     }
 
+    /// Asks one device several times in a row, a beat apart, and hands over each answer as it
+    /// comes: nil for a question that stayed unanswered. Blocks for as long as it takes.
+    public static func series(to address: String, count: Int = 5, every seconds: TimeInterval = 0.3, report: (TimeInterval?) -> Void) {
+        for round in 0..<max(count, 1) {
+            let started = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+            report(times(to: [address], rounds: 1, waiting: 0.8)[address])
+            guard round < count - 1 else { break }
+            // The rest of the beat is waited out, so that the questions keep their distance.
+            let spent = Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - started) / 1_000_000_000
+            if spent < seconds { _ = poll(nil, 0, Int32((seconds - spent) * 1000)) }
+        }
+    }
+
     /// One question: type 8, no code, a checksum, who asks and which question it is, and a few
     /// bytes to carry.
     static func question(identifier: UInt16, sequence: UInt16) -> [UInt8] {

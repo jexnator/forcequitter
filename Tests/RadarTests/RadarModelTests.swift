@@ -17,6 +17,17 @@ private final class Bench: @unchecked Sendable {
     private var cancelled = 0
     private var bytes: (received: UInt64, sent: UInt64) = (0, 0)
     private var pending: CheckedContinuation<SpeedResult?, Never>?
+    private var urls: [URL] = []
+    private var sent: [[Barred]] = []
+    private var lines = 0
+    private var closed = 0
+    private var loss: (@Sendable () -> Void)?
+    /// What a device answers to five questions in a row, what it offers, and what the helper knows.
+    var answers: [TimeInterval?] = [0.004, 0.003, nil, 0.005, 0.0031]
+    var offered: [Service] = []
+    var tables: RadarReply?
+    /// The packet filter takes no rule.
+    var refuses = false
 
     static let router = Device(mac: "44:df:65:01:02:03", ip: "10.0.0.1", vendor: "Router Works", kind: .router)
     static let mac = Device(mac: "ae:22:90:aa:bb:cc", ip: "10.0.0.20", name: "Adas-MacBook", kind: .thisMac)
@@ -28,6 +39,13 @@ private final class Bench: @unchecked Sendable {
     var settingsOpened: Int { lock.withLock { opened } }
 
     func set(_ look: Look) { lock.withLock { result = look } }
+
+    var openedAddresses: [URL] { lock.withLock { urls } }
+    /// Every set of addresses the helper was asked to shut out, in order.
+    var fences: [[Barred]] { lock.withLock { sent } }
+    var openLines: Int { lock.withLock { lines - closed } }
+    /// The helper takes the fence down on its own.
+    func loseLine() { lock.withLock { loss }?() }
 
     var measurements: Int { lock.withLock { measured } }
     var cancels: Int { lock.withLock { cancelled } }
@@ -50,7 +68,17 @@ private final class Bench: @unchecked Sendable {
                              return ({ await withCheckedContinuation { waiting in self.lock.withLock { self.pending = waiting } } },
                                      { self.lock.withLock { self.cancelled += 1 }; self.report(nil) })
                          },
-                         traffic: { self.lock.withLock { self.bytes } }, canMeasure: true)
+                         traffic: { self.lock.withLock { self.bytes } }, canMeasure: true,
+                         ping: { _, report in self.answers.forEach(report) }, services: { _ in self.offered },
+                         open: { url in self.lock.withLock { self.urls.append(url) } }, tables: { self.tables },
+                         connect: { onLoss in
+                             self.lock.withLock { self.lines += 1; self.loss = onLoss }
+                             return HelperLine(send: { call in
+                                 guard case .fence(let barred) = call else { return self.tables }
+                                 self.lock.withLock { self.sent.append(barred) }
+                                 return RadarReply(isFenced: !self.refuses && !barred.isEmpty, didWork: !self.refuses)
+                             }, close: { self.lock.withLock { self.closed += 1 } })
+                         })
     }
 }
 
@@ -59,8 +87,8 @@ private final class Bench: @unchecked Sendable {
 struct RadarModelTests {
     private let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
 
-    private func model(_ bench: Bench, isLive: Bool = false) -> (RadarModel, ModuleContext) {
-        let context = ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: Pulse())
+    private func model(_ bench: Bench, isLive: Bool = false, root: RootAccess.State = .off) -> (RadarModel, ModuleContext) {
+        let context = ModuleContext(host: ModuleHost(root: root), directory: directory, pulse: Pulse())
         return (RadarModel(context: context, world: bench.world, isLive: isLive), context)
     }
 
@@ -143,14 +171,214 @@ struct RadarModelTests {
         #expect(model.total == 4 && model.prompt == "Search devices" && model.isSearchable)
         model.query = ""
 
-        model.scope = "details"
-        #expect(model.area == .details && model.scopes.map(\.title) == ["Devices", "Details", "Speed"])
+        // Two areas; what used to be a third is a switch on the scope now, and it is remembered.
+        #expect(model.scopes.map(\.title) == ["Devices", "Speed"] && !model.settings.showsDetails)
+        model.setDetails(true)
+        #expect(model.settings.showsDetails)
         model.scope = "nonsense"
         #expect(model.area == .devices)
         model.copy(Bench.speaker.ip, as: "Address")
         #expect(bench.clipboard == ["10.0.0.56"] && model.headline == Headline(title: "Address copied.", detail: "10.0.0.56"))
         try #require(model.commands(matching: "").first).run()
         #expect(model.isLooking)
+    }
+
+    @Test func aDeviceIsPickedAskedLookedAtAndNamed() async throws {
+        let bench = Bench(), (model, _) = model(bench)
+        var speaker = Bench.speaker
+        speaker.latency = 0.0042
+        bench.set(.devices([Bench.router, Bench.mac, speaker, Bench.guest]))
+        model.scan()
+        await settle { model.total == 4 }
+
+        // What is picked takes the headline. Picking it again lets go of it.
+        model.select(speaker.id)
+        #expect(model.selection?.ip == "10.0.0.56" && model.headline == Headline(title: "kitchen", detail: "Speaker · answers in 4.2 ms"))
+        model.select(Bench.guest.id)
+        #expect(model.headline == Headline(title: "Private address, likely a phone", detail: "keeps silent"))
+        model.select(Bench.guest.id)
+        #expect(model.selection == nil && model.headline.title == "4 devices on this network.")
+
+        // Five questions in a row; one of them stayed unanswered.
+        model.select(speaker.id)
+        model.ping(speaker)
+        await settle { model.pinging?.isRunning == false }
+        #expect(model.pinging?.answers == [0.004, 0.003, nil, 0.005, 0.0031])
+        #expect(model.headline == Headline(title: "kitchen answers in 3.0 ms.", detail: "Between 3.0 ms and 5.0 ms, 1 of 5 lost."))
+        bench.answers = [nil, nil, nil, nil, nil]
+        model.ping(speaker)
+        await settle { model.pinging?.isRunning == false && model.pinging?.answers.count == 5 }
+        #expect(model.headline.title == "kitchen keeps silent.")
+        // This Mac is not asked how far away it is.
+        model.ping(Bench.mac)
+        #expect(model.pinging?.device == speaker.id)
+
+        // A closer look says what it offers, and what can be opened is opened where it lives.
+        bench.offered = Service.known.filter { [80, 445].contains($0.port) }
+        model.lookCloser(at: speaker)
+        #expect(model.lookingCloser == [speaker.id])
+        await settle { model.services[speaker.id] != nil }
+        #expect(model.lookingCloser.isEmpty && model.headline == Headline(title: "kitchen offers 2 things.", detail: "Web page · File sharing"))
+        model.open(try #require(model.services[speaker.id]?.last), on: speaker)
+        #expect(bench.openedAddresses.map(\.absoluteString) == ["smb://10.0.0.56"])
+        bench.offered = []
+        model.lookCloser(at: Bench.guest)
+        await settle { model.services[Bench.guest.id] != nil }
+        #expect(model.headline.title == "Private address, likely a phone keeps every door shut.")
+
+        // The name goes into the text field at the bottom: Return keeps it, Escape leaves it.
+        model.query = "kit"
+        model.startRenaming(speaker)
+        #expect(model.query.isEmpty && model.prompt == "A name for kitchen" && model.headline.title == "What do you call it?")
+        #expect(model.actions.map(\.label) == ["Keep the name"])
+        model.query = "Kitchen speaker"
+        #expect(model.search == "kit", "the search is left as it was")
+        try #require(model.actions.first).run()
+        #expect(model.selection?.title == "Kitchen speaker" && model.renaming == nil && model.query == "kit")
+        model.query = "speaker"
+        #expect(model.devices.map(\.title) == ["Kitchen speaker"], "found by its new name and by what it calls itself")
+        model.query = "kitchen"
+        #expect(model.devices.count == 1)
+        model.query = ""
+        model.startRenaming(speaker)
+        model.query = "never mind"
+        #expect(model.handle(.escape) && model.renaming == nil && model.selection?.title == "Kitchen speaker")
+        // An empty name takes the name away again.
+        model.startRenaming(speaker)
+        model.query = "  "
+        model.keepName()
+        #expect(model.selection?.title == "kitchen")
+    }
+
+    @Test func theArrowKeysWalkThroughTheDevicesAndEscapeLetsGo() async {
+        let bench = Bench(), (model, _) = model(bench)
+        bench.set(.devices([Bench.router, Bench.mac, Bench.speaker, Bench.guest]))
+        #expect(!model.handle(.down(extending: false)), "nothing to walk through yet")
+        model.scan()
+        await settle { model.total == 4 }
+        #expect(model.handle(.down(extending: false)) && model.selection?.ip == "10.0.0.1")
+        #expect(model.handle(.down(extending: false)) && model.handle(.down(extending: false)) && model.selection?.ip == "10.0.0.56")
+        #expect(model.handle(.down(extending: false)) && model.handle(.down(extending: false)) && model.selection?.ip == "10.0.0.9", "the end is the end")
+        #expect(model.handle(.up(extending: false)) && model.selection?.ip == "10.0.0.56")
+        // Escape lets go of what is picked, and only then is it the panel's.
+        #expect(model.handle(.escape) && model.selection == nil && !model.handle(.escape))
+        #expect(model.handle(.up(extending: false)) && model.selection?.ip == "10.0.0.9", "upward starts at the end")
+        // A device that is gone at the next look is not picked any more.
+        bench.set(.devices([Bench.router, Bench.mac]))
+        bench.pass(400)
+        model.scan()
+        await settle { model.total == 2 }
+        #expect(model.selection == nil)
+        // In the other area the keys are not the devices'.
+        model.area = .speed
+        #expect(!model.handle(.down(extending: false)))
+    }
+
+    @Test func aDeviceIsShutOutByAllItsAddressesAndLetInAgain() async throws {
+        let bench = Bench(), pulse = Pulse()
+        let context = ModuleContext(host: ModuleHost(root: .on), directory: directory, pulse: pulse)
+        let model = RadarModel(context: context, world: bench.world, isLive: false)
+        bench.set(.devices([Bench.router, Bench.mac, Bench.speaker, Bench.guest]))
+        bench.tables = RadarReply(neighbors: [Neighbor(ip: "10.0.0.56", mac: Bench.speaker.mac, interface: "en0"), Neighbor(ip: "10.0.0.9", mac: Bench.guest.mac, interface: "en0"),
+                                              Neighbor(ip: "10.0.0.20", mac: Bench.mac.mac, interface: "en0", isOwn: true)],
+                                  others: [Neighbor(ip: "fe80::1c2d:3eff:fe4f:5a6b", mac: Bench.speaker.mac, interface: "en0")])
+        model.scan()
+        await settle { model.total == 4 }
+
+        // The router and this Mac are never shut out.
+        model.bar(Bench.router, true)
+        model.bar(Bench.mac, true)
+        #expect(model.barredCount == 0 && bench.fences.isEmpty && model.states.isEmpty)
+
+        model.bar(Bench.speaker, true)
+        await settle { model.isFenced }
+        // Both kinds of address the speaker has, and nobody else's.
+        #expect(bench.fences == [[Barred(address: "10.0.0.56", interface: "en0"), Barred(address: "fe80::1c2d:3eff:fe4f:5a6b", interface: "en0")]])
+        #expect(model.devices.first { $0.id == Bench.speaker.id }?.isBarred == true && model.headline.title == "kitchen is shut out.")
+        #expect(model.states.map(\.title) == ["1 device shut out"] && bench.openLines == 1)
+        #expect(context.notes.contains { $0.contains("shut out") }, "what runs while a device is shut out is on the ledger")
+
+        // The same addresses again are not sent again; a new address is.
+        pulse.beat()
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(bench.fences.count == 1)
+        bench.tables?.neighbors.append(Neighbor(ip: "10.0.0.77", mac: Bench.speaker.mac, interface: "en0"))
+        pulse.beat()
+        await settle { bench.fences.count == 2 }
+        #expect(bench.fences.last?.map(\.address) == ["10.0.0.56", "10.0.0.77", "fe80::1c2d:3eff:fe4f:5a6b"])
+
+        // The helper takes the fence down on its own: said plainly, and the mark stays.
+        bench.loseLine()
+        await settle { !model.isFenced }
+        #expect(model.headline.title == "The fence is down." && model.barredCount == 1 && model.states.isEmpty)
+        // The next look at the tables puts it up again.
+        pulse.beat()
+        await settle { model.isFenced }
+
+        // Let in again: no fence, no line, no clock.
+        model.bar(Bench.speaker, false)
+        await settle { !model.isFenced && bench.openLines == 0 }
+        #expect(model.barredCount == 0 && model.headline.title == "kitchen is let in again." && !context.notes.contains { $0.contains("shut out") })
+    }
+
+    @Test func withoutRootAccessTheMarkWaitsAndSwitchingTheModuleOffTakesTheFenceDown() async {
+        let bench = Bench(), (waiting, _) = model(bench, root: .off)
+        bench.set(.devices([Bench.router, Bench.mac, Bench.speaker]))
+        bench.tables = RadarReply(neighbors: [Neighbor(ip: "10.0.0.56", mac: Bench.speaker.mac, interface: "en0")])
+        waiting.scan()
+        await settle { waiting.total == 3 }
+        waiting.bar(Bench.speaker, true)
+        await settle { waiting.headline.isAlert }
+        #expect(waiting.headline.title == "Shutting a device out takes root access." && !waiting.isFenced && waiting.barredCount == 1 && bench.fences.isEmpty)
+
+        // The filter refuses the rule: said as what it is, and nothing is left open or half done.
+        let (stubborn, _) = model(bench, root: .on)
+        bench.refuses = true
+        stubborn.scan()
+        await settle { stubborn.total == 3 }
+        stubborn.bar(Bench.speaker, true)
+        await settle { stubborn.headline.isAlert }
+        #expect(stubborn.headline.title == "kitchen could not be shut out." && !stubborn.isFenced && bench.openLines == 0)
+
+        // Shut out and then the module is switched off: the line goes, and the fence with it.
+        bench.refuses = false
+        let (model, context) = model(bench, root: .on)
+        model.scan()
+        await settle { model.total == 3 }
+        model.bar(Bench.speaker, true)
+        await settle { model.isFenced }
+        model.stop()
+        context.revoke()
+        #expect(!model.isFenced && bench.openLines == 0 && context.isClear)
+        // The chip in the header lets everybody in at once.
+        let (again, _) = self.model(bench, root: .on)
+        again.scan()
+        await settle { again.total == 3 }
+        again.bar(Bench.speaker, true)
+        await settle { again.isFenced }
+        again.states.first?.end()
+        await settle { !again.isFenced }
+        #expect(again.barredCount == 0 && again.devices.allSatisfy { !$0.isBarred })
+    }
+
+    @Test func theScopePutsEveryDeviceWhereItsAnswerSaysItIs() {
+        // Ten times slower is one ring further out; what keeps silent sits on the rim.
+        let one = ScopeView.distance(for: 0.001), ten = ScopeView.distance(for: 0.01), hundred = ScopeView.distance(for: 0.1)
+        #expect(abs(one - 0.34) < 0.001 && abs(ten - 0.61) < 0.001 && abs(hundred - 0.88) < 0.001 && ScopeView.distance(for: nil) == 1)
+        // Never on top of this Mac in the middle, never beyond the last ring.
+        #expect(ScopeView.distance(for: 0) == 0.17 && ScopeView.distance(for: 0.00001) == 0.17 && ScopeView.distance(for: 30) == 0.9)
+        // The router at twelve o'clock, the rest clockwise in their order; this Mac is the middle and has no place.
+        let places = ScopeView.places(for: [Bench.router, Bench.mac, Bench.speaker, Bench.guest])
+        #expect(places.map(\.device.ip) == ["10.0.0.1", "10.0.0.56", "10.0.0.9"] && places.map(\.turn) == [0, 1.0 / 3, 2.0 / 3])
+        #expect(ScopeView.places(for: [Bench.mac]).isEmpty)
+        // The dots shrink as the network fills up.
+        #expect(ScopeView.dot(for: 5) == 26 && ScopeView.dot(for: 20) == 22 && ScopeView.dot(for: 30) == 17 && ScopeView.dot(for: 120) == 12)
+        // A ring's word stands where no dot sits on it, and is left out where there is no such place.
+        let crowd = (0..<8).map { (turn: Double($0) / 8, distance: 0.34) }
+        let turn = ScopeView.labelTurn(onRing: 0.34, among: crowd, reach: 100, clearance: 10)
+        #expect(turn.map { abs(($0 * 8).rounded() - $0 * 8) > 0.3 } == true, "between two dots, not on one")
+        #expect(ScopeView.labelTurn(onRing: 0.34, among: (0..<72).map { (turn: Double($0) / 72, distance: 0.34) }, reach: 100, clearance: 12) == nil)
+        #expect(ScopeView.labelTurn(onRing: 0.61, among: [], reach: 100, clearance: 12) == 0)
     }
 
     @Test func theConnectionIsMeasuredWithADialThatFollowsTheLine() async throws {

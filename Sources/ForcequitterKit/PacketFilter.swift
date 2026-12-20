@@ -24,14 +24,20 @@ public struct PacketFilter: Sendable {
     private let run: Runner
     private let base: @Sendable () -> String
     private let token: URL
+    private let yields: Bool
 
     /// - Parameters:
+    ///   - yieldsToOthers: Leaves the filter alone while another program has rules of its own
+    ///     in it. Hooking a set in means loading the main rules anew, and that would wipe what
+    ///     a VPN or a firewall put there while it runs. A convenience gives way to that; a
+    ///     lockdown does not.
     ///   - base: The rules macOS loads at boot, to which the sets are added.
     ///   - directory: Where the reference to the enabled filter is kept until the set goes.
-    public init(_ anchor: Anchor, run: @escaping Runner = PacketFilter.system,
+    public init(_ anchor: Anchor, yieldsToOthers: Bool = false, run: @escaping Runner = PacketFilter.system,
                 base: @escaping @Sendable () -> String = { (try? String(contentsOfFile: "/etc/pf.conf", encoding: .utf8)) ?? "" },
                 directory: URL = URL(fileURLWithPath: "/var/run")) {
         self.anchor = anchor
+        yields = yieldsToOthers
         self.run = run
         self.base = base
         token = directory.appending(path: "\(Identity.helper).pf-token" + (anchor == .lockdown ? "" : "-" + anchor.rawValue))
@@ -50,6 +56,7 @@ public struct PacketFilter: Sendable {
     /// Puts rules into this set, hooks the set in and makes sure the filter runs. Each step is
     /// undone if a later one fails: never half of it. Loading again replaces what was there.
     public func load(_ rules: String) -> Bool {
+        guard !(yields && hasForeignRules) else { return false }
         guard run(Self.pfctl, ["-a", anchor.name, "-f", "-"], rules).status == 0, hook() else {
             clear()
             return false
@@ -69,10 +76,42 @@ public struct PacketFilter: Sendable {
     /// Empties this set and unhooks it. The filter is only switched off again if it was this set
     /// that switched it on and no other set still wants it.
     public func clear() {
+        // Nothing of this set is there: the filter is not touched at all.
+        guard reference != nil || !rules.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         _ = run(Self.pfctl, ["-a", anchor.name, "-F", "all"], nil)
-        _ = hook()
+        // Rules another program loaded in the meantime are theirs: the main rules stay as they are.
+        if !(yields && hasForeignRules) { _ = hook() }
         if let reference { _ = run(Self.pfctl, ["-X", reference], nil) }
         try? FileManager.default.removeItem(at: token)
+    }
+
+    /// Whether another program has loaded rules of its own into the filter while it runs: the
+    /// filter lists main rules that neither the system's file nor Forcequitter explains.
+    public var hasForeignRules: Bool {
+        let file = base()
+        // A file somebody wrote rules into is theirs to keep in step; there is nothing to compare with.
+        guard !Self.hasRulesOfItsOwn(file) else { return false }
+        let ours = Anchor.allCases.map { "\"\($0.name)\"" }
+        for kind in ["rules", "nat"] {
+            let listed = run(Self.pfctl, ["-s", kind], nil)
+            guard listed.status == 0 else { continue }
+            for line in listed.output.split(separator: "\n") {
+                let words = line.split(separator: " ")
+                // What pfctl says about itself on the side is no rule.
+                guard let first = words.first, !line.contains("ALTQ") else { continue }
+                if first.hasSuffix("anchor"), words.count > 1, file.contains(words[1]) || ours.contains(String(words[1])) { continue }
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Whether rules of the system hold more than the hooks macOS ships with.
+    static func hasRulesOfItsOwn(_ file: String) -> Bool {
+        file.split(separator: "\n").contains { line in
+            let text = line.trimmingCharacters(in: .whitespaces)
+            return !text.isEmpty && !text.hasPrefix("#") && !["scrub-anchor ", "nat-anchor ", "rdr-anchor ", "dummynet-anchor ", "anchor ", "load anchor "].contains { text.hasPrefix($0) }
+        }
     }
 
     private var reference: String? {

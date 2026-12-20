@@ -11,20 +11,26 @@ import TelemetryCore
 public final class RadarModel {
     /// What the module shows.
     enum Area: String, CaseIterable {
-        /// The devices: what each is and what it is called.
+        /// The devices on this network.
         case devices
-        /// The devices with addresses and makers as well.
-        case details
         /// How fast the connection to the internet is.
         case speed
 
-        var title: String {
-            switch self {
-            case .devices: "Devices"
-            case .details: "Details"
-            case .speed: "Speed"
-            }
-        }
+        var title: String { self == .devices ? "Devices" : "Speed" }
+    }
+
+    /// How the devices are shown; kept between launches.
+    struct Settings: Codable, Equatable, Sendable {
+        /// Addresses, makers and answer times with every device.
+        var showsDetails = false
+    }
+
+    /// A few questions in a row to one device, to see how steadily it answers.
+    struct Pinging: Equatable, Sendable {
+        var device: Device.ID
+        /// The answers so far, in seconds; nil for a question that stayed unanswered.
+        var answers: [TimeInterval?] = []
+        var isRunning = true
     }
 
     /// Where a measurement of the connection stands.
@@ -60,6 +66,17 @@ public final class RadarModel {
         /// Bytes since boot through the real network interfaces.
         var traffic: @Sendable () -> (received: UInt64, sent: UInt64) = { NetworkMeter.totals() }
         var canMeasure = SpeedTest.isAvailable
+        /// Asks one device a few times how long it takes to answer and hands over each answer as it comes.
+        var ping: @Sendable (String, @escaping @Sendable (TimeInterval?) -> Void) async -> Void = { address, report in
+            await background { Echo.series(to: address, report: report) }
+        }
+        /// What a device offers, from a closer look at it.
+        var services: @Sendable (String) async -> [Service] = { address in await background { Services.offered(by: address) } }
+        var open: @MainActor @Sendable (URL) -> Void = { NSWorkspace.shared.open($0) }
+        /// The helper's tables of neighbours, by both kinds of address. Nil without root access.
+        var tables: @Sendable () async -> RadarReply? = { await HelperLine.ask(RadarCall.neighbors) }
+        /// Opens the line the fence is held over.
+        var connect: @Sendable (_ onLoss: @escaping @Sendable () -> Void) -> HelperLine<RadarCall>? = { HelperLine.open(onLoss: $0) }
     }
 
     /// What the last look came back with; nil before the first one.
@@ -67,6 +84,18 @@ public final class RadarModel {
     private(set) var isLooking = false
     var area = Area.devices
     var search = ""
+    /// The device that is picked on the scope or in the list.
+    private(set) var selected: Device.ID?
+    private(set) var settings = Settings()
+    private(set) var pinging: Pinging?
+    /// What a closer look found, by device. Kept until the next look at the network.
+    private(set) var services: [Device.ID: [Service]] = [:]
+    private(set) var lookingCloser: Set<Device.ID> = []
+    /// The device whose name is being typed into the text field at the bottom, and what is typed so far.
+    private(set) var renaming: Device.ID?
+    var draft = ""
+    /// Whether the fence around the shut-out devices stands right now.
+    private(set) var isFenced = false
     private(set) var phase = Phase.idle
     /// The last measurement, and the ones before it.
     private(set) var speed: SpeedResult?
@@ -85,6 +114,13 @@ public final class RadarModel {
     @ObservationIgnored private var cancelMeasuring: (@Sendable () -> Void)?
     @ObservationIgnored private var follow: Hold?
     @ObservationIgnored private var counted: (received: UInt64, sent: UInt64, at: TimeInterval)?
+    @ObservationIgnored private let preferences: Store<Settings>
+    @ObservationIgnored private var line: HelperLine<RadarCall>?
+    @ObservationIgnored private var watch: Hold?
+    /// What the fence stands around right now, so that it is only rebuilt when that changes.
+    @ObservationIgnored private var fenced: Set<Barred> = []
+    /// How often the addresses of shut-out devices are looked up again while the fence stands.
+    private static let vigilance: TimeInterval = 30
     /// A look is good for this long before opening the module takes another one.
     private static let freshness: TimeInterval = 300
 
@@ -101,7 +137,9 @@ public final class RadarModel {
         self.isLive = isLive
         store = Store(file: context.directory.appending(path: "radar.json"))
         speeds = Store(file: context.directory.appending(path: "speed.json"))
+        preferences = Store(file: context.directory.appending(path: "radar-view.json"))
         if isLive {
+            settings = preferences.load() ?? Settings()
             known = store.load() ?? Acquaintances()
             history = speeds.load() ?? SpeedHistory()
             speed = history.results.last
@@ -113,7 +151,11 @@ public final class RadarModel {
 
     // MARK: Lifecycle
 
-    public func start() {}
+    /// Devices that were shut out stay shut out: the fence goes up again as soon as the module
+    /// runs, without looking at the network.
+    public func start() {
+        if hasBarred { Task { [weak self] in await self?.fence() } }
+    }
 
     /// Looks when the module comes on screen, unless it has looked a moment ago. Nothing runs
     /// while it is out of sight: the network is only ever asked when the user is here to see it.
@@ -127,6 +169,10 @@ public final class RadarModel {
 
     public func stop() {
         cancelMeasuring?()
+        // Switched off, the module holds nothing: the fence comes down with the line.
+        line?.close()
+        line = nil
+        isFenced = false
     }
 
     // MARK: Speed
@@ -188,7 +234,7 @@ public final class RadarModel {
         let needle = search.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return devices }
         return devices.filter { device in
-            [device.title, device.kind.title, device.ip, device.mac, device.vendor ?? "", device.announcement ?? ""]
+            [device.title, device.name ?? "", device.kind.title, device.ip, device.mac, device.vendor ?? "", device.announcement ?? ""]
                 .contains { $0.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }
     }
@@ -209,19 +255,233 @@ public final class RadarModel {
 
     private func take(_ look: Look) {
         isLooking = false
-        guard case .devices(let devices) = look else { return self.look = look }
-        self.look = .devices(known.meet(devices, at: world.now()))
+        guard case .devices(let devices) = look else {
+            selected = nil
+            return self.look = look
+        }
+        let met = known.meet(devices, at: world.now())
+        self.look = .devices(met)
         if isLive { try? store.save(known) }
+        // What a closer look found belongs to the look before; a device that left is not picked any more.
+        services = services.filter { id, _ in met.contains { $0.id == id } }
+        if let selected, !met.contains(where: { $0.id == selected }) { self.selected = nil }
+        if hasBarred { Task { [weak self] in await self?.fence() } }
+    }
+
+    // MARK: One device
+
+    var selection: Device? {
+        guard case .devices(let devices) = look, let selected else { return nil }
+        return devices.first { $0.id == selected }
+    }
+
+    /// Picks a device, or lets go of the one that is picked.
+    func select(_ id: Device.ID?) {
+        selected = selected == id ? nil : id
+        stopRenaming()
+        if pinging?.device != selected, pinging?.isRunning == false { pinging = nil }
+    }
+
+    func setDetails(_ isOn: Bool) {
+        settings.showsDetails = isOn
+        if isLive { try? preferences.save(settings) }
+    }
+
+    /// Asks a device five times in a row how long it takes to answer.
+    func ping(_ device: Device) {
+        guard pinging?.isRunning != true, device.kind != .thisMac else { return }
+        pinging = Pinging(device: device.id)
+        Task { [weak self, world] in
+            await world.ping(device.ip) { answer in
+                Task { @MainActor in
+                    guard self?.pinging?.device == device.id else { return }
+                    self?.pinging?.answers.append(answer)
+                }
+            }
+            // The answers come over as they are measured; the last word comes after them.
+            await MainActor.run { self?.finishPing(of: device) }
+        }
+    }
+
+    private func finishPing(of device: Device) {
+        guard pinging?.device == device.id else { return }
+        pinging?.isRunning = false
+        let answers = (pinging?.answers ?? []).compactMap { $0 }
+        guard let quickest = answers.min(), let slowest = answers.max() else {
+            return show(Headline(title: "\(device.title) keeps silent.", detail: "It is there, and does not answer that question. Phones do that on purpose."))
+        }
+        let lost = (pinging?.answers.count ?? 0) - answers.count
+        show(Headline(title: "\(device.title) answers in \(Latency.text(quickest)).",
+                      detail: (answers.count > 1 ? "Between \(Latency.text(quickest)) and \(Latency.text(slowest))" : "One answer") + (lost > 0 ? ", \(lost) of \(answers.count + lost) lost." : ", none lost.")))
+    }
+
+    /// Looks at what one device offers.
+    func lookCloser(at device: Device) {
+        guard !lookingCloser.contains(device.id) else { return }
+        lookingCloser.insert(device.id)
+        Task { [weak self, world] in
+            let found = await world.services(device.ip)
+            self?.lookingCloser.remove(device.id)
+            self?.services[device.id] = found
+            self?.show(found.isEmpty
+                ? Headline(title: "\(device.title) keeps every door shut.", detail: "None of the usual services answers.")
+                : Headline(title: "\(device.title) offers \(found.count == 1 ? "one thing" : "\(found.count) things").", detail: found.prefix(3).map(\.title).joined(separator: " · ")))
+        }
+    }
+
+    func open(_ service: Service, on device: Device) {
+        if let address = service.address(on: device.ip) { world.open(address) }
+    }
+
+    /// The text field at the bottom takes the name; Return keeps it, Escape leaves it as it was.
+    func startRenaming(_ device: Device) {
+        renaming = device.id
+        draft = device.label ?? ""
+        // The headline asks for the name now; whatever it was saying before has been read.
+        noticeEnd?.release()
+        notice = nil
+    }
+
+    func stopRenaming() {
+        renaming = nil
+        draft = ""
+    }
+
+    /// Gives the device a name of the user's own; an empty one takes it away again.
+    func keepName() {
+        guard let device = selection, renaming == device.id else { return stopRenaming() }
+        known.name(device.mac, draft)
+        stopRenaming()
+        remark()
+    }
+
+    /// Gives a device a name without going through the text field.
+    func name(_ device: Device, _ label: String) {
+        known.name(device.mac, label)
+        remark()
+    }
+
+    #if DEBUG
+    /// Puts answers and findings in place for a picture of them.
+    func show(pinging: Pinging, services: [Device.ID: [Service]]) {
+        self.pinging = pinging
+        self.services = services
+    }
+    #endif
+
+    // MARK: Shutting devices out
+
+    private var hasBarred: Bool { !(known.barred ?? []).isEmpty }
+
+    /// How many devices the user shut out, whether or not they are here right now.
+    var barredCount: Int { known.barred?.count ?? 0 }
+
+    /// Shuts a device out of this Mac, or lets it in again.
+    func bar(_ device: Device, _ isBarred: Bool) {
+        guard device.canBeBarred else { return }
+        known.bar(device.mac, isBarred)
+        remark()
+        Task { [weak self] in
+            await self?.fence()
+            self?.say(device, isBarred: isBarred)
+        }
+    }
+
+    /// Lets every device in again.
+    func letAllIn() {
+        known.barred = nil
+        remark()
+        Task { [weak self] in await self?.fence() }
+    }
+
+    private func say(_ device: Device, isBarred: Bool) {
+        guard isBarred else { return show(Headline(title: "\(device.title) is let in again.", detail: "It can reach this Mac as before.")) }
+        if isFenced {
+            show(Headline(title: "\(device.title) is shut out.", detail: "It can start nothing with this Mac. On the network itself it goes on as before."))
+        } else if context.host.root != .on {
+            show(Headline(title: "Shutting a device out takes root access.", detail: "Unlock it at the top right. \(device.title) is shut out from then on.", isAlert: true))
+        } else {
+            show(Headline(title: "\(device.title) could not be shut out.", detail: "The packet filter of macOS did not take the rule, or another program has rules of its own in it.", isAlert: true))
+        }
+    }
+
+    /// What is known about the devices changed: the list shows it at once.
+    private func remark() {
+        if isLive { try? store.save(known) }
+        guard case .devices(let devices) = look else { return }
+        look = .devices(known.meet(devices, at: world.now()))
+    }
+
+    /// Stands the fence around every address of every device that is shut out, or takes it down.
+    /// The addresses come from the helper's own tables, by hardware address: a device is its
+    /// hardware, whatever addresses it has today.
+    private func fence() async {
+        let barred = Set(known.barred ?? [])
+        guard !barred.isEmpty else { return lift() }
+        // Looked up again while the fence stands: a device that comes back under another
+        // address is shut out again within half a minute.
+        if watch == nil {
+            watch = context.sample(every: Self.vigilance, "Keeps \(barred.count == 1 ? "a device" : "\(barred.count) devices") shut out", always: true) { [weak self] in
+                Task { await self?.fence() }
+            }
+        }
+        guard context.host.root == .on, let tables = await world.tables() else { return isFenced = false }
+        let entries = Set((tables.neighbors + tables.others).filter { barred.contains($0.mac) && !$0.isOwn }.map { Barred(address: $0.ip, interface: $0.interface) })
+        // None of them is here right now: nothing to stand a fence around, and nothing gets in.
+        guard !entries.isEmpty else { return drop() }
+        guard entries != fenced || !isFenced else { return }
+        if line == nil {
+            line = world.connect { [weak self] in Task { @MainActor in self?.lost() } }
+        }
+        let answer = await line?.send(.fence(entries.sorted { ($0.interface, $0.address) < ($1.interface, $1.address) }.prefix(Fence.limit).map { $0 }))
+        isFenced = answer?.isFenced == true
+        fenced = isFenced ? entries : []
+        if !isFenced { drop() }
+    }
+
+    /// Nobody is shut out any more: no fence, no line, no clock.
+    private func lift() {
+        watch?.release()
+        watch = nil
+        drop()
+    }
+
+    private func drop() {
+        line?.close()
+        line = nil
+        isFenced = false
+        fenced = []
+    }
+
+    /// The helper took the fence down, or is gone.
+    private func lost() {
+        guard line != nil else { return }
+        line = nil
+        isFenced = false
+        fenced = []
+        if hasBarred { show(Headline(title: "The fence is down.", detail: "Root access went away. Shut-out devices can reach this Mac until it is back.", isAlert: true)) }
+    }
+
+    private func show(_ headline: Headline) {
+        notice = headline
+        noticeEnd?.release()
+        noticeEnd = context.after(headline.isAlert ? 8 : 5) { [weak self] in self?.notice = nil }
     }
 
     func copy(_ text: String, as what: String) {
         world.copy(text)
-        notice = Headline(title: "\(what) copied.", detail: text)
-        noticeEnd?.release()
-        noticeEnd = context.after(4) { [weak self] in self?.notice = nil }
+        show(Headline(title: "\(what) copied.", detail: text))
     }
 
     func openSettings() {
         world.openSettings()
+    }
+}
+
+/// An answer time, the way it is said: "0.4 ms", "3.2 ms", "48 ms".
+enum Latency {
+    static func text(_ seconds: TimeInterval) -> String {
+        let milliseconds = seconds * 1000
+        return milliseconds < 10 ? String(format: "%.1f ms", milliseconds) : "\(Int(milliseconds.rounded())) ms"
     }
 }

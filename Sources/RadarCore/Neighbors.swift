@@ -38,14 +38,19 @@ public enum Neighbors {
 
     /// Reads the table straight from the kernel, the way `arp` itself does.
     public static func table() -> [Neighbor] {
-        var name: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO]
+        entries(in: read(AF_INET))
+    }
+
+    /// The kernel's answer for one kind of address, unread.
+    private static func read(_ family: Int32) -> [UInt8] {
+        var name: [Int32] = [CTL_NET, PF_ROUTE, 0, family, NET_RT_FLAGS, RTF_LLINFO]
         var size = 0
         guard sysctl(&name, 6, nil, &size, nil, 0) == 0, size > 0 else { return [] }
         // The table can grow between asking for its size and reading it.
         var bytes = [UInt8](repeating: 0, count: size + 4096)
         size = bytes.count
         guard sysctl(&name, 6, &bytes, &size, nil, 0) == 0 else { return [] }
-        return entries(in: Array(bytes.prefix(size)))
+        return Array(bytes.prefix(size))
     }
 
     /// Walks the kernel's answer: one message per neighbour, each a header followed by the
@@ -58,19 +63,33 @@ public enum Neighbors {
             let length = Int(message.rtm_msglen)
             guard length >= header, offset + length <= bytes.count else { break }
             defer { offset += length }
-            // The address: its own length first, then family, port and the four bytes that count.
+            // The address: its own length first, then family, port and the bytes that count: four
+            // for the old kind of address, sixteen for the newer one.
             let address = offset + header
-            guard address + 8 <= offset + length, bytes[address + 1] == UInt8(AF_INET) else { continue }
-            let addressLength = Int(bytes[address])
+            guard address + 8 <= offset + length else { continue }
+            let family = Int32(bytes[address + 1]), addressLength = Int(bytes[address])
+            guard family == AF_INET || (family == AF_INET6 && address + 24 <= offset + length) else { continue }
             // Addresses are padded to four bytes.
             let link = address + (addressLength > 0 ? 1 + ((addressLength - 1) | 3) : 4)
             guard link + 8 <= offset + length, bytes[link + 1] == UInt8(AF_LINK) else { continue }
             let nameLength = Int(bytes[link + 5]), hardwareLength = Int(bytes[link + 6]), start = link + 8 + nameLength
             guard hardwareLength == 6, start + 6 <= offset + length else { continue }
-            let ip = bytes[(address + 4)..<(address + 8)].map(String.init).joined(separator: ".")
             let hardware = bytes[start..<(start + 6)]
+            let ip: String
+            if family == AF_INET {
+                ip = bytes[(address + 4)..<(address + 8)].map(String.init).joined(separator: ".")
+                guard isHost(ip) else { continue }
+            } else {
+                var six = Array(bytes[(address + 8)..<(address + 24)])
+                // For an address on the link the kernel notes the interface inside the address
+                // itself. That is its own bookkeeping and no part of the address.
+                if six[0] == 0xFE, six[1] & 0xC0 == 0x80 { (six[2], six[3]) = (0, 0) }
+                var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+                guard six[0] != 0xFF, inet_ntop(AF_INET6, six, &text, socklen_t(text.count)) != nil else { continue }
+                ip = String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            }
             // Addresses that stand for many devices at once are no device.
-            guard isHost(ip), let first = hardware.first, first & 1 == 0 else { continue }
+            guard let first = hardware.first, first & 1 == 0 else { continue }
             var interface = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
             let index = UInt32(bytes[link + 2]) | UInt32(bytes[link + 3]) << 8
             guard if_indextoname(index, &interface) != nil else { continue }
@@ -98,10 +117,12 @@ public enum Neighbors {
         }
     }
 
-    /// The neighbours by their newer kind of address, as the tool macOS ships for it lists them.
-    /// A device has such addresses next to its old one, and can be reached by either.
+    /// The neighbours by their newer kind of address. A device has such addresses next to its
+    /// old one, and can be reached by either. Read from the kernel, and where that says
+    /// nothing, from the tool macOS ships for it.
     public static func others() -> [Neighbor] {
-        parseOthers(Tool.run("/usr/sbin/ndp", ["-an"]) ?? "")
+        let own = entries(in: read(AF_INET6))
+        return own.isEmpty ? parseOthers(Tool.run("/usr/sbin/ndp", ["-an"]) ?? "") : own
     }
 
     /// Reads the lines of `ndp -an`: "fe80::1%en0  44:df:65:1:2:3  en0 23h59m58s S R".

@@ -36,6 +36,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(EXIT_SUCCESS)
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-fence") {
+            let report = checkFence()
+            if CommandLine.arguments.indices.contains(flag + 1) {
+                try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
+            } else {
+                print(report)
+            }
+            exit(EXIT_SUCCESS)
+        }
         if CommandLine.arguments.contains("--check-displays") {
             print(checkDisplays())
             exit(EXIT_SUCCESS)
@@ -78,6 +87,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         registry?.shutDown()
+    }
+
+    /// Shuts one device of this network out of this Mac for a moment and lets it in again:
+    /// `Forcequitter --check-fence`. Says what the helper did at each step and whether this Mac
+    /// still reaches the device meanwhile. No addresses, only what kind of step it was.
+    private func checkFence() -> String {
+        guard let session = RootAccess.Session(onLoss: {}) else { return "This build has no team signature, so it cannot reach the helper." }
+        defer { session.close() }
+        guard let link = Link.current(), case .success(let tables) = session.send(RadarCall.neighbors) else {
+            return "No network, or the helper did not answer. Root access is \(RootAccess.state)."
+        }
+        var lines = ["The helper reads \(tables.neighbors.count) neighbours by their old kind of address and \(tables.others.count) by the newer one."]
+        // Asking for no fence where none stands changes nothing, and says how the filter stands.
+        let before = (try? session.send(RadarCall.fence([])).get())?.filterRuns
+        lines.append(before == true ? "Before: the filter of macOS is running already, for something else." : "Before: the filter of macOS is off.")
+        let others = tables.neighbors.filter { $0.interface == link.interface && !$0.isOwn && $0.ip != link.address && $0.ip != link.gateway }
+        let times = Echo.times(to: others.map(\.ip))
+        // One that answers, so that it can be seen whether this Mac still reaches it.
+        guard let device = others.first(where: { times[$0.ip] != nil }) ?? others.first else { return (lines + ["No other device to try it on."]).joined(separator: "\n") }
+        let addresses = (tables.neighbors + tables.others).filter { $0.mac == device.mac }.map { Barred(address: $0.ip, interface: $0.interface) }
+        lines.append("Trying it on a device with \(addresses.count) address\(addresses.count == 1 ? "" : "es"), which \(times[device.ip] == nil ? "keeps silent" : "answers this Mac").")
+        guard case .success(let up) = session.send(RadarCall.fence(addresses)) else { return (lines + ["The helper did not answer the request."]).joined(separator: "\n") }
+        lines.append(up.isFenced ? "The fence is up: the filter took the rules and is running." : "The fence did not go up (did work: \(up.didWork)).")
+        if up.isFenced, times[device.ip] != nil {
+            lines.append(Echo.times(to: [device.ip])[device.ip] == nil ? "This Mac no longer gets an answer from it, which it should." : "This Mac still gets an answer from it, as it should.")
+        }
+        if case .success(let down) = session.send(RadarCall.fence([])) {
+            lines.append(down.isFenced ? "The fence did not come down." : "The fence is down again.")
+            lines.append(down.filterRuns == before ? "The filter of macOS is \(before == true ? "running" : "off") again, as it was." : "The filter of macOS is not as it was before.")
+        }
+        if times[device.ip] != nil { lines.append(Echo.times(to: [device.ip])[device.ip] == nil ? "After that the device keeps silent." : "After that the device answers as before.") }
+        return lines.joined(separator: "\n")
     }
 
     /// The connected displays, how each one is reached and where its settings stand:

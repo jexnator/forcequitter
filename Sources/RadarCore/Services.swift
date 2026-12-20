@@ -11,13 +11,13 @@ public struct Service: Equatable, Hashable, Sendable {
 
     /// The doors worth knocking on: a handful that tell what a device is and what can be done with it.
     public static let known: [Service] = [
-        Service(port: 80, title: "Web page", scheme: "http"), Service(port: 443, title: "Web page, encrypted", scheme: "https"),
+        Service(port: 80, title: "Web page", scheme: "http"), Service(port: 443, title: "Secure web page", scheme: "https"),
         Service(port: 22, title: "Remote login", scheme: "ssh"), Service(port: 445, title: "File sharing", scheme: "smb"),
         Service(port: 548, title: "File sharing (older Macs)", scheme: "afp"), Service(port: 5900, title: "Screen sharing", scheme: "vnc"),
         Service(port: 3389, title: "Remote desktop (Windows)", scheme: nil), Service(port: 631, title: "Printing", scheme: nil),
         Service(port: 9100, title: "Printing, direct", scheme: nil), Service(port: 7000, title: "AirPlay", scheme: nil),
         Service(port: 554, title: "Video stream", scheme: nil), Service(port: 1883, title: "Smart home messages", scheme: nil),
-        Service(port: 8080, title: "Web page, second door", scheme: "http"), Service(port: 53, title: "Name lookups", scheme: nil),
+        Service(port: 8080, title: "Second web page", scheme: "http"), Service(port: 53, title: "Name lookups", scheme: nil),
         Service(port: 62078, title: "iPhone sync", scheme: nil),
     ]
 
