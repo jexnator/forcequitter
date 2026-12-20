@@ -22,6 +22,8 @@ enum Helper {
 
         var router = Router()
         router.serve(ProcessesCall.self) { $0.perform() }
+        let served = router.namespaces + [Hello.namespace]
+        router.serve(Hello.self) { _ in Hello.Reply(version: Wire.version, user: getuid(), namespaces: served) }
         let routes = router
 
         let idle = DispatchSource.makeTimerSource(queue: queue)

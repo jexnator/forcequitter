@@ -7,6 +7,24 @@ import Observation
 @MainActor
 @Observable
 final class ShellModel {
+    /// What a `forcequitter://` link asks for: `show`, `show/<module>`, `modules`, `palette`, `hide`.
+    /// Links only ever lead somewhere. Nothing a link can name ends a program or changes a
+    /// setting, because any web page can open one.
+    enum Link: Equatable {
+        case show(ModuleID?), modules, palette, hide
+
+        init?(_ url: URL) {
+            guard url.scheme == "forcequitter" else { return nil }
+            switch url.host() {
+            case "show": self = .show(url.pathComponents.dropFirst().first.map(ModuleID.init(rawValue:)))
+            case "modules": self = .modules
+            case "palette": self = .palette
+            case "hide": self = .hide
+            default: return nil
+            }
+        }
+    }
+
     /// What lies over the module on screen.
     enum Overlay {
         /// The list of modules with their switches, and the app's own settings.

@@ -33,6 +33,17 @@ private struct Echo: HelperCall {
         #expect(try result.get() == "KILL SWITCH")
     }
 
+    @Test func theHelperSaysWhoItIsAndWhatItServes() throws {
+        var router = router
+        let served = router.namespaces + [Hello.namespace]
+        router.serve(Hello.self) { _ in Hello.Reply(version: Wire.version, user: 0, namespaces: served) }
+        let message = xpc_dictionary_create_empty(), reply = xpc_dictionary_create_empty()
+        #expect(Wire.pack(Hello(), into: message))
+        #expect(Wire.answer(message, into: reply, using: router) == nil)
+        let helper = try Wire.unpack(Hello.self, from: reply).get()
+        #expect(helper.version == 2 && helper.user == 0 && helper.namespaces == ["echo", "helper"])
+    }
+
     @Test func aHandlerCanRefuse() {
         let (reported, result) = roundTrip(Echo(text: ""))
         #expect(reported == .refused)

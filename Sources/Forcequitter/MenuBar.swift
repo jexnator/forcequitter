@@ -23,6 +23,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         shell.host.onFlash = { [weak self] in self?.flash() }
         shell.host.onReveal = { [weak self] in self?.open() }
         shell.close = { [weak self] in self?.close() }
+        // A panel that was opened by starting the app again made the app active. It has to go when
+        // the app stops being active, even if no other window takes the key status from it.
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
         guard let button = item.button else { return }
         button.image = Mark.statusImage(lit: false)
         button.toolTip = "Forcequitter"
@@ -113,6 +118,23 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         closedAt = Date()
         shell.panelDidClose()
         Icons.clear()
+    }
+
+    /// Goes where a `forcequitter://` link points.
+    func follow(_ link: ShellModel.Link) {
+        switch link {
+        case .hide:
+            close()
+        case .show(let module):
+            open()
+            if let module { shell.open(module) }
+        case .modules:
+            open()
+            if shell.overlay != .modules { shell.toggleModules() }
+        case .palette:
+            open()
+            if shell.overlay != .palette { shell.togglePalette() }
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {

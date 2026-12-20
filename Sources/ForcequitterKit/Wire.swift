@@ -23,6 +23,27 @@ public enum Failure: String, Codable, Error, Sendable {
     case refused
 }
 
+/// Asks the helper who it is. A round trip that changes nothing, used to check that root access
+/// really works: `Forcequitter --check-helper`.
+public struct Hello: HelperCall {
+    public struct Reply: Codable, Sendable {
+        public let version: Int64
+        /// The user the helper runs as; 0 is root.
+        public let user: UInt32
+        public let namespaces: [String]
+
+        public init(version: Int64, user: UInt32, namespaces: [String]) {
+            self.version = version
+            self.user = user
+            self.namespaces = namespaces
+        }
+    }
+
+    public static let namespace = "helper"
+
+    public init() {}
+}
+
 /// Maps namespaces to the code that answers them. Built once when the helper starts.
 public struct Router: Sendable {
     private var routes: [String: @Sendable (Data) -> Result<Data, Failure>] = [:]
@@ -37,6 +58,9 @@ public struct Router: Sendable {
             return (try? JSONEncoder().encode(reply)).map(Result.success) ?? .failure(.malformed)
         }
     }
+
+    /// What this router answers, in alphabetical order.
+    public var namespaces: [String] { routes.keys.sorted() }
 
     func route(_ namespace: String, _ body: Data) -> Result<Data, Failure> {
         routes[namespace]?(body) ?? .failure(.unsupported)

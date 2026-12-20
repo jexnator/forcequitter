@@ -15,6 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ShellModel.reset(Roster.modules)
             return NSApp.terminate(nil)
         }
+        if CommandLine.arguments.contains("--check-helper") {
+            exit(checkHelper() ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
         // A second copy would fight the first one over the same processes.
         let twins = NSRunningApplication.runningApplications(withBundleIdentifier: Identity.app)
         guard twins.allSatisfy({ $0 == .current }) else { return NSApp.terminate(nil) }
@@ -30,6 +33,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Give macOS a moment to place the new status item, so the panel knows where to hang.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { menuBar.open() }
         }
+    }
+
+    /// One round trip through the real helper that changes nothing: `Forcequitter --check-helper`.
+    /// Says in a line whether root access works, and if not, at which end it fails.
+    private func checkHelper() -> Bool {
+        switch (RootAccess.state, RootAccess.send(Hello())) {
+        case (.unavailable, _):
+            print("This build has no team signature, so it cannot have root access.")
+        case (let state, .failure(let failure)):
+            print("Root access is \(state), and the helper did not answer: \(failure.rawValue).")
+        case (let state, .success(let helper)):
+            print("Root access is \(state). The helper answers as user \(helper.user), speaks version \(helper.version) and serves: "
+                + helper.namespaces.joined(separator: ", ") + ".")
+            return helper.user == 0
+        }
+        return false
+    }
+
+    /// `forcequitter://` links, for scripts and shortcuts.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        urls.compactMap(ShellModel.Link.init).forEach { menuBar?.follow($0) }
     }
 
     /// Opening the app again (Finder, Spotlight, `open -a`) brings up the panel.

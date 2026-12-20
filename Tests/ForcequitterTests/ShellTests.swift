@@ -171,6 +171,17 @@ struct ShellTests {
         #expect(shell.overlay == nil)
     }
 
+    @Test func linksLeadSomewhereAndNeverDoAnything() throws {
+        func link(_ text: String) -> ShellModel.Link? { URL(string: text).flatMap(ShellModel.Link.init) }
+        #expect(link("forcequitter://show") == .show(nil))
+        #expect(link("forcequitter://show/displays") == .show("displays"))
+        #expect(link("forcequitter://modules") == .modules && link("forcequitter://palette") == .palette && link("forcequitter://hide") == .hide)
+        // Nothing but places: there is no link that quits, blocks or switches anything.
+        for text in ["forcequitter://quit", "forcequitter://run/shell.quit", "forcequitter://block/Safari", "forcequitter://", "https://show", "forcequitter:show"] {
+            #expect(link(text) == nil, "\(text) must not be understood")
+        }
+    }
+
     @Test func theShellSpeaksUpAboutRootAccess() {
         let unsigned = Preview.shell([ProcessesPreview.scenes[0].manifest], root: .unavailable)
         unsigned.rootPressed()
