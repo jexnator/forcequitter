@@ -192,6 +192,8 @@ public enum Radar {
         public var names: @Sendable ([String]) -> [String: String] = { Probes.names(of: $0) }
         public var announcements: @Sendable () -> [String: String] = { Probes.announcements() }
         public var vendors: @Sendable ([String]) -> [String: String] = { Vendors.lookup($0) }
+        /// Makes macOS put its question about the local network to the user.
+        public var ask: @Sendable (String) -> Void = { Probes.ask($0) }
 
         public init() {}
     }
@@ -205,8 +207,13 @@ public enum Radar {
         let announcements = world.announcements()
         world.wait(0.4)
         let table = world.neighbors()
-        // A Mac that is on a network always finds at least itself in the table.
-        guard !table.isEmpty else { return .blocked }
+        // A Mac that is on a network always finds at least itself in the table. An empty one
+        // means macOS has not let the app look; asking through the system's own networking
+        // layer is what brings its question up.
+        guard !table.isEmpty else {
+            world.ask(link.gateway ?? link.hosts.first ?? link.address)
+            return .blocked
+        }
         let neighbors = table.filter { $0.interface == link.interface }
         let names = world.names(neighbors.map(\.ip))
         let vendors = world.vendors(neighbors.filter { !$0.hasPrivateAddress }.map(\.mac))

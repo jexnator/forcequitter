@@ -39,8 +39,10 @@ private final class Studio: Shooting, @unchecked Sendable {
 private final class Bench {
     let studio = Studio()
     let folder = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
-    var choice: Target? = .area(CGRect(x: 10, y: 20, width: 300, height: 200), on: 1)
-    var picks: [(Picker.Mode, [WindowInfo])] = []
+    var displays = [DisplayChoice(id: 1, name: "Built-in"), DisplayChoice(id: 2, name: "Wide")]
+    /// What the user does on the stage, given what they captured.
+    var decision: (Shot) -> Stage.Outcome? = { .save($0) }
+    var stages: [(frozen: [CGDirectDisplayID], start: Stage.Start, windows: [CGWindowID], isQuick: Bool)] = []
     var lines = ["First line", "Second line"]
     var images: [Data] = []
     var texts: [String] = []
@@ -55,17 +57,21 @@ private final class Bench {
         var world = CaptureModel.World(shooter: studio)
         world.folder = folder
         world.now = { Date(timeIntervalSince1970: 1_797_768_612) }
-        world.pick = { mode, windows in
-            self.order.append("pick")
-            self.picks.append((mode, windows))
-            return self.choice
+        world.displays = { self.displays }
+        world.displayUnderPointer = { 2 }
+        world.stage = { frozen, start, windows, isQuick in
+            self.order.append("stage")
+            self.stages.append((frozen.map(\.display).sorted(), start, windows.map(\.id), isQuick))
+            return frozen.first.flatMap { self.decision($0.shot) }
         }
-        world.screenUnderPointer = { 42 }
+        world.edit = { url in
+            self.edited.append(url)
+            return self.decision(Shot(image: picture(), scale: 2))
+        }
         world.read = { _ in await MainActor.run { self.lines } }
         world.copyImage = { self.images.append($0) }
         world.copyText = { self.texts.append($0) }
         world.reveal = { self.revealed.append($0) }
-        world.edit = { url, _ in self.edited.append(url) }
         world.pin = { url, onClose in
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
             self.pinned.append(url)
@@ -79,30 +85,16 @@ private final class Bench {
 @MainActor
 @Suite(.serialized)
 struct CaptureModelTests {
-    private func model(_ bench: Bench) -> (CaptureModel, ModuleContext, ModuleHost) {
+    private func model(_ bench: Bench) -> (CaptureModel, ModuleContext) {
         let host = ModuleHost(root: .off)
         host.onDismiss = { bench.order.append("dismiss") }
         host.onFlash = { bench.order.append("flash") }
         let context = ModuleContext(host: host, directory: bench.folder, pulse: Pulse())
-        return (CaptureModel(context: context, world: bench.world), context, host)
+        return (CaptureModel(context: context, world: bench.world), context)
     }
 
     private func settle(_ condition: () -> Bool) async {
         for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
-    }
-
-    @Test func anAreaIsPickedCapturedSavedAndCopied() async {
-        let bench = Bench(), (model, context, _) = model(bench)
-        model.shoot(.area)
-        await settle { model.recent.count == 1 }
-        // The panel goes first, then the frame is drawn, then the result is announced.
-        #expect(bench.order == ["dismiss", "pick", "flash"])
-        #expect(bench.studio.targets == [.area(CGRect(x: 10, y: 20, width: 300, height: 200), on: 1)])
-        #expect(model.recent.map(\.url.lastPathComponent) == ["Capture 2026-12-20 at \(hour).10.12.png"] && model.recent[0].preview != nil)
-        #expect(bench.images.count == 1 && bench.images[0].starts(with: [0x89, 0x50, 0x4E, 0x47]))
-        // Nothing lingers once the capture is done.
-        #expect(!model.isBusy && context.isClear && model.states.isEmpty)
-        try? FileManager.default.removeItem(at: bench.folder)
     }
 
     /// The hour of the fixed moment in whatever time zone the tests run in.
@@ -110,48 +102,78 @@ struct CaptureModelTests {
         String(format: "%02d", Calendar.current.component(.hour, from: Date(timeIntervalSince1970: 1_797_768_612)))
     }
 
-    @Test func aWindowIsChosenFromTheOnesOnScreenAndAScreenNeedsNoChoice() async {
-        let bench = Bench(), (model, _, _) = model(bench)
-        bench.choice = .window(7)
-        model.shoot(.window)
+    @Test func everyDisplayIsFrozenFirstAndTheUserChoosesOnTheStage() async {
+        let bench = Bench(), (model, context) = model(bench)
+        model.shoot(.pick)
         await settle { model.recent.count == 1 }
-        #expect(bench.picks.count == 1 && bench.picks[0].0 == .window && bench.picks[0].1.map(\.id) == [7])
-        #expect(bench.studio.targets == [.window(7)])
-
-        model.shoot(.screen)
-        await settle { bench.studio.targets.count == 2 }
-        #expect(bench.studio.targets.last == .display(42) && bench.picks.count == 1)
+        // The panel goes first, then every display stands still, then the result is announced.
+        #expect(bench.order == ["dismiss", "stage", "flash"])
+        #expect(bench.studio.targets.count == 2 && bench.studio.targets.contains(.display(1)) && bench.studio.targets.contains(.display(2)))
+        #expect(bench.stages.count == 1 && bench.stages[0].frozen == [1, 2] && bench.stages[0].start == .pick && bench.stages[0].windows == [7] && !bench.stages[0].isQuick)
+        #expect(model.recent.map(\.url.lastPathComponent) == ["Capture 2026-12-20 at \(hour).10.12.png"] && model.recent[0].preview != nil)
+        // Saved is saved: the clipboard is left alone. Nothing lingers once it is done.
+        #expect(bench.images.isEmpty && !model.isBusy && context.isClear && model.states.isEmpty)
         try? FileManager.default.removeItem(at: bench.folder)
     }
 
-    @Test func backingOutOrARefusalLeavesNothingBehind() async {
-        let bench = Bench(), (model, _, _) = model(bench)
-        bench.choice = nil
-        model.shoot(.area)
-        await settle { !model.isBusy && bench.picks.count == 1 }
-        #expect(bench.studio.targets.isEmpty && model.notice == nil && bench.images.isEmpty)
-
-        bench.choice = .display(1)
-        bench.studio.handsOver = false
-        model.shoot(.area)
-        await settle { model.notice != nil }
-        #expect(model.headline.title == "macOS did not hand over the picture." && model.headline.isAlert && model.recent.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: bench.folder.path))
+    @Test func aDisplayCanBeTakenWholeByPointerOrByName() async {
+        let bench = Bench(), (model, _) = model(bench)
+        model.shoot(.screen)
+        await settle { bench.stages.count == 1 && !model.isBusy }
+        #expect(bench.stages[0].start == .display(2) && bench.stages[0].windows.isEmpty)
+        model.shoot(.display(1))
+        await settle { bench.stages.count == 2 && !model.isBusy }
+        #expect(bench.stages[1].start == .display(1))
+        // All displays at once: one file each, without a stage.
+        model.shoot(.everything)
+        await settle { model.recent.count == 4 }
+        #expect(bench.stages.count == 2 && model.recent.count == 4)
+        try? FileManager.default.removeItem(at: bench.folder)
     }
 
-    @Test func withoutPermissionMacOSIsAskedAndNothingElseHappens() {
-        let bench = Bench(), (model, _, _) = model(bench)
-        bench.studio.allowed = false
-        #expect(model.headline.title == "Capture needs your say.")
-        model.shoot(.area)
-        #expect(bench.studio.requests == 1 && bench.order.isEmpty && model.headline.title == "Capture needs Screen Recording.")
+    @Test func whatTheUserDecidesOnTheStageIsWhatHappens() async {
+        let bench = Bench(), (model, _) = model(bench)
+        bench.decision = { .copy($0) }
+        model.shoot(.pick)
+        await settle { !bench.images.isEmpty }
+        #expect(bench.images.count == 1 && bench.images[0].starts(with: [0x89, 0x50, 0x4E, 0x47]) && model.recent.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: bench.folder.path), "copying leaves no file behind")
+
+        bench.decision = { .pin($0) }
+        model.shoot(.pick)
+        await settle { model.pinned == 1 }
+        #expect(bench.pinned.count == 1 && model.states.map(\.title) == ["1 pin"])
+        model.unpinAll()
+
+        // Backing out leaves nothing behind.
+        bench.decision = { _ in nil }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: bench.folder.path).count) ?? 0
+        model.shoot(.pick)
+        await settle { bench.stages.count == 3 && !model.isBusy }
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: bench.folder.path).count) ?? 0 == files && model.notice == nil)
+        try? FileManager.default.removeItem(at: bench.folder)
+    }
+
+    @Test func aRefusalOrMissingPermissionIsSaidPlainly() async {
+        let bench = Bench(), (model, _) = model(bench)
+        bench.studio.handsOver = false
+        model.shoot(.pick)
+        await settle { model.notice != nil }
+        #expect(model.headline.title == "macOS did not hand over the picture." && model.headline.isAlert && bench.stages.isEmpty)
+
+        let other = Bench(), (locked, _) = self.model(other)
+        other.studio.allowed = false
+        #expect(locked.headline.title == "Capture needs your say.")
+        locked.shoot(.pick)
+        #expect(other.studio.requests == 1 && other.order.isEmpty && locked.headline.title == "Capture needs Screen Recording.")
     }
 
     @Test func textInAFrameIsReadAndCopiedNotSaved() async {
-        let bench = Bench(), (model, _, _) = model(bench)
+        let bench = Bench(), (model, _) = model(bench)
+        bench.decision = { .read($0) }
         model.shoot(.text)
         await settle { !bench.texts.isEmpty }
-        #expect(bench.texts == ["First line\nSecond line"] && bench.picks[0].0 == .area)
+        #expect(bench.texts == ["First line\nSecond line"] && bench.stages[0].isQuick)
         await settle { model.notice != nil }
         #expect(model.headline == Headline(title: "2 lines copied.", detail: "First line"))
         #expect(model.recent.isEmpty && bench.images.isEmpty && !FileManager.default.fileExists(atPath: bench.folder.path))
@@ -163,7 +185,7 @@ struct CaptureModelTests {
     }
 
     @Test func aTimedCaptureWaitsAndCanBeCalledOff() async {
-        let bench = Bench(), (model, context, _) = model(bench)
+        let bench = Bench(), (model, context) = model(bench)
         model.shoot(.screen, after: 5)
         #expect(bench.order == ["dismiss"] && bench.studio.targets.isEmpty && !context.isClear)
         model.stop()
@@ -173,16 +195,18 @@ struct CaptureModelTests {
     }
 
     @Test func capturesCanBeCopiedEditedPinnedAndThrownAway() async throws {
-        let bench = Bench(), (model, context, _) = model(bench)
+        let bench = Bench(), (model, context) = model(bench)
         model.shoot(.screen)
         await settle { model.recent.count == 1 }
         let item = try #require(model.recent.first)
 
         model.copy(item)
-        #expect(bench.images.count == 2 && model.headline.title == "Copied.")
+        #expect(bench.images.count == 1 && model.headline.title == "Copied.")
+        // Editing a saved capture ends like the stage does: here, in another file.
         model.edit(item)
+        await settle { model.recent.count == 2 }
         model.reveal(item)
-        #expect(bench.edited == [item.url] && bench.revealed == [item.url] && bench.order.last == "dismiss")
+        #expect(bench.edited == [item.url] && bench.revealed == [item.url])
 
         // A pin is a window that stays, so it shows up in what the module holds.
         model.togglePin(item)
@@ -201,7 +225,7 @@ struct CaptureModelTests {
         // Thrown away, or gone behind the app's back.
         model.togglePin(item)
         model.trash(item)
-        await settle { model.recent.isEmpty }
+        await settle { model.recent.count == 1 }
         #expect(!FileManager.default.fileExists(atPath: item.url.path) && model.pinned == 0)
         model.copy(item)
         #expect(model.headline.title == "That capture is gone.")
@@ -210,84 +234,188 @@ struct CaptureModelTests {
         try? FileManager.default.removeItem(at: bench.folder)
     }
 
-    @Test func thePaletteOffersEveryKindOfCapture() async throws {
-        let bench = Bench(), (model, _, _) = model(bench)
-        #expect(model.commands(matching: "").map(\.id) == ["capture.area", "capture.window", "capture.screen", "capture.screen.5", "capture.text"])
-        try #require(model.commands(matching: "").first { $0.id == "capture.screen" }).run()
-        await settle { model.recent.count == 1 }
-        model.togglePin(model.recent[0])
-        try #require(model.commands(matching: "").first { $0.id == "capture.unpin" }).run()
-        #expect(model.pinned == 0 && !model.isSearchable)
+    @Test func thePaletteNamesEveryDisplayWhenThereIsMoreThanOne() async throws {
+        let bench = Bench(), (model, _) = model(bench)
+        #expect(model.commands(matching: "").map(\.id) == ["capture.pick", "capture.screen", "capture.screen.5", "capture.text", "capture.display.1", "capture.display.2", "capture.everything"])
+        try #require(model.commands(matching: "").first { $0.title == "Capture Wide" }).run()
+        await settle { bench.stages.count == 1 }
+        #expect(bench.stages[0].start == .display(2))
+        bench.displays = [DisplayChoice(id: 1, name: "Built-in")]
+        #expect(model.commands(matching: "").map(\.id) == ["capture.pick", "capture.screen", "capture.screen.5", "capture.text"] && !model.isSearchable)
+        model.attention(true)
+        #expect(model.displays.count == 1)
         try? FileManager.default.removeItem(at: bench.folder)
     }
 }
 
 @MainActor
-struct EditorModelTests {
-    private func editor() throws -> EditorModel {
-        try #require(EditorModel(shot: Shot(image: picture(800, 600), scale: 2)))
+struct CanvasModelTests {
+    private func canvas(_ width: Int = 800, _ height: Int = 600) throws -> CanvasModel {
+        try #require(CanvasModel(shot: Shot(image: picture(width, height), scale: 2)))
     }
 
-    @Test func everyToolLeavesItsOwnMark() throws {
-        let model = try editor()
+    private func draw(_ model: CanvasModel, _ tool: CanvasModel.Tool, from start: CGPoint, to end: CGPoint) {
+        model.tool = tool
+        model.press(at: start)
+        model.drag(to: end)
+        model.release()
+    }
+
+    @Test func everyToolLeavesItsOwnMarkInTheStyleInHand() throws {
+        let model = try canvas()
+        model.setInk(.red)
+        model.setWidth(6)
+        model.settleStyle()
         model.tool = .arrow
-        model.draw(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 200, y: 100), isDone: false)
-        #expect(model.annotations.isEmpty, "nothing is kept before the pointer is let go")
-        model.draw(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 200, y: 100), isDone: true)
-        model.tool = .box
-        model.draw(from: CGPoint(x: 300, y: 300), to: CGPoint(x: 200, y: 200), isDone: true)
-        model.tool = .hide
-        model.draw(from: CGPoint(x: 400, y: 100), to: CGPoint(x: 600, y: 160), isDone: true)
-        model.tool = .step
-        model.draw(from: CGPoint(x: 50, y: 400), to: CGPoint(x: 50, y: 400), isDone: true)
-        model.draw(from: CGPoint(x: 90, y: 400), to: CGPoint(x: 90, y: 400), isDone: true)
-        model.tool = .note
-        model.draw(from: .zero, to: CGPoint(x: 500, y: 500), isDone: true)
-        model.noteText = "  Look here "
-        model.draw(from: .zero, to: CGPoint(x: 500, y: 540), isDone: true)
-        #expect(model.annotations.map(\.kind) == [
-            .arrow(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 200, y: 100)),
-            .box(CGRect(x: 200, y: 200, width: 100, height: 100)),
-            .redaction(CGRect(x: 400, y: 100, width: 200, height: 60)),
-            .step(at: CGPoint(x: 50, y: 400), number: 1), .step(at: CGPoint(x: 90, y: 400), number: 2),
-            .note(at: CGPoint(x: 500, y: 500), text: "Note"), .note(at: CGPoint(x: 500, y: 540), text: "  Look here "),
+        model.press(at: CGPoint(x: 400, y: 300))
+        model.drag(to: CGPoint(x: 523, y: 371))
+        #expect(model.sheet.annotations.isEmpty, "nothing is kept before the pointer is let go")
+        model.release()
+        draw(model, .line, from: CGPoint(x: 420, y: 80), to: CGPoint(x: 700, y: 133))
+        draw(model, .box, from: CGPoint(x: 230, y: 470), to: CGPoint(x: 130, y: 410))
+        draw(model, .ellipse, from: CGPoint(x: 520, y: 430), to: CGPoint(x: 640, y: 520))
+        draw(model, .hide, from: CGPoint(x: 40, y: 230), to: CGPoint(x: 160, y: 270))
+        #expect(model.sheet.annotations.map(\.kind) == [
+            .arrow(from: CGPoint(x: 400, y: 300), to: CGPoint(x: 523, y: 371)),
+            .line(from: CGPoint(x: 420, y: 80), to: CGPoint(x: 700, y: 133)),
+            .box(CGRect(x: 130, y: 410, width: 100, height: 60)),
+            .ellipse(CGRect(x: 520, y: 430, width: 120, height: 90)),
+            .redaction(CGRect(x: 40, y: 230, width: 120, height: 40)),
         ])
-        #expect(Set(model.annotations.map(\.id)).count == 7)
+        #expect(model.sheet.annotations.allSatisfy { $0.style == Style(ink: .red, width: 6) })
+        // What was drawn last is selected, so that it can be adjusted right away.
+        #expect(model.selection?.kind == .redaction(CGRect(x: 40, y: 230, width: 120, height: 40)))
 
-        // A slip of the hand draws nothing.
-        model.tool = .arrow
-        model.draw(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 14, y: 12), isDone: true)
-        #expect(model.annotations.count == 7)
-        model.undo()
-        model.undo()
-        #expect(model.annotations.count == 5)
-        // The next step counts on from what is left.
+        // Steps count on by themselves; a slip of the hand draws nothing.
         model.tool = .step
-        model.draw(from: .zero, to: CGPoint(x: 130, y: 400), isDone: true)
-        #expect(model.annotations.last?.kind == .step(at: CGPoint(x: 130, y: 400), number: 3))
+        for x in [50.0, 110, 170] {
+            model.press(at: CGPoint(x: x, y: 550))
+            model.release()
+        }
+        #expect(model.sheet.annotations.suffix(3).map(\.kind) == [.step(at: CGPoint(x: 50, y: 550), number: 1), .step(at: CGPoint(x: 110, y: 550), number: 2),
+                                                                  .step(at: CGPoint(x: 170, y: 550), number: 3)])
+        draw(model, .arrow, from: CGPoint(x: 700, y: 500), to: CGPoint(x: 704, y: 503))
+        #expect(model.sheet.annotations.count == 8, "\(model.sheet.annotations.map(\.kind))")
+        // The picture shows it all, at the size of the capture where that is small enough.
+        #expect(model.preview.width == 800 && model.rendered()?.width == 800)
     }
 
-    @Test func aPointOnTheShownPictureLandsOnTheCaptureWithAndWithoutAFrame() throws {
-        let model = try editor()
-        #expect(model.place(CGPoint(x: 0.5, y: 0.5)) == CGPoint(x: 400, y: 300) && model.place(CGPoint(x: 1, y: 1)) == CGPoint(x: 800, y: 600))
-        // With the frame on, the capture sits inside a margin; the same spot on it is the same pixel.
-        model.isDressed = true
-        #expect(model.preview.width == 1024 && model.preview.height == 824)
-        let spot = model.place(CGPoint(x: 512.0 / 1024, y: 412.0 / 824))
-        #expect(abs(spot.x - 400) < 0.01 && abs(spot.y - 300) < 0.01)
-        // The margin itself belongs to no pixel of the capture: it lands on the edge.
-        #expect(model.place(.zero) == .zero)
-        let full = try #require(model.rendered())
-        #expect(full.width == 800 + 224 && full.height == 600 + 224)
+    @Test func whatIsThereCanBePickedMovedReshapedRestyledAndDeleted() throws {
+        let model = try canvas()
+        draw(model, .box, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 300, y: 200))
+        draw(model, .arrow, from: CGPoint(x: 500, y: 400), to: CGPoint(x: 600, y: 440))
+        // Picking up the pointer keeps what was just drawn selected, to adjust it right away.
+        model.tool = .select
+        #expect(model.selection?.id == model.sheet.annotations.last?.id)
+
+        // A click on the line of the frame picks it; a click inside it picks nothing.
+        model.press(at: CGPoint(x: 200, y: 150))
+        model.release()
+        #expect(model.selection == nil)
+        model.press(at: CGPoint(x: 200, y: 100))
+        model.drag(to: CGPoint(x: 263, y: 137))
+        model.release()
+        #expect(model.selection?.kind == .box(CGRect(x: 163, y: 137, width: 200, height: 100)))
+
+        // A corner reshapes it while the opposite one stays.
+        model.press(at: CGPoint(x: 363, y: 237))
+        model.drag(to: CGPoint(x: 433, y: 277))
+        model.release()
+        #expect(model.selection?.kind == .box(CGRect(x: 163, y: 137, width: 270, height: 140)))
+
+        // The colour and the thickness in the toolbar go to what is selected.
+        model.setInk(.green)
+        model.setWidth(9)
+        model.settleStyle()
+        #expect(model.selection?.style == Style(ink: .green, width: 9))
+        // Picking something else shows its style in the toolbar.
+        model.press(at: CGPoint(x: 550, y: 420))
+        model.release()
+        #expect(model.style == Style() && model.selection?.kind == .arrow(from: CGPoint(x: 500, y: 400), to: CGPoint(x: 600, y: 440)))
+
+        model.deleteSelected()
+        #expect(model.sheet.annotations.count == 1 && model.selection == nil)
+        // Each of these was one step: back through all of them, and forward again.
+        for _ in 0..<5 { model.undo() }
+        #expect(model.sheet.annotations.map(\.kind) == [.box(CGRect(x: 100, y: 100, width: 200, height: 100))] && model.sheet.canRedo)
+        model.undo()
+        #expect(model.sheet.annotations.isEmpty && !model.sheet.canUndo)
+        for _ in 0..<7 { model.redo() }
+        #expect(model.sheet.annotations.count == 1 && model.sheet.annotations[0].style.ink == .green && !model.sheet.canRedo)
     }
 
-    @Test func aLargeCaptureIsEditedOnASmallerCopyAndSavedAtFullSize() throws {
-        let model = try #require(EditorModel(shot: Shot(image: picture(5120, 2880), scale: 2)))
-        #expect(model.preview.width == 1800 && model.density < 1)
+    @Test func whatIsMovedFallsIntoLineAndTheLinesShowWhileItDoes() throws {
+        let model = try canvas()
+        draw(model, .box, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 300, y: 200))
+        draw(model, .box, from: CGPoint(x: 400, y: 330), to: CGPoint(x: 500, y: 390))
+        model.tool = .select
+        model.press(at: CGPoint(x: 400, y: 360))
+        // Moved to within a few points of the first one's left edge: it is pulled onto it.
+        model.drag(to: CGPoint(x: 108, y: 360))
+        #expect(model.selection?.frame(scale: 2).minX == 100 && model.guides.contains(Snap.Guide(isVertical: true, position: 100)))
+        model.release()
+        #expect(model.guides.isEmpty && model.selection?.kind == .box(CGRect(x: 100, y: 330, width: 100, height: 60)))
+
+        // With ⇧ a line keeps to eighths of a turn and a frame stays square.
+        model.tool = .line
+        model.press(at: CGPoint(x: 600, y: 100))
+        model.drag(to: CGPoint(x: 700, y: 109), isConstrained: true)
+        model.release()
+        if case .line(_, let end) = model.selection?.kind {
+            #expect(abs(end.y - 100) < 0.001 && end.x > 700)
+        } else {
+            Issue.record("no line was drawn")
+        }
         model.tool = .box
-        model.draw(from: CGPoint(x: 1000, y: 1000), to: CGPoint(x: 3000, y: 2000), isDone: true)
-        #expect(model.annotations[0].kind == .box(CGRect(x: 1000, y: 1000, width: 2000, height: 1000)))
+        model.press(at: CGPoint(x: 600, y: 300))
+        model.drag(to: CGPoint(x: 680, y: 330), isConstrained: true)
+        model.release()
+        #expect(model.selection?.kind == .box(CGRect(x: 600, y: 300, width: 80, height: 80)))
+    }
+
+    @Test func textIsTypedInPlaceAndCanBeRewritten() throws {
+        let model = try canvas()
+        model.tool = .text
+        model.setInk(.amber)
+        model.press(at: CGPoint(x: 200, y: 300))
+        #expect(model.typing == CanvasModel.Typing(origin: CGPoint(x: 200, y: 300), id: nil, text: ""))
+        model.type("Start here")
+        model.commitTyping()
+        #expect(model.typing == nil && model.selection?.kind == .text(at: CGPoint(x: 200, y: 300), "Start here") && model.selection?.style.ink == .amber)
+        // Nothing typed is nothing drawn, and Escape drops what was typed.
+        model.press(at: CGPoint(x: 400, y: 100))
+        model.commitTyping()
+        model.press(at: CGPoint(x: 400, y: 100))
+        model.type("never mind")
+        model.cancelTyping()
+        #expect(model.sheet.annotations.count == 1)
+
+        // A double click opens it again; the picture leaves it out while the field stands in.
+        model.tool = .select
+        model.press(at: CGPoint(x: 210, y: 310), isDouble: true)
+        #expect(model.typing?.text == "Start here" && model.typing?.id == model.sheet.annotations[0].id)
+        model.type("Begin here")
+        // Pressing somewhere else keeps what was typed.
+        model.press(at: CGPoint(x: 700, y: 500))
+        model.release()
+        #expect(model.sheet.annotations.map(\.kind) == [.text(at: CGPoint(x: 200, y: 300), "Begin here")])
+        // Rewritten to nothing, it is gone; one step back brings it home.
+        model.press(at: CGPoint(x: 210, y: 310), isDouble: true)
+        model.type("  ")
+        model.commitTyping()
+        #expect(model.sheet.annotations.isEmpty)
+        model.undo()
+        #expect(model.sheet.annotations.count == 1)
+    }
+
+    @Test func aLargeCaptureIsWorkedOnInASmallerCopyAndSavedAtFullSize() throws {
+        let model = try canvas(5120, 2880)
+        #expect(model.preview.width == 2400 && model.size == CGSize(width: 5120, height: 2880))
+        draw(model, .box, from: CGPoint(x: 1000, y: 1000), to: CGPoint(x: 3000, y: 2000))
+        #expect(model.sheet.annotations[0].kind == .box(CGRect(x: 1000, y: 1000, width: 2000, height: 1000)))
         #expect(try #require(model.rendered()).width == 5120)
-        #expect(model.place(CGPoint(x: 0.5, y: 0.5)).x == 2560)
+        // Set on a background, the saved picture grows by the room around it.
+        model.isDressed = true
+        #expect(try #require(model.rendered()).width == 5120 + 224)
     }
 }

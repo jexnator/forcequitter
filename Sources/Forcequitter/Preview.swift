@@ -82,11 +82,14 @@ enum Preview {
                 write(render(PanelView(shell: shell), size: Theme.panelSize, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
             }
         }
-        // The editor is a window of its own.
-        if let editor = CapturePreview.editor() {
-            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
-                write(render(editor, size: CGSize(width: 900, height: 640), appearance: appearance),
-                      to: directory.appending(path: "editor-\(appearance == .darkAqua ? "dark" : "light").png"))
+        // The editor is a window of its own, and its tools also stand under a fresh capture.
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            if let editor = CapturePreview.editor() {
+                write(render(editor, size: CGSize(width: 960, height: 640), appearance: appearance), to: directory.appending(path: "editor-\(suffix).png"))
+            }
+            if let toolbar = CapturePreview.toolbar() {
+                write(render(toolbar, size: CGSize(width: 850, height: 60), appearance: appearance), to: directory.appending(path: "toolbar-\(suffix).png"))
             }
         }
         // The same panel as a short film for the README.

@@ -1,5 +1,6 @@
 import AppKit
 import FansCore
+import RadarCore
 import ForcequitterKit
 import ModuleKit
 
@@ -23,6 +24,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--check-fans") {
             exit(checkFans() ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-radar") {
+            // Started through Finder or `open -n`, so that macOS counts it as the app itself.
+            let report = checkRadar()
+            if CommandLine.arguments.indices.contains(flag + 1) {
+                try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
+            } else {
+                print(report)
+            }
+            exit(EXIT_SUCCESS)
         }
         // A second copy would fight the first one over the same processes.
         let twins = NSRunningApplication.runningApplications(withBundleIdentifier: Identity.app)
@@ -99,6 +110,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("This Mac did not hand over its fans (\(report.state.rawValue)): \(report.detail ?? "no detail").\(heat)")
             return false
         }
+    }
+
+    /// Looks at the network once and says what macOS let through at each step:
+    /// `Forcequitter --check-radar`. No addresses, only how many.
+    private func checkRadar() -> String {
+        guard let link = Link.current() else { return "This Mac is on no network." }
+        var lines = ["Link \(link.interface), /\(link.prefix), \(link.hosts.count) other addresses, gateway \(link.gateway == nil ? "unknown" : "known")."]
+        Probes.knock(on: link.hosts)
+        Thread.sleep(forTimeInterval: 0.8)
+        lines.append("Neighbours read from the kernel by the app itself: \(Neighbors.table().count).")
+        lines.append("Neighbours read through the arp tool: \(Neighbors.parse(Tool.run("/usr/sbin/arp", ["-an"]) ?? "").count).")
+        switch Radar.scan() {
+        case .offline: lines.append("A look says: offline.")
+        case .blocked: lines.append("A look says: blocked. macOS did not let the app see its neighbours.")
+        case .devices(let devices): lines.append("A look says: \(devices.count) devices (\(devices.map(\.kind.rawValue).joined(separator: ", "))).")
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// `forcequitter://` links, for scripts and shortcuts.

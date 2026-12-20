@@ -1,57 +1,147 @@
 import CoreGraphics
 import Foundation
 
-/// Something drawn on top of a capture. All coordinates are pixels of the image, with the origin
-/// at the top left, the way the picture is looked at.
+/// The colours something can be drawn in.
+public enum Ink: String, CaseIterable, Codable, Sendable {
+    case violet, red, amber, green, blue, black, white
+
+    public var color: CGColor {
+        switch self {
+        case .violet: CGColor(srgbRed: 0x7B / 255, green: 0x42 / 255, blue: 0xBC / 255, alpha: 1)
+        case .red: CGColor(srgbRed: 0.90, green: 0.22, blue: 0.21, alpha: 1)
+        case .amber: CGColor(srgbRed: 0.98, green: 0.72, blue: 0.10, alpha: 1)
+        case .green: CGColor(srgbRed: 0.18, green: 0.69, blue: 0.35, alpha: 1)
+        case .blue: CGColor(srgbRed: 0.13, green: 0.47, blue: 0.95, alpha: 1)
+        case .black: CGColor(srgbRed: 0.07, green: 0.07, blue: 0.08, alpha: 1)
+        case .white: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        }
+    }
+
+    /// What is written on top of the colour, or drawn around it so that it shows on anything.
+    var contrast: CGColor {
+        self == .white || self == .amber ? Ink.black.color : Ink.white.color
+    }
+}
+
+/// How something is drawn.
+public struct Style: Equatable, Sendable {
+    public var ink: Ink
+    /// Width of a line in points. Text and badges grow with it.
+    public var width: CGFloat
+
+    public static let widths: ClosedRange<CGFloat> = 1...12
+
+    public init(ink: Ink = .violet, width: CGFloat = 3) {
+        self.ink = ink
+        self.width = min(max(width, Self.widths.lowerBound), Self.widths.upperBound)
+    }
+
+    /// Size of text in points.
+    public var textSize: CGFloat { 9 + width * 2.5 }
+    /// Radius of a step badge in points.
+    public var badgeRadius: CGFloat { 7 + width * 2 }
+}
+
+/// Something drawn on top of a capture. All coordinates are pixels of the picture, with the
+/// origin at the top left, the way the picture is looked at.
 public struct Annotation: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         /// Points from the first point to the second.
         case arrow(from: CGPoint, to: CGPoint)
+        case line(from: CGPoint, to: CGPoint)
         /// A frame around something.
         case box(CGRect)
+        case ellipse(CGRect)
         /// A numbered badge, for instructions that go step by step.
         case step(at: CGPoint, number: Int)
-        /// A few words on a plate, with its top left corner at the point.
-        case note(at: CGPoint, text: String)
+        /// A few words, with their top left corner at the point.
+        case text(at: CGPoint, String)
         /// Makes what lies under it unreadable. Baked into the pixels, not laid over them.
         case redaction(CGRect)
     }
 
     public let id: Int
     public var kind: Kind
+    public var style: Style
 
-    public init(id: Int, kind: Kind) {
+    public init(id: Int, kind: Kind, style: Style = Style()) {
         self.id = id
         self.kind = kind
+        self.style = style
     }
 
-    /// The area the annotation covers, for picking it with the pointer.
-    public func bounds(scale: CGFloat) -> CGRect {
+    // MARK: Geometry
+
+    /// The area it covers.
+    /// - Parameter scale: Pixels per point of the picture.
+    public func frame(scale: CGFloat) -> CGRect {
         switch kind {
-        case .arrow(let from, let to):
-            return CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y)).insetBy(dx: -8 * scale, dy: -8 * scale)
-        case .box(let rect), .redaction(let rect):
+        case .arrow(let from, let to), .line(let from, let to):
+            return CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y))
+        case .box(let rect), .ellipse(let rect), .redaction(let rect):
             return rect.standardized
         case .step(let center, _):
-            let radius = Stroke.badge * scale
+            let radius = style.badgeRadius * scale
             return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        case .note(let origin, let text):
-            return CGRect(origin: origin, size: Note.size(of: text, scale: scale))
+        case .text(let origin, let text):
+            return CGRect(origin: origin, size: Lettering.size(of: text, style: style, scale: scale))
         }
     }
 
-    /// The same annotation on a copy of the picture that is `factor` times as large. The editor
-    /// draws on a working copy at screen size and saves at full size, with one drawing code for both.
-    public func scaled(by factor: CGFloat) -> Annotation {
-        func scale(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * factor, y: point.y * factor) }
-        func scale(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX * factor, y: rect.minY * factor, width: rect.width * factor, height: rect.height * factor) }
-        var copy = self
+    /// Whether a click at the point means this annotation. Lines and frames are picked on the
+    /// line itself, so that what lies inside a frame can still be reached.
+    public func isHit(at point: CGPoint, scale: CGFloat) -> Bool {
+        let reach = max(style.width / 2, 5) * scale
         switch kind {
-        case .arrow(let from, let to): copy.kind = .arrow(from: scale(from), to: scale(to))
-        case .box(let rect): copy.kind = .box(scale(rect.standardized))
-        case .redaction(let rect): copy.kind = .redaction(scale(rect.standardized))
-        case .step(let center, let number): copy.kind = .step(at: scale(center), number: number)
-        case .note(let origin, let text): copy.kind = .note(at: scale(origin), text: text)
+        case .arrow(let from, let to), .line(let from, let to):
+            return Self.distance(from: point, toSegment: from, to) <= reach
+        case .box(let rect):
+            let outer = rect.standardized.insetBy(dx: -reach, dy: -reach), inner = rect.standardized.insetBy(dx: reach, dy: reach)
+            return outer.contains(point) && (inner.isNull || inner.width <= 0 || inner.height <= 0 || !inner.contains(point))
+        case .ellipse(let rect):
+            let box = rect.standardized
+            guard box.width > 0, box.height > 0 else { return false }
+            // How far out the point lies, where 1 is the ellipse itself.
+            let x = (point.x - box.midX) / (box.width / 2), y = (point.y - box.midY) / (box.height / 2)
+            let slack = reach / (min(box.width, box.height) / 2)
+            return abs(hypot(x, y) - 1) <= slack
+        case .step, .text, .redaction:
+            return frame(scale: scale).contains(point)
+        }
+    }
+
+    /// The points it can be reshaped at: the two ends of a line, the four corners of a rectangle.
+    /// A badge and text have none; they are only moved.
+    public func handles(scale: CGFloat) -> [CGPoint] {
+        switch kind {
+        case .arrow(let from, let to), .line(let from, let to):
+            return [from, to]
+        case .box(let rect), .ellipse(let rect), .redaction(let rect):
+            let box = rect.standardized
+            return [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY), CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY)]
+        case .step, .text:
+            return []
+        }
+    }
+
+    /// The same annotation with one of its handles at another place.
+    public func reshaped(handle: Int, to point: CGPoint) -> Annotation {
+        var copy = self
+        func rect(_ rect: CGRect) -> CGRect {
+            let box = rect.standardized
+            // The corner across from the one that is dragged stays where it is.
+            let corners = [CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY)]
+            guard corners.indices.contains(handle) else { return box }
+            let anchor = corners[handle]
+            return CGRect(x: min(anchor.x, point.x), y: min(anchor.y, point.y), width: abs(point.x - anchor.x), height: abs(point.y - anchor.y))
+        }
+        switch kind {
+        case .arrow(let from, let to): copy.kind = handle == 0 ? .arrow(from: point, to: to) : .arrow(from: from, to: point)
+        case .line(let from, let to): copy.kind = handle == 0 ? .line(from: point, to: to) : .line(from: from, to: point)
+        case .box(let box): copy.kind = .box(rect(box))
+        case .ellipse(let box): copy.kind = .ellipse(rect(box))
+        case .redaction(let box): copy.kind = .redaction(rect(box))
+        case .step, .text: break
         }
         return copy
     }
@@ -62,23 +152,50 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         var copy = self
         switch kind {
         case .arrow(let from, let to): copy.kind = .arrow(from: shift(from), to: shift(to))
+        case .line(let from, let to): copy.kind = .line(from: shift(from), to: shift(to))
         case .box(let rect): copy.kind = .box(rect.offsetBy(dx: offset.width, dy: offset.height))
+        case .ellipse(let rect): copy.kind = .ellipse(rect.offsetBy(dx: offset.width, dy: offset.height))
         case .redaction(let rect): copy.kind = .redaction(rect.offsetBy(dx: offset.width, dy: offset.height))
         case .step(let center, let number): copy.kind = .step(at: shift(center), number: number)
-        case .note(let origin, let text): copy.kind = .note(at: shift(origin), text: text)
+        case .text(let origin, let text): copy.kind = .text(at: shift(origin), text)
         }
         return copy
     }
-}
 
-/// Measures of what is drawn, in points at a scale of one. A capture of a Retina screen has two
-/// pixels per point, and everything drawn on it is scaled with it, so it looks the same on both.
-enum Stroke {
-    static let line: CGFloat = 3
-    static let head: CGFloat = 16
-    static let badge: CGFloat = 13
-    static let text: CGFloat = 14
-    static let corner: CGFloat = 6
+    /// The same annotation on a copy of the picture that is `factor` times as large. The editor
+    /// draws on a working copy at screen size and saves at full size, with one drawing code for both.
+    public func scaled(by factor: CGFloat) -> Annotation {
+        func scale(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * factor, y: point.y * factor) }
+        func scale(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX * factor, y: rect.minY * factor, width: rect.width * factor, height: rect.height * factor) }
+        var copy = self
+        switch kind {
+        case .arrow(let from, let to): copy.kind = .arrow(from: scale(from), to: scale(to))
+        case .line(let from, let to): copy.kind = .line(from: scale(from), to: scale(to))
+        case .box(let rect): copy.kind = .box(scale(rect.standardized))
+        case .ellipse(let rect): copy.kind = .ellipse(scale(rect.standardized))
+        case .redaction(let rect): copy.kind = .redaction(scale(rect.standardized))
+        case .step(let center, let number): copy.kind = .step(at: scale(center), number: number)
+        case .text(let origin, let text): copy.kind = .text(at: scale(origin), text)
+        }
+        return copy
+    }
+
+    /// Whether there is enough of it to keep: a slip of the hand draws nothing.
+    public func isWorthKeeping(scale: CGFloat) -> Bool {
+        switch kind {
+        case .arrow(let from, let to), .line(let from, let to): hypot(to.x - from.x, to.y - from.y) >= 6 * scale
+        case .box(let rect), .ellipse(let rect), .redaction(let rect): rect.standardized.width >= 6 * scale && rect.standardized.height >= 6 * scale
+        case .step: true
+        case .text(_, let text): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    private static func distance(from point: CGPoint, toSegment start: CGPoint, _ end: CGPoint) -> CGFloat {
+        let dx = end.x - start.x, dy = end.y - start.y, length = dx * dx + dy * dy
+        guard length > 0 else { return hypot(point.x - start.x, point.y - start.y) }
+        let along = min(max(((point.x - start.x) * dx + (point.y - start.y) * dy) / length, 0), 1)
+        return hypot(point.x - (start.x + along * dx), point.y - (start.y + along * dy))
+    }
 }
 
 /// How the finished picture is dressed up for a document or a chat.

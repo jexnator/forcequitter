@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Network
 
 /// Makes the network show itself. Nothing here logs in anywhere or opens a connection: a device
 /// only has to answer the question every network asks all the time, "who has this address?".
@@ -23,6 +24,22 @@ public enum Probes {
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { _ = sendto(socket, &byte, 1, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
             }
         }
+    }
+
+    /// Makes macOS ask the user whether this app may use the local network. The question only
+    /// comes up for a connection made through the system's own networking layer, and only until
+    /// it has been answered once; after that this does nothing but send one byte to the router's
+    /// discard port.
+    public static func ask(_ address: String) {
+        guard Neighbors.isHost(address), let port = NWEndpoint.Port(rawValue: 9) else { return }
+        let connection = NWConnection(host: NWEndpoint.Host(address), port: port, using: .udp)
+        let queue = DispatchQueue(label: "radar.ask")
+        connection.stateUpdateHandler = { state in
+            if case .ready = state { connection.send(content: Data([0]), completion: .contentProcessed { _ in }) }
+        }
+        connection.start(queue: queue)
+        // Long enough for the question to come up; the connection itself is of no use.
+        queue.asyncAfter(deadline: .now() + 3) { connection.cancel() }
     }
 
     /// Asks the devices that announce themselves (TVs, speakers, routers, storage) who they are,

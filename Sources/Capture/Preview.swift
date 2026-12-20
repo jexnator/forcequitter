@@ -55,11 +55,13 @@ public enum CapturePreview {
         return folder
     }
 
-    private static func scene(_ name: String, folder: URL?, setup: @escaping @MainActor @Sendable (CaptureModel) -> Void = { _ in }) -> Scene {
+    private static func scene(_ name: String, folder: URL?, displays: [DisplayChoice] = [DisplayChoice(id: 1, name: "Built-in Retina Display")],
+                              setup: @escaping @MainActor @Sendable (CaptureModel) -> Void = { _ in }) -> Scene {
         let real = CaptureModule.manifest
         return Scene(name: name, manifest: ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary) { context in
             var world = CaptureModel.World(shooter: NoShooter())
             world.folder = folder ?? FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-none")
+            world.displays = { displays }
             world.pin = { _, _ in {} }
             let model = CaptureModel(context: context, world: world)
             setup(model)
@@ -68,27 +70,60 @@ public enum CapturePreview {
     }
 
     public static let scenes: [Scene] = [
-        scene("capture", folder: folder()),
+        scene("capture", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "MERIDIAN 34W")]),
         scene("capture-empty", folder: nil),
     ]
 
-    /// The editor with a few things drawn, as a view to render.
+    /// The editor with a few things drawn and one of them selected, as a view to render.
     public static func editor() -> AnyView? {
-        guard let image = sample(), let model = EditorModel(shot: Shot(image: image, scale: 2)) else { return nil }
-        model.tool = .box
-        model.draw(from: CGPoint(x: 340, y: 130), to: CGPoint(x: 1010, y: 230), isDone: true)
-        model.tool = .arrow
-        model.draw(from: CGPoint(x: 1130, y: 420), to: CGPoint(x: 930, y: 300), isDone: true)
-        model.tool = .step
-        model.draw(from: .zero, to: CGPoint(x: 330, y: 150), isDone: true)
-        model.draw(from: .zero, to: CGPoint(x: 330, y: 300), isDone: true)
-        model.tool = .hide
-        model.draw(from: CGPoint(x: 360, y: 430), to: CGPoint(x: 900, y: 520), isDone: true)
-        model.tool = .note
-        model.noteText = "Starts here"
-        model.draw(from: .zero, to: CGPoint(x: 1010, y: 440), isDone: true)
-        model.isDressed = true
-        return AnyView(EditorView(model: model).frame(width: 900, height: 640))
+        guard let image = sample(), let model = CanvasModel(shot: Shot(image: image, scale: 2)) else { return nil }
+        func draw(_ tool: CanvasModel.Tool, _ ink: Ink, _ width: CGFloat, from start: CGPoint, to end: CGPoint) {
+            model.tool = tool
+            model.setInk(ink)
+            model.setWidth(width)
+            model.settleStyle()
+            model.press(at: start)
+            model.drag(to: end)
+            model.release()
+        }
+        draw(.box, .violet, 3, from: CGPoint(x: 340, y: 130), to: CGPoint(x: 1010, y: 230))
+        draw(.arrow, .red, 5, from: CGPoint(x: 1130, y: 420), to: CGPoint(x: 930, y: 300))
+        draw(.step, .violet, 3, from: CGPoint(x: 330, y: 150), to: CGPoint(x: 330, y: 150))
+        draw(.step, .violet, 3, from: CGPoint(x: 330, y: 300), to: CGPoint(x: 330, y: 300))
+        draw(.hide, .violet, 3, from: CGPoint(x: 360, y: 430), to: CGPoint(x: 900, y: 520))
+        draw(.ellipse, .green, 4, from: CGPoint(x: 30, y: 560), to: CGPoint(x: 280, y: 660))
+        draw(.line, .blue, 2, from: CGPoint(x: 360, y: 600), to: CGPoint(x: 880, y: 600))
+        model.tool = .text
+        model.setInk(.amber)
+        model.setWidth(6)
+        model.settleStyle()
+        model.press(at: CGPoint(x: 940, y: 440))
+        model.type("Starts here")
+        model.commitTyping()
+        // Selected, so that the handles show.
+        model.tool = .select
+        model.press(at: CGPoint(x: 1030, y: 360))
+        model.release()
+        let canvas = CanvasView(model: model)
+        let actions = CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {})
+        let pane = EditorPane(canvas: canvas, tools: NSHostingView(rootView: Toolbar(model: model, actions: actions)), size: model.size, scale: 2)
+        return AnyView(Hosted(view: pane).frame(width: 960, height: 640))
     }
+
+    /// The tools on their own, at their real size.
+    public static func toolbar() -> AnyView? {
+        guard let image = sample(width: 200, height: 100), let model = CanvasModel(shot: Shot(image: image, scale: 2)) else { return nil }
+        model.setInk(.red)
+        model.setWidth(7)
+        return AnyView(Toolbar(model: model, actions: CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {})))
+    }
+}
+
+/// Puts a view built with AppKit into a picture of a SwiftUI one.
+private struct Hosted: NSViewRepresentable {
+    let view: NSView
+
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 #endif

@@ -23,6 +23,9 @@ import Testing
         // One bounded wait inside a look at the network the user asked for, off the main
         // thread: the moment devices need to answer.
         "RadarCore/Device.swift": ["Thread.sleep"],
+        // One shot inside the same look: lets go of the connection that makes macOS ask its
+        // question about the local network.
+        "RadarCore/Probes.swift": ["asyncAfter"],
     ]
 
     private var sources: [(file: String, lines: [Substring])] {

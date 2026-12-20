@@ -53,7 +53,8 @@ struct ComposerTests {
             Annotation(id: 1, kind: .box(CGRect(x: 20, y: 30, width: 120, height: 60))),
             Annotation(id: 2, kind: .arrow(from: CGPoint(x: 200, y: 250), to: CGPoint(x: 360, y: 250))),
             Annotation(id: 3, kind: .step(at: CGPoint(x: 300, y: 60), number: 1)),
-            Annotation(id: 4, kind: .note(at: CGPoint(x: 20, y: 200), text: "Here")),
+            Annotation(id: 4, kind: .line(from: CGPoint(x: 20, y: 150), to: CGPoint(x: 180, y: 150))),
+            Annotation(id: 5, kind: .ellipse(CGRect(x: 220, y: 120, width: 100, height: 60))),
         ]
         let result = try #require(Composer.render(image, annotations: marks, scale: 1))
         #expect(result.width == 400 && result.height == 300)
@@ -62,20 +63,40 @@ struct ComposerTests {
         // The shaft of the arrow, and its head at the end it points to.
         #expect(Canvas.isInk(Canvas.pixel(result, 260, 250)) && Canvas.isInk(Canvas.pixel(result, 352, 250)))
         #expect(Canvas.pixel(result, 260, 240) == Canvas.white && Canvas.pixel(result, 380, 250) == Canvas.white)
-        // The badge is a filled disc, the note a filled plate.
+        // The badge is a filled disc, the line a line, the ellipse a ring.
         #expect(Canvas.isInk(Canvas.pixel(result, 290, 52)) && Canvas.pixel(result, 300, 90) == Canvas.white)
-        #expect(Canvas.isInk(Canvas.pixel(result, 23, 203)))
+        #expect(Canvas.isInk(Canvas.pixel(result, 100, 150)) && Canvas.pixel(result, 100, 158) == Canvas.white)
+        #expect(Canvas.isInk(Canvas.pixel(result, 220, 150)) && Canvas.pixel(result, 270, 150) == Canvas.white)
         // Nothing drawn: the picture comes back as it was.
         let plain = try #require(Composer.render(image, annotations: [], scale: 1))
         #expect(Canvas.pixel(plain, 80, 30) == Canvas.white)
     }
 
-    @Test func everythingScalesWithThePixelsPerPoint() throws {
+    @Test func everythingHasItsOwnColourAndThickness() throws {
         let image = Canvas.blank(400, 300)
-        let box = [Annotation(id: 1, kind: .box(CGRect(x: 100, y: 100, width: 200, height: 100)))]
-        let thin = try #require(Composer.render(image, annotations: box, scale: 1)), thick = try #require(Composer.render(image, annotations: box, scale: 2))
-        // Three points of line: one and a half pixels to each side at 1x, three at 2x.
-        #expect(Canvas.pixel(thin, 200, 97) == Canvas.white && Canvas.isInk(Canvas.pixel(thick, 200, 98)))
+        // Half a pixel down, so that the one-pixel line covers a row of pixels and not two halves.
+        let thin = Annotation(id: 1, kind: .line(from: CGPoint(x: 20, y: 100.5), to: CGPoint(x: 380, y: 100.5)), style: Style(ink: .red, width: 1))
+        let thick = Annotation(id: 2, kind: .line(from: CGPoint(x: 20, y: 200), to: CGPoint(x: 380, y: 200)), style: Style(ink: .blue, width: 12))
+        let result = try #require(Composer.render(image, annotations: [thin, thick], scale: 1))
+        let red = Canvas.pixel(result, 200, 100), blue = Canvas.pixel(result, 200, 200)
+        #expect(red[0] > 200 && red[2] < 90 && blue[2] > 200 && blue[0] < 80)
+        // One point of line stays within a pixel; twelve reach five pixels to each side.
+        #expect(Canvas.pixel(result, 200, 103) == Canvas.white && Canvas.pixel(result, 200, 205) == blue && Canvas.pixel(result, 200, 208) == Canvas.white)
+        // A width outside the slider's range is brought back into it.
+        #expect(Style(width: 40).width == 12 && Style(width: 0).width == 1)
+        // Twice the pixels per point: everything twice as thick.
+        let dense = try #require(Composer.render(image, annotations: [thick], scale: 2))
+        #expect(Canvas.pixel(dense, 200, 210) == blue)
+    }
+
+    @Test func textIsWrittenInItsColourAndCanBeReadAgain() async throws {
+        let words = Annotation(id: 1, kind: .text(at: CGPoint(x: 40, y: 40), "Deploy on Friday"), style: Style(ink: .black, width: 12))
+        let result = try #require(Composer.render(Canvas.blank(1200, 300), annotations: [words], scale: 2))
+        #expect(await TextReader.read(result).contains { $0.contains("Deploy on Friday") })
+        // Thicker means larger, and a longer text is wider.
+        let small = Annotation(id: 2, kind: .text(at: .zero, "Deploy"), style: Style(width: 2))
+        #expect(words.frame(scale: 2).height > small.frame(scale: 2).height && words.frame(scale: 2).width > small.frame(scale: 2).width)
+        #expect(Annotation(id: 3, kind: .text(at: .zero, "one\ntwo"), style: Style()).frame(scale: 1).height == small.scaled(by: 1).frame(scale: 1).height * 0 + 2 * ceil(Style().textSize * 1.25))
     }
 
     @Test func aRedactionCannotBeReadAndIsPartOfThePixels() async throws {
@@ -106,21 +127,138 @@ struct ComposerTests {
         #expect(Canvas.pixel(dressed, 81, 81) != [51, 51, 51])
         // A picture too large to hold is refused instead of crashing.
         #expect(Composer.render(image, annotations: [], scale: 2, dressing: Dressing(padding: 40_000)) == nil)
+        // A part of a picture is a picture of its own; a part that lies outside is none.
+        #expect(Composer.crop(image, to: CGRect(x: 250, y: 150, width: 100, height: 100))?.width == 50)
+        #expect(Composer.crop(image, to: CGRect(x: 900, y: 900, width: 10, height: 10)) == nil)
+    }
+}
+
+struct AnnotationTests {
+    @Test func aClickMeansTheLineItselfSoThatWhatLiesInsideAFrameCanBeReached() {
+        let box = Annotation(id: 1, kind: .box(CGRect(x: 100, y: 100, width: 200, height: 100)))
+        #expect(box.isHit(at: CGPoint(x: 100, y: 150), scale: 1) && box.isHit(at: CGPoint(x: 200, y: 203), scale: 1))
+        #expect(!box.isHit(at: CGPoint(x: 200, y: 150), scale: 1) && !box.isHit(at: CGPoint(x: 320, y: 150), scale: 1))
+        let ring = Annotation(id: 2, kind: .ellipse(CGRect(x: 100, y: 100, width: 200, height: 100)))
+        #expect(ring.isHit(at: CGPoint(x: 100, y: 150), scale: 1) && ring.isHit(at: CGPoint(x: 200, y: 100), scale: 1))
+        #expect(!ring.isHit(at: CGPoint(x: 200, y: 150), scale: 1) && !ring.isHit(at: CGPoint(x: 102, y: 102), scale: 1))
+        let arrow = Annotation(id: 3, kind: .arrow(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 100, y: 100)))
+        #expect(arrow.isHit(at: CGPoint(x: 50, y: 52), scale: 1) && !arrow.isHit(at: CGPoint(x: 80, y: 20), scale: 1) && !arrow.isHit(at: CGPoint(x: 120, y: 120), scale: 1))
+        // Filled things are picked anywhere on them; a thicker line is easier to hit.
+        #expect(Annotation(id: 4, kind: .redaction(CGRect(x: 0, y: 0, width: 50, height: 50))).isHit(at: CGPoint(x: 25, y: 25), scale: 1))
+        #expect(Annotation(id: 5, kind: .step(at: CGPoint(x: 50, y: 50), number: 1)).isHit(at: CGPoint(x: 55, y: 55), scale: 1))
+        let fat = Annotation(id: 6, kind: .line(from: .zero, to: CGPoint(x: 100, y: 0)), style: Style(width: 12))
+        #expect(fat.isHit(at: CGPoint(x: 50, y: 6), scale: 1) && !Annotation(id: 7, kind: .line(from: .zero, to: CGPoint(x: 100, y: 0))).isHit(at: CGPoint(x: 50, y: 6), scale: 1))
     }
 
-    @Test func annotationsCanBeMovedScaledAndPicked() {
+    @Test func handlesReshapeAndTheOppositeCornerStaysPut() {
+        let box = Annotation(id: 1, kind: .box(CGRect(x: 100, y: 100, width: 200, height: 100)))
+        #expect(box.handles(scale: 1) == [CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 100), CGPoint(x: 300, y: 200), CGPoint(x: 100, y: 200)])
+        #expect(box.reshaped(handle: 2, to: CGPoint(x: 400, y: 260)).kind == .box(CGRect(x: 100, y: 100, width: 300, height: 160)))
+        // Dragged across the corner it holds on to, it turns inside out and stays a rectangle.
+        #expect(box.reshaped(handle: 0, to: CGPoint(x: 350, y: 250)).kind == .box(CGRect(x: 300, y: 200, width: 50, height: 50)))
+        let arrow = Annotation(id: 2, kind: .arrow(from: CGPoint(x: 10, y: 20), to: CGPoint(x: 110, y: 70)))
+        #expect(arrow.handles(scale: 1) == [CGPoint(x: 10, y: 20), CGPoint(x: 110, y: 70)])
+        #expect(arrow.reshaped(handle: 1, to: CGPoint(x: 200, y: 20)).kind == .arrow(from: CGPoint(x: 10, y: 20), to: CGPoint(x: 200, y: 20)))
+        // A badge and text are moved, not reshaped.
+        let step = Annotation(id: 3, kind: .step(at: CGPoint(x: 50, y: 50), number: 2))
+        #expect(step.handles(scale: 1).isEmpty && step.reshaped(handle: 0, to: .zero) == step)
+    }
+
+    @Test func annotationsCanBeMovedScaledAndMeasured() {
         let arrow = Annotation(id: 1, kind: .arrow(from: CGPoint(x: 10, y: 20), to: CGPoint(x: 110, y: 70)))
         #expect(arrow.moved(by: CGSize(width: 5, height: -5)).kind == .arrow(from: CGPoint(x: 15, y: 15), to: CGPoint(x: 115, y: 65)))
         #expect(arrow.scaled(by: 0.5).kind == .arrow(from: CGPoint(x: 5, y: 10), to: CGPoint(x: 55, y: 35)))
-        #expect(arrow.bounds(scale: 1) == CGRect(x: 2, y: 12, width: 116, height: 66))
+        #expect(arrow.frame(scale: 1) == CGRect(x: 10, y: 20, width: 100, height: 50))
         // A box that was dragged from the bottom right is still a box.
         let box = Annotation(id: 2, kind: .box(CGRect(x: 100, y: 100, width: -40, height: -20)))
-        #expect(box.bounds(scale: 2) == CGRect(x: 60, y: 80, width: 40, height: 20) && box.scaled(by: 2).kind == .box(CGRect(x: 120, y: 160, width: 80, height: 40)))
+        #expect(box.frame(scale: 2) == CGRect(x: 60, y: 80, width: 40, height: 20) && box.scaled(by: 2).kind == .box(CGRect(x: 120, y: 160, width: 80, height: 40)))
         let step = Annotation(id: 3, kind: .step(at: CGPoint(x: 50, y: 50), number: 2))
-        #expect(step.bounds(scale: 2) == CGRect(x: 24, y: 24, width: 52, height: 52) && step.scaled(by: 2).kind == .step(at: CGPoint(x: 100, y: 100), number: 2))
-        let note = Annotation(id: 4, kind: .note(at: CGPoint(x: 10, y: 10), text: "A longer note"))
-        #expect(note.bounds(scale: 1).width > Annotation(id: 5, kind: .note(at: .zero, text: "A")).bounds(scale: 1).width)
-        #expect(note.moved(by: CGSize(width: 1, height: 2)).kind == .note(at: CGPoint(x: 11, y: 12), text: "A longer note"))
+        #expect(step.frame(scale: 2) == CGRect(x: 24, y: 24, width: 52, height: 52) && step.scaled(by: 2).kind == .step(at: CGPoint(x: 100, y: 100), number: 2))
+        // A slip of the hand is not worth keeping; a badge always is, empty text never.
+        #expect(!Annotation(id: 4, kind: .line(from: .zero, to: CGPoint(x: 3, y: 2))).isWorthKeeping(scale: 1) && arrow.isWorthKeeping(scale: 1))
+        #expect(step.isWorthKeeping(scale: 1) && !Annotation(id: 5, kind: .text(at: .zero, "  ")).isWorthKeeping(scale: 1))
+        #expect(!Annotation(id: 6, kind: .box(CGRect(x: 0, y: 0, width: 200, height: 2))).isWorthKeeping(scale: 1))
+    }
+}
+
+struct SheetTests {
+    @Test func everyChangeCanBeTakenBackAndBroughtBack() {
+        var sheet = Sheet()
+        #expect(!sheet.canUndo && !sheet.canRedo && sheet.nextStep == 1)
+        let box = sheet.add(.box(CGRect(x: 0, y: 0, width: 100, height: 50)), style: Style())
+        let step = sheet.add(.step(at: CGPoint(x: 10, y: 10), number: sheet.nextStep), style: Style(ink: .red, width: 5))
+        #expect(sheet.annotations.map(\.id) == [box, step] && sheet.nextStep == 2 && sheet.annotation(step)?.style.ink == .red)
+        sheet.undo()
+        #expect(sheet.annotations.map(\.id) == [box] && sheet.canRedo)
+        sheet.redo()
+        #expect(sheet.annotations.count == 2 && !sheet.canRedo)
+        sheet.remove(box)
+        #expect(sheet.annotations.map(\.id) == [step])
+        sheet.undo()
+        #expect(sheet.annotations.count == 2)
+        // Something new closes the way forward.
+        sheet.undo()
+        sheet.add(.line(from: .zero, to: CGPoint(x: 9, y: 9)), style: Style())
+        #expect(!sheet.canRedo)
+        // Taking away what is not there, or changing nothing, is no step.
+        let steps = sheet
+        sheet.remove(999)
+        sheet.replace(sheet.annotations[0])
+        #expect(sheet == steps)
+    }
+
+    @Test func aDragIsOneStepHoweverManyMovesItTakes() throws {
+        var sheet = Sheet()
+        let id = sheet.add(.box(CGRect(x: 0, y: 0, width: 100, height: 50)), style: Style())
+        let original = try #require(sheet.annotation(id))
+        for step in 1...20 { sheet.replace(original.moved(by: CGSize(width: step * 5, height: 0)), isContinuing: true) }
+        sheet.settle()
+        #expect(sheet.annotation(id)?.frame(scale: 1).minX == 100)
+        sheet.undo()
+        #expect(sheet.annotation(id) == original, "one step back undoes the whole drag")
+        sheet.redo()
+        // The next drag is a step of its own.
+        let moved = try #require(sheet.annotation(id))
+        sheet.replace(moved.moved(by: CGSize(width: 0, height: 30)), isContinuing: true)
+        sheet.settle()
+        sheet.undo()
+        #expect(sheet.annotation(id) == moved)
+    }
+
+    @Test func aClickPicksWhatLiesOnTop() {
+        var sheet = Sheet()
+        let under = sheet.add(.redaction(CGRect(x: 0, y: 0, width: 200, height: 200)), style: Style())
+        let over = sheet.add(.step(at: CGPoint(x: 100, y: 100), number: 1), style: Style())
+        #expect(sheet.topmost(at: CGPoint(x: 100, y: 100), scale: 1)?.id == over && sheet.topmost(at: CGPoint(x: 20, y: 20), scale: 1)?.id == under)
+        #expect(sheet.topmost(at: CGPoint(x: 500, y: 500), scale: 1) == nil)
+    }
+}
+
+struct SnapTests {
+    private let others = [CGRect(x: 100, y: 100, width: 200, height: 100), CGRect(x: 0, y: 0, width: 800, height: 600)]
+
+    @Test func whatIsMovedFallsIntoLineWithWhatIsThere() {
+        // Its left edge is three pixels off another one's left edge: it is pulled onto it.
+        let nudge = Snap.nudge(for: CGRect(x: 103, y: 311, width: 80, height: 40), among: others, within: 6)
+        #expect(nudge.offset == CGSize(width: -3, height: 0) && nudge.guides == [Snap.Guide(isVertical: true, position: 100)])
+        // Middles line up as well, and both directions at once.
+        let centered = Snap.nudge(for: CGRect(x: 158, y: 127, width: 80, height: 40), among: others, within: 6)
+        #expect(centered.offset == CGSize(width: 2, height: 3))
+        #expect(centered.guides == [Snap.Guide(isVertical: true, position: 200), Snap.Guide(isVertical: false, position: 150)])
+        // The middle of the picture counts like any other line.
+        #expect(Snap.nudge(for: CGRect(x: 362, y: 20, width: 80, height: 40), among: others, within: 6).offset.width == -2)
+        // Out of reach, nothing pulls.
+        let free = Snap.nudge(for: CGRect(x: 420, y: 330, width: 81, height: 37), among: others, within: 6)
+        #expect(free.offset == .zero && free.guides.isEmpty)
+        // Of two lines in reach, the nearer one wins.
+        #expect(Snap.nudge(for: CGRect(x: 95, y: 400, width: 10, height: 10), among: others, within: 6).offset.width == 0)
+    }
+
+    @Test func aPointThatIsDraggedSettlesOnEdgesToo() {
+        let settled = Snap.settle(CGPoint(x: 298, y: 204), among: others, within: 6)
+        #expect(settled.point == CGPoint(x: 300, y: 200) && settled.guides.count == 2)
+        #expect(Snap.settle(CGPoint(x: 450, y: 420), among: others, within: 6).point == CGPoint(x: 450, y: 420))
+        #expect(Snap.settle(CGPoint(x: 298, y: 204), among: [], within: 6).guides.isEmpty)
     }
 }
 

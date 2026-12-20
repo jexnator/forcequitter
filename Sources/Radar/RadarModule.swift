@@ -22,7 +22,7 @@ extension RadarModel: ForcequitterModule {
         case .offline:
             return Headline(title: "This Mac is on no network.", detail: "Nothing to look at.")
         case .blocked:
-            return Headline(title: "macOS keeps the network to itself.", detail: "Allow Forcequitter under Privacy & Security › Local Network.", isAlert: true,
+            return Headline(title: "macOS keeps the network to itself.", detail: "Allow it when macOS asks, or under Privacy & Security › Local Network.", isAlert: true,
                             offer: .init("Open settings") { [weak self] in self?.openSettings() })
         case .devices(let devices):
             let fresh = devices.count { $0.isNew }
@@ -95,7 +95,7 @@ struct RadarView: View {
         if model.isLooking { return "Looking around." }
         if model.total > 0 { return "No match for “\(model.search)”." }
         switch model.look {
-        case .blocked: return "macOS has not let Forcequitter look yet."
+        case .blocked: return "Allow “Local Network” for Forcequitter, then look again."
         case .offline: return "No network, no neighbours."
         default: return "Nothing has answered yet."
         }

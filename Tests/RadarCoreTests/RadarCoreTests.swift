@@ -136,6 +136,7 @@ struct RadarTests {
         world.names = { ips in ips.contains("10.0.0.56") ? ["10.0.0.56": "kitchen"] : [:] }
         world.announcements = { ["10.0.0.56": "Linux UPnP/1.0 Sonos/80.1"] }
         world.vendors = { macs in Dictionary(uniqueKeysWithValues: macs.filter { $0.hasPrefix("44") }.map { ($0, "Router Works") }) }
+        world.ask = { _ in }
         return (world, { log.knocks })
     }
 
@@ -159,8 +160,12 @@ struct RadarTests {
         #expect(Radar.scan(offline) == .offline && knocks().isEmpty)
         // macOS hands an app that may not look an empty table, without saying why.
         var (blocked, _) = world(link: Link(interface: "en0", address: "10.0.0.20", prefix: 24, gateway: "10.0.0.1"))
+        final class Asked: @unchecked Sendable { var addresses: [String] = [] }
+        let asked = Asked()
         blocked.neighbors = { [] }
-        #expect(Radar.scan(blocked) == .blocked)
+        blocked.ask = { asked.addresses.append($0) }
+        // The question is put through the router's address, which is the one sure to be local.
+        #expect(Radar.scan(blocked) == .blocked && asked.addresses == ["10.0.0.1"])
     }
 }
 

@@ -21,7 +21,7 @@ extension CaptureModel: ForcequitterModule {
         if !isAllowed {
             return Headline(title: "Capture needs your say.", detail: "macOS asks for Screen Recording at the first capture.")
         }
-        return Headline(title: "What should be in the picture?", detail: "Every capture is saved and lands on the clipboard.")
+        return Headline(title: "What should be in the picture?", detail: hasShortcut ? "\(Self.shortcut.label) starts a capture from anywhere." : "Draw on it right where you took it.")
     }
 
     public var isSearchable: Bool { false }
@@ -36,14 +36,23 @@ extension CaptureModel: ForcequitterModule {
 
     public func commands(matching query: String) -> [Command] {
         var commands = [
-            Command(id: "capture.area", title: "Capture an area", detail: "Drag a frame", icon: .symbol("viewfinder")) { [weak self] in self?.shoot(.area) },
-            Command(id: "capture.window", title: "Capture a window", detail: "Click it", icon: .symbol("macwindow")) { [weak self] in self?.shoot(.window) },
-            Command(id: "capture.screen", title: "Capture the screen", icon: .symbol("display")) { [weak self] in self?.shoot(.screen) },
-            Command(id: "capture.screen.5", title: "Capture the screen in 5 seconds", icon: .symbol("timer")) { [weak self] in self?.shoot(.screen, after: 5) },
+            Command(id: "capture.pick", title: "Capture an area or a window", detail: "Drag a frame or click a window", icon: .symbol("viewfinder")) { [weak self] in self?.shoot(.pick) },
+            Command(id: "capture.screen", title: "Capture this display", icon: .symbol("display")) { [weak self] in self?.shoot(.screen) },
+            Command(id: "capture.screen.5", title: "Capture this display in 5 seconds", icon: .symbol("timer")) { [weak self] in self?.shoot(.screen, after: 5) },
             Command(id: "capture.text", title: "Copy text from the screen", detail: "Drag a frame around it", icon: .symbol("text.viewfinder")) { [weak self] in
                 self?.shoot(.text)
             },
         ]
+        // With more than one display each can be named, and all can be taken at once.
+        let displays = world.displays()
+        if displays.count > 1 {
+            commands += displays.map { display in
+                Command(id: "capture.display.\(display.id)", title: "Capture \(display.name)", icon: .symbol("display")) { [weak self] in self?.shoot(.display(display.id)) }
+            }
+            commands.append(Command(id: "capture.everything", title: "Capture all displays", detail: "One file each", icon: .symbol("display.2")) { [weak self] in
+                self?.shoot(.everything)
+            })
+        }
         if pinned > 0 {
             commands.append(Command(id: "capture.unpin", title: "Take down all pins", icon: .symbol("pin.slash")) { [weak self] in self?.unpinAll() })
         }
@@ -57,18 +66,25 @@ struct CaptureView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                row("viewfinder", "Area", "Drag a frame around it") { PillButton("Capture") { model.shoot(.area) } }
-                row("macwindow", "Window", "Click the one you mean") { PillButton("Capture") { model.shoot(.window) } }
-                row("display", "Screen", "The whole display") {
-                    HStack(spacing: 6) {
-                        PillButton("In 5 s") { model.shoot(.screen, after: 5) }
-                        PillButton("Capture") { model.shoot(.screen) }
+                row("viewfinder", "Area or window", "Drag a frame, or click a window") { PillButton("Capture") { model.shoot(.pick) } }
+                if model.displays.count > 1 {
+                    // Each display by its name, and all of them at once.
+                    ForEach(model.displays) { display in
+                        row("display", display.name, "The whole display") { PillButton("Capture") { model.shoot(.display(display.id)) } }
+                    }
+                    row("display.2", "All displays", "One file each, nothing to draw") { PillButton("Capture") { model.shoot(.everything) } }
+                } else {
+                    row("display", "Screen", "The whole display") {
+                        HStack(spacing: 6) {
+                            PillButton("In 5 s") { model.shoot(.screen, after: 5) }
+                            PillButton("Capture") { model.shoot(.screen) }
+                        }
                     }
                 }
                 row("text.viewfinder", "Text", "Reads what is in a frame and copies it") { PillButton("Read") { model.shoot(.text) } }
                 SectionTitle("Latest")
                 if model.recent.isEmpty {
-                    Text("Nothing captured yet.")
+                    Text("Nothing saved yet.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.tertiary)
                         .padding(.horizontal, 10)

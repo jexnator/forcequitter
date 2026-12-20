@@ -28,12 +28,62 @@ public struct Neighbor: Equatable, Sendable {
 
 /// Reads the neighbour table. Any user may; nothing is sent.
 public enum Neighbors {
+    /// The table as the kernel hands it to this very process. Asking in person matters: since
+    /// macOS 15 the answer depends on who asks, and a helper tool started by the app is not
+    /// always counted as the app the user said yes to.
     public static func current() -> [Neighbor] {
-        parse(Tool.run("/usr/sbin/arp", ["-an"]) ?? "")
+        let own = table()
+        return own.isEmpty ? parse(Tool.run("/usr/sbin/arp", ["-an"]) ?? "") : own
+    }
+
+    /// Reads the table straight from the kernel, the way `arp` itself does.
+    public static func table() -> [Neighbor] {
+        var name: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO]
+        var size = 0
+        guard sysctl(&name, 6, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        // The table can grow between asking for its size and reading it.
+        var bytes = [UInt8](repeating: 0, count: size + 4096)
+        size = bytes.count
+        guard sysctl(&name, 6, &bytes, &size, nil, 0) == 0 else { return [] }
+        return entries(in: Array(bytes.prefix(size)))
+    }
+
+    /// Walks the kernel's answer: one message per neighbour, each a header followed by the
+    /// address and the hardware address. Every length is checked before it is trusted.
+    static func entries(in bytes: [UInt8]) -> [Neighbor] {
+        let header = MemoryLayout<rt_msghdr>.size
+        var neighbors: [Neighbor] = [], offset = 0
+        while offset + header <= bytes.count {
+            let message = bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: rt_msghdr.self) }
+            let length = Int(message.rtm_msglen)
+            guard length >= header, offset + length <= bytes.count else { break }
+            defer { offset += length }
+            // The address: its own length first, then family, port and the four bytes that count.
+            let address = offset + header
+            guard address + 8 <= offset + length, bytes[address + 1] == UInt8(AF_INET) else { continue }
+            let addressLength = Int(bytes[address])
+            // Addresses are padded to four bytes.
+            let link = address + (addressLength > 0 ? 1 + ((addressLength - 1) | 3) : 4)
+            guard link + 8 <= offset + length, bytes[link + 1] == UInt8(AF_LINK) else { continue }
+            let nameLength = Int(bytes[link + 5]), hardwareLength = Int(bytes[link + 6]), start = link + 8 + nameLength
+            guard hardwareLength == 6, start + 6 <= offset + length else { continue }
+            let ip = bytes[(address + 4)..<(address + 8)].map(String.init).joined(separator: ".")
+            let hardware = bytes[start..<(start + 6)]
+            // Addresses that stand for many devices at once are no device.
+            guard isHost(ip), let first = hardware.first, first & 1 == 0 else { continue }
+            var interface = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
+            let index = UInt32(bytes[link + 2]) | UInt32(bytes[link + 3]) << 8
+            guard if_indextoname(index, &interface) != nil else { continue }
+            neighbors.append(Neighbor(ip: ip, mac: hardware.map { String(format: "%02x", $0) }.joined(separator: ":"),
+                                      interface: String(decoding: interface.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self),
+                                      // An entry that never expires is the Mac's own.
+                                      isOwn: message.rtm_rmx.rmx_expire == 0))
+        }
+        return neighbors
     }
 
     /// Reads the lines of `arp -an`: "? (10.0.0.1) at 44:df:65:1:2:3 on en0 ifscope [ethernet]".
-    static func parse(_ text: String) -> [Neighbor] {
+    public static func parse(_ text: String) -> [Neighbor] {
         text.split(separator: "\n").compactMap { line in
             let words = line.split(separator: " ").map(String.init)
             guard words.count >= 6, words[2] == "at", words[4] == "on", words[1].hasPrefix("("), words[1].hasSuffix(")") else { return nil }
