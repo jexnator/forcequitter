@@ -1,0 +1,71 @@
+import AppKit
+import Observation
+import ServiceManagement
+
+/// What the shell shares with every module: the state of the things only the app as a whole owns,
+/// and a few ways to be seen.
+@MainActor
+@Observable
+public final class Host {
+    public private(set) var root: RootAccess.State
+    public private(set) var launchesAtLogin: Bool
+    /// Counts finished actions; the mark in the header is pressed once for each.
+    public private(set) var beat = 0
+
+    /// Set by the shell: light up the status item, bring the panel back.
+    @ObservationIgnored public var onFlash: @MainActor () -> Void = {}
+    @ObservationIgnored public var onReveal: @MainActor () -> Void = {}
+
+    /// False for hosts with fixed state, as previews and tests use them.
+    @ObservationIgnored private let isLive: Bool
+
+    /// The host of the running app.
+    public init() {
+        isLive = true
+        root = RootAccess.state
+        launchesAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    /// A host that stays as described, whatever the machine says.
+    public init(root: RootAccess.State, launchesAtLogin: Bool = false) {
+        isLive = false
+        self.root = root
+        self.launchesAtLogin = launchesAtLogin
+    }
+
+    /// Reads again what can change behind the app's back, e.g. an approval in System Settings.
+    public func refresh() {
+        guard isLive else { return }
+        let state = RootAccess.state, atLogin = SMAppService.mainApp.status == .enabled
+        // Assigning an equal value would still redraw everything that reads it.
+        if state != root { root = state }
+        if atLogin != launchesAtLogin { launchesAtLogin = atLogin }
+    }
+
+    public func setRoot(_ isOn: Bool) {
+        guard isLive else { return }
+        root = isOn ? RootAccess.enable() : RootAccess.disable()
+    }
+
+    public func setLaunchesAtLogin(_ isOn: Bool) throws {
+        guard isLive else { return }
+        defer { launchesAtLogin = SMAppService.mainApp.status == .enabled }
+        if isOn { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    }
+
+    /// An action has finished: the mark answers, and on a Force Touch trackpad it is felt as well.
+    public func acknowledge() {
+        beat += 1
+        if isLive { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
+    }
+
+    /// Something happened while nobody was looking.
+    public func flash() {
+        onFlash()
+    }
+
+    /// Brings the panel back after a system dialog took its place.
+    public func reveal() {
+        onReveal()
+    }
+}

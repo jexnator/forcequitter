@@ -4,6 +4,7 @@ import Testing
 import TestSupport
 @testable import Forcequitter
 import DesignKit
+import ModuleKit
 @testable import ProcessesCore
 
 /// Drives the model the way the panel does, against real processes. The block list lives in a

@@ -1,0 +1,205 @@
+import Foundation
+import Observation
+import SwiftUI
+import Testing
+@testable import ModuleKit
+
+/// A module that does a little of everything the contract allows and writes down what happens to it.
+@MainActor
+@Observable
+final class Probe: ForcequitterModule {
+    @ObservationIgnored let context: ModuleContext
+    var log: [String] = []
+    var ticks = 0
+    /// Stands for an intervention on the system, like keeping the Mac awake.
+    var isAwake = false
+
+    init(context: ModuleContext) {
+        self.context = context
+    }
+
+    func start() {
+        log.append("start")
+        context.sample(every: 2, "Samples every 2 s while open") { [weak self] in self?.ticks += 1 }
+        context.hold("Watches something") { [weak self] in self?.log.append("released") }
+    }
+
+    func attention(_ isWatched: Bool) {
+        log.append(isWatched ? "watched" : "unwatched")
+    }
+
+    func stop() {
+        log.append("stop")
+    }
+
+    var headline: Headline { Headline(title: "Probe") }
+
+    var states: [ActiveState] {
+        isAwake ? [ActiveState(id: "awake", symbol: "cup.and.saucer", title: "Awake") { [weak self] in self?.isAwake = false }] : []
+    }
+
+    func view() -> AnyView {
+        AnyView(EmptyView())
+    }
+
+    func commands(matching query: String) -> [Command] {
+        [Command(id: "probe.wake", title: "Keep awake", icon: .symbol("cup.and.saucer")) { [weak self] in self?.isAwake = true }]
+    }
+}
+
+/// Builds registries around probes and keeps hold of what they create without keeping it alive.
+@MainActor
+final class Bench {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let pulse = Pulse()
+    let host = Host(root: .off)
+    private(set) var created = 0
+    private var probes: [ModuleID: () -> Probe?] = [:]
+    var availability = Availability.ready
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func manifest(_ id: ModuleID) -> ModuleManifest {
+        ModuleManifest(id: id, title: id.rawValue.capitalized, symbol: "circle", summary: "A probe",
+                       probe: { [weak self] in self?.availability ?? .ready }) { [weak self] context in
+            let probe = Probe(context: context)
+            self?.created += 1
+            self?.probes[id] = { [weak probe] in probe }
+            return probe
+        }
+    }
+
+    func registry(_ ids: [ModuleID], defaults: [ModuleID] = []) -> Registry {
+        Registry(manifests: ids.map(manifest), defaults: defaults, host: host, pulse: pulse, directory: directory)
+    }
+
+    func probe(_ id: ModuleID) -> Probe? {
+        probes[id]?()
+    }
+}
+
+@MainActor
+@Suite struct RegistryTests {
+    @Test func aModuleThatIsOffIsNotEvenCreated() {
+        let bench = Bench()
+        let registry = bench.registry(["a", "b"])
+        #expect(bench.created == 0)
+        #expect(registry.enabled.isEmpty && registry.dock.isEmpty && registry.current == nil)
+        #expect(registry.holdings(of: "a").isEmpty)
+        #expect(!bench.pulse.isRunning)
+    }
+
+    @Test func switchingOnStartsItAndSwitchingOffLeavesNothingBehind() throws {
+        let bench = Bench()
+        let registry = bench.registry(["a"])
+        registry.setEnabled("a", true)
+        #expect(bench.probe("a")?.log == ["start"])
+        #expect(registry.active == "a")
+        // Switched on with the panel closed: it reacts to events and nothing ticks.
+        #expect(registry.holdings(of: "a") == ["Watches something"])
+        #expect(!bench.pulse.isRunning)
+
+        registry.panel(isOpen: true)
+        #expect(bench.probe("a")?.log == ["start", "watched"])
+        #expect(registry.holdings(of: "a") == ["Watches something", "Samples every 2 s while open"])
+        #expect(bench.pulse.period == 2)
+        bench.pulse.beat()
+        #expect(bench.probe("a")?.ticks == 1)
+
+        registry.panel(isOpen: false)
+        #expect(!bench.pulse.isRunning)
+        registry.panel(isOpen: true)
+
+        let context = try #require(bench.probe("a")?.context)
+        weak let gone = bench.probe("a")
+        registry.setEnabled("a", false)
+        // It is told that nobody watches any more, then to stop, and then its holds are taken.
+        #expect(gone == nil)
+        #expect(registry.enabled.isEmpty && registry.active == nil && registry.current == nil)
+        #expect(context.isClear)
+        #expect(!bench.pulse.isRunning)
+
+        // A context that was taken back hands out nothing: what is entered now is released at once.
+        var released = false
+        context.hold("too late") { released = true }
+        context.sample(every: 1, "too late") {}
+        #expect(released && context.isClear && !bench.pulse.isRunning)
+    }
+
+    @Test func stoppingHappensInOrder() {
+        let bench = Bench()
+        let registry = bench.registry(["a"], defaults: ["a"])
+        registry.panel(isOpen: true)
+        let probe = bench.probe("a")
+        registry.setEnabled("a", false)
+        #expect(probe?.log == ["start", "watched", "unwatched", "stop", "released"])
+    }
+
+    @Test func onlyTheModuleOnScreenMaySample() {
+        let bench = Bench()
+        let registry = bench.registry(["a", "b"], defaults: ["a", "b"])
+        #expect(registry.dock.map(\.id) == ["a", "b"] && registry.active == "a")
+        registry.panel(isOpen: true)
+        bench.pulse.beat()
+        #expect(bench.probe("a")?.ticks == 1 && bench.probe("b")?.ticks == 0)
+
+        registry.show("b")
+        bench.pulse.beat()
+        #expect(bench.probe("a")?.ticks == 1 && bench.probe("b")?.ticks == 1)
+        #expect(bench.probe("a")?.log.last == "unwatched" && bench.probe("b")?.log.last == "watched")
+
+        // Switching off the module on screen moves on to the next one instead of showing nothing.
+        registry.setEnabled("b", false)
+        #expect(registry.active == "a" && bench.probe("a")?.log.last == "watched")
+        registry.panel(isOpen: false)
+        #expect(!bench.pulse.isRunning)
+    }
+
+    @Test func aModuleThatCannotRunHereStaysOffAndReturnsOnceItCan() {
+        let bench = Bench()
+        bench.availability = .unavailable("This Mac has no fans.")
+        var registry = bench.registry(["a"])
+        #expect(registry.availability(of: "a") == .unavailable("This Mac has no fans."))
+        registry.setEnabled("a", true)
+        #expect(registry.enabled.isEmpty && bench.created == 0)
+
+        // The wish is remembered: the same Mac with the hardware attached runs it without asking again.
+        bench.availability = .limited("Software dimming only.")
+        registry = bench.registry(["a"])
+        #expect(registry.enabled == ["a"] && bench.created == 1)
+    }
+
+    @Test func theChoiceOfModulesIsRemembered() {
+        let bench = Bench()
+        var registry = bench.registry(["a", "b", "c"], defaults: ["a"])
+        #expect(registry.enabled == ["a"])
+        registry.setEnabled("c", true)
+        registry.setEnabled("a", false)
+
+        registry = bench.registry(["a", "b", "c"], defaults: ["a"])
+        #expect(registry.dock.map(\.id) == ["c"])
+        // A module that no longer exists is simply forgotten.
+        registry = bench.registry(["a", "b"], defaults: ["a"])
+        #expect(registry.enabled.isEmpty)
+    }
+
+    @Test func everythingBackToMacOSEndsEveryIntervention() throws {
+        let bench = Bench()
+        let registry = bench.registry(["a", "b"], defaults: ["a", "b"])
+        #expect(registry.states.isEmpty)
+
+        let offered = registry.commands(matching: "")
+        #expect(offered.map(\.manifest.id) == ["a", "b"])
+        offered.forEach { $0.command.run() }
+        #expect(registry.states.map(\.title) == ["Awake", "Awake"])
+
+        // One chip ends one intervention, the kill switch ends them all.
+        try #require(registry.states.first).end()
+        #expect(registry.states.count == 1)
+        registry.revertAll()
+        #expect(registry.states.isEmpty)
+        #expect(bench.probe("a")?.isAwake == false && bench.probe("b")?.isAwake == false)
+    }
+}

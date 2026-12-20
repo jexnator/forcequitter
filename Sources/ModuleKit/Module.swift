@@ -1,0 +1,203 @@
+import SwiftUI
+
+/// Stable name of a module, used for persistence.
+public struct ModuleID: RawRepresentable, Hashable, Codable, Sendable, ExpressibleByStringLiteral {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(stringLiteral value: String) {
+        rawValue = value
+    }
+}
+
+/// Whether a module can do its job on this Mac. Always the result of probing the machine at hand
+/// (is there a fan, does this display answer, does the symbol exist), never of a list of models:
+/// hardware and macOS versions the code has never seen get the tier that works there.
+public enum Availability: Equatable, Sendable {
+    case ready
+    /// Works, with less than everything. The text says what is missing and why.
+    case limited(String)
+    /// Cannot work here. The text says why.
+    case unavailable(String)
+}
+
+/// Everything known about a module without creating it. A module that is switched off exists only
+/// as this value: no object, no timer, no observer.
+public struct ModuleManifest: Identifiable, Sendable {
+    public let id: ModuleID
+    public let title: String
+    /// SF Symbol for the dock.
+    public let symbol: String
+    /// One line that says what switching it on gets you.
+    public let summary: String
+    /// Cheap look at the machine, taken when the list of modules is shown.
+    public let probe: @MainActor @Sendable () -> Availability
+    public let make: @MainActor @Sendable (ModuleContext) -> any ForcequitterModule
+    /// Undoes what the module changed on this Mac for good. Part of `Forcequitter --reset`.
+    public let reset: @MainActor @Sendable () -> Void
+
+    public init(id: ModuleID, title: String, symbol: String, summary: String,
+                probe: @escaping @MainActor @Sendable () -> Availability = { .ready },
+                reset: @escaping @MainActor @Sendable () -> Void = {},
+                make: @escaping @MainActor @Sendable (ModuleContext) -> any ForcequitterModule) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.summary = summary
+        self.probe = probe
+        self.reset = reset
+        self.make = make
+    }
+}
+
+/// A sub-area of a module, shown as a chip above its content.
+public struct Scope: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
+/// The line under the mark: what there is to say right now.
+public struct Headline: Equatable {
+    /// One thing the user can do about it, as a text button after the detail.
+    public struct Offer {
+        public let title: String
+        public let run: @MainActor () -> Void
+
+        public init(_ title: String, run: @escaping @MainActor () -> Void) {
+            self.title = title
+            self.run = run
+        }
+    }
+
+    public var title: String
+    public var detail: String?
+    /// Something did not go as asked.
+    public var isAlert: Bool
+    public var offer: Offer?
+
+    public init(title: String, detail: String? = nil, isAlert: Bool = false, offer: Offer? = nil) {
+        self.title = title
+        self.detail = detail
+        self.isAlert = isAlert
+        self.offer = offer
+    }
+
+    public static func == (lhs: Headline, rhs: Headline) -> Bool {
+        lhs.title == rhs.title && lhs.detail == rhs.detail && lhs.isAlert == rhs.isAlert && lhs.offer?.title == rhs.offer?.title
+    }
+}
+
+/// A button in the composer. Return triggers the primary one, ⌘Return the secondary one.
+public struct Action: Identifiable {
+    public enum Role: Sendable {
+        case leading, secondary, primary
+    }
+
+    public let id: String
+    public let symbol: String
+    /// Tooltip and accessibility label.
+    public let label: String
+    public let role: Role
+    public let isEnabled: Bool
+    /// How many things the action is about to hit, shown from two upwards.
+    public let count: Int
+    public let run: @MainActor () -> Void
+
+    public init(id: String, symbol: String, label: String, role: Role, isEnabled: Bool = true, count: Int = 0,
+                run: @escaping @MainActor () -> Void) {
+        self.id = id
+        self.symbol = symbol
+        self.label = label
+        self.role = role
+        self.isEnabled = isEnabled
+        self.count = count
+        self.run = run
+    }
+}
+
+/// Keys the shell passes on to the module on screen.
+public enum Key: Equatable, Sendable {
+    case up(extending: Bool)
+    case down(extending: Bool)
+    case selectAll
+    case escape
+}
+
+/// Something a module is changing on the system right now, such as keeping the Mac awake or
+/// holding a fan speed. Shown as a chip that ends it, and ended by "Everything back to macOS".
+public struct ActiveState: Identifiable {
+    public let id: String
+    public let symbol: String
+    public let title: String
+    public let end: @MainActor () -> Void
+
+    public init(id: String, symbol: String, title: String, end: @escaping @MainActor () -> Void) {
+        self.id = id
+        self.symbol = symbol
+        self.title = title
+        self.end = end
+    }
+}
+
+/// The contract between a feature area and the shell.
+///
+/// A module is created when it is switched on and released when it is switched off. In between it
+/// may react to events at any time, but it gets a clock only through its `ModuleContext`, and only
+/// while it is on screen. That is what keeps an idle Forcequitter at zero: the rule is enforced by
+/// the context, not left to each module.
+@MainActor
+public protocol ForcequitterModule: AnyObject {
+    /// Wires up what reacts to events. Called once, right after creation.
+    func start()
+    /// The panel started or stopped showing this module.
+    func attention(_ isWatched: Bool)
+    /// Hands back to macOS whatever the module took over. Everything registered with the context
+    /// is released right afterwards.
+    func stop()
+
+    var headline: Headline { get }
+    var scopes: [Scope] { get }
+    var scope: Scope.ID { get set }
+    /// What the user typed into the composer while this module is on screen.
+    var query: String { get set }
+    /// Placeholder of the composer.
+    var prompt: String { get }
+    var actions: [Action] { get }
+    var states: [ActiveState] { get }
+
+    /// The content between header and composer.
+    func view() -> AnyView
+    /// What the module offers to the command palette for a query.
+    func commands(matching query: String) -> [Command]
+    /// Returns false for a key it has no use for.
+    func handle(_ key: Key) -> Bool
+}
+
+public extension ForcequitterModule {
+    func attention(_ isWatched: Bool) {}
+    func stop() {}
+
+    var scopes: [Scope] { [] }
+    var scope: Scope.ID {
+        get { "" }
+        set {}
+    }
+    var query: String {
+        get { "" }
+        set {}
+    }
+    var prompt: String { "Search" }
+    var actions: [Action] { [] }
+    var states: [ActiveState] { [] }
+
+    func commands(matching query: String) -> [Command] { [] }
+    func handle(_ key: Key) -> Bool { false }
+}

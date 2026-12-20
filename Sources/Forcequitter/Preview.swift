@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import DesignKit
+import ModuleKit
 import ProcessesCore
 import SwiftUI
 import UniformTypeIdentifiers

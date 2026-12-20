@@ -1,11 +1,10 @@
 import ForcequitterKit
-import ProcessesCore
 import ServiceManagement
 @preconcurrency import XPC
 
-/// Client side of the privileged helper: registration with macOS and the request transport.
-enum RootAccess {
-    enum State: Sendable {
+/// Client side of the privileged helper: registration with macOS and the transport for calls.
+public enum RootAccess {
+    public enum State: Sendable {
         /// The build carries no team signature, so there is nothing the helper could trust.
         case unavailable
         case off
@@ -16,7 +15,7 @@ enum RootAccess {
 
     private static var service: SMAppService { .daemon(plistName: Identity.helper + ".plist") }
 
-    static var state: State {
+    public static var state: State {
         guard Identity.team != nil else { return .unavailable }
         switch service.status {
         case .enabled: return .on
@@ -26,24 +25,24 @@ enum RootAccess {
     }
 
     /// Registers the helper. macOS decides whether the user has to approve it first.
-    static func enable() -> State {
+    public static func enable() -> State {
         // An error here usually means "waiting for approval", which `state` reports more precisely.
         try? service.register()
         return state
     }
 
-    static func disable() -> State {
+    public static func disable() -> State {
         try? service.unregister()
         return state
     }
 
-    static func openSettings() {
+    public static func openSettings() {
         SMAppService.openSystemSettingsLoginItems()
     }
 
     /// Sends one call and waits for the answer. Blocks, so call it off the main thread.
     /// Fails with `.unreachable` if the helper is not there or not the one we signed.
-    static func send<Call: HelperCall>(_ call: Call) -> Result<Call.Reply, Failure> {
+    public static func send<Call: HelperCall>(_ call: Call) -> Result<Call.Reply, Failure> {
         guard let requirement = Identity.requirement(for: Identity.helper) else { return .failure(.unreachable) }
         var result: Result<Call.Reply, Failure> = .failure(.unreachable)
         // A helper left over from another version says so and exits. The second attempt then
@@ -62,31 +61,5 @@ enum RootAccess {
             guard case .failure(.incompatible) = result else { break }
         }
         return result
-    }
-}
-
-/// Runs blocking process work off the main thread, one job at a time.
-enum Engine {
-    private static let queue = DispatchQueue(label: "ch.jexnator.forcequitter.engine", qos: .userInitiated)
-
-    static func run<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
-        await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: work()) }
-        }
-    }
-
-    /// Ends a target with the user's privileges first. Only what belongs to another user goes to
-    /// the root helper; a program that is shielded would refuse root just the same.
-    static func terminate(_ target: Target, _ verdict: Verdict, escalate: Bool) -> Outcome {
-        var outcome = Terminator.run(target, verdict)
-        if escalate, outcome.obstacle == .privilege {
-            if case .success(let privileged) = RootAccess.send(ProcessesCall.terminate(target, verdict)) {
-                outcome.merge(privileged)
-            } else {
-                outcome.obstacle = .unreachable
-            }
-        }
-        if outcome.obstacle == .shielded { outcome.guardian = Guardian.name(shielding: target) }
-        return outcome
     }
 }

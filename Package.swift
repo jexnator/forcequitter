@@ -9,10 +9,12 @@ let package = Package(
         .target(name: "ForcequitterKit"),
         .target(name: "DesignKit"),
         .target(name: "ProcessesCore", dependencies: ["ForcequitterKit"]),
-        .executableTarget(name: "Forcequitter", dependencies: ["ForcequitterKit", "DesignKit", "ProcessesCore"]),
+        .target(name: "ModuleKit", dependencies: ["ForcequitterKit"]),
+        .executableTarget(name: "Forcequitter", dependencies: ["ForcequitterKit", "DesignKit", "ModuleKit", "ProcessesCore"]),
         .executableTarget(name: "ForcequitterHelper", dependencies: ["ForcequitterKit", "ProcessesCore"]),
         .target(name: "TestSupport", dependencies: ["ProcessesCore"], path: "Tests/TestSupport"),
         .testTarget(name: "ForcequitterKitTests", dependencies: ["ForcequitterKit"]),
+        .testTarget(name: "ModuleKitTests", dependencies: ["ModuleKit"]),
         .testTarget(name: "ProcessesCoreTests", dependencies: ["ProcessesCore", "TestSupport"]),
         .testTarget(name: "ForcequitterTests", dependencies: ["Forcequitter", "TestSupport"]),
     ]

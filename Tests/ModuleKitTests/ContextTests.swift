@@ -1,0 +1,112 @@
+import Foundation
+import Observation
+import Testing
+@testable import ModuleKit
+
+@MainActor
+@Suite struct ContextTests {
+    @Observable final class Dial {
+        var value = 0
+        var other = 0
+    }
+
+    private let pulse = Pulse()
+    private func context() -> ModuleContext {
+        ModuleContext(host: Host(root: .off), directory: FileManager.default.temporaryDirectory, pulse: pulse)
+    }
+
+    private func settle() async {
+        try? await Task.sleep(for: .milliseconds(60))
+    }
+
+    @Test func thePulseBeatsAtTheShortestPeriodAndStopsWithItsLastSubscriber() {
+        var fast = 0, slow = 0
+        let stopFast = pulse.every(2) { fast += 1 }
+        let stopSlow = pulse.every(4) { slow += 1 }
+        #expect(pulse.period == 2)
+        pulse.beat()
+        pulse.beat()
+        #expect(fast == 2 && slow == 1)
+
+        stopFast()
+        #expect(pulse.period == 4)
+        pulse.beat()
+        // Four more seconds have passed since the slow one was last due.
+        #expect(fast == 2 && slow == 2)
+        stopSlow()
+        #expect(!pulse.isRunning)
+        pulse.beat()
+        #expect(slow == 2)
+    }
+
+    @Test func delayedWorkRunsOnceAndNeverAfterTheModuleIsGone() async {
+        let context = context()
+        var fired = 0
+        context.after(0.01) { fired += 1 }
+        #expect(!context.isClear)
+        await settle()
+        #expect(fired == 1 && context.isClear)
+
+        let cancelled = context.after(0.01) { fired += 1 }
+        cancelled.release()
+        context.after(0.01) { fired += 1 }
+        context.revoke()
+        await settle()
+        #expect(fired == 1 && context.isClear)
+    }
+
+    @Test func trackingReportsEveryRealChangeUntilTheModuleIsGone() async {
+        let context = context(), dial = Dial()
+        var seen: [Int] = []
+        context.track({ dial.value }) { seen.append($0) }
+        #expect(seen.isEmpty)
+
+        dial.value = 1
+        await settle()
+        dial.other = 9
+        dial.value = 1
+        await settle()
+        dial.value = 2
+        await settle()
+        #expect(seen == [1, 2])
+
+        context.revoke()
+        dial.value = 3
+        await settle()
+        #expect(seen == [1, 2] && context.isClear)
+    }
+
+    @Test func aHoldCanBeGivenBackEarlyAndOnlyOnce() {
+        let context = context()
+        var released = 0
+        let hold = context.hold("Watches something") { released += 1 }
+        #expect(context.notes == ["Watches something"])
+        hold.release()
+        hold.release()
+        context.revoke()
+        #expect(released == 1 && context.notes.isEmpty)
+    }
+
+    @Test func commandsAreRankedByWhereTheQueryHits() {
+        func command(_ title: String) -> Command {
+            Command(id: title, title: title, icon: .symbol("circle")) {}
+        }
+        let all = ["Wake the display", "Keep awake", "Take a screenshot", "Awake for one hour"].map(command)
+        #expect(Command.ranked(all, for: "").map(\.title) == all.map(\.title))
+        // Start of the title, then start of a word, then anywhere. Ties keep their order.
+        #expect(Command.ranked(all, for: "awake").map(\.title) == ["Awake for one hour", "Keep awake"])
+        #expect(Command.ranked(all, for: "wake").map(\.title) == ["Wake the display", "Keep awake", "Awake for one hour"])
+        #expect(Command.ranked(all, for: "  SCREEN ").map(\.title) == ["Take a screenshot"])
+        #expect(Command.ranked(all, for: "xyz").isEmpty)
+    }
+
+    @Test func aFixedHostIgnoresTheMachine() throws {
+        let host = Host(root: .needsApproval, launchesAtLogin: true)
+        host.refresh()
+        host.setRoot(true)
+        try host.setLaunchesAtLogin(false)
+        #expect(host.root == .needsApproval && host.launchesAtLogin)
+        host.acknowledge()
+        #expect(host.beat == 1)
+    }
+}

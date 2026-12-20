@@ -1,5 +1,6 @@
 import AppKit
 import DesignKit
+import ModuleKit
 import ForcequitterKit
 import ProcessesCore
 import ServiceManagement
