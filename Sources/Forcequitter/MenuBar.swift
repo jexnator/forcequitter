@@ -16,6 +16,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var panel: Panel?
     private var closedAt = Date.distantPast
     private var animation: Timer?
+    /// The shortcut that works in every app: it brings up the palette, and puts it away again.
+    private lazy var hotkey = Hotkey { [weak self] in
+        guard let self else { return }
+        if panel != nil, shell.overlay == .palette { close() } else { follow(.palette) }
+    }
 
     init(shell: ShellModel) {
         self.shell = shell
@@ -23,6 +28,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         shell.host.onFlash = { [weak self] in self?.flash() }
         shell.host.onReveal = { [weak self] in self?.open() }
         shell.close = { [weak self] in self?.close() }
+        shell.registerShortcut = { [weak self] in self?.hotkey.set($0) ?? false }
+        if let shortcut = shell.shortcut, !hotkey.set(shortcut) { shell.clearShortcut() }
         // A panel that was opened by starting the app again made the app active. It has to go when
         // the app stops being active, even if no other window takes the key status from it.
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in

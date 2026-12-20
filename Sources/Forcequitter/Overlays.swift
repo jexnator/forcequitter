@@ -25,6 +25,17 @@ struct ModulesSheet: View {
                     Toggle("Launch at login", isOn: Binding(get: { shell.host.launchesAtLogin }, set: { _ in shell.toggleLaunchAtLogin() }))
                         .toggleStyle(SwitchStyle())
                 }
+                ListRow(title: "Palette from anywhere",
+                        detail: shell.isRecordingShortcut ? "Press the keys now, Esc gives up" : shell.shortcut.map { "\($0.label) opens it in every app" } ?? "A shortcut that works in every app",
+                        detailTint: shell.isRecordingShortcut ? Theme.accent : Theme.tertiary) {
+                    SymbolIcon("command")
+                } trailing: {
+                    if shell.shortcut != nil, !shell.isRecordingShortcut {
+                        PillButton("Clear", action: shell.clearShortcut)
+                    } else if !shell.isRecordingShortcut {
+                        PillButton("Set", action: shell.recordShortcut)
+                    }
+                }
                 ListRow(title: "Root access", detail: root.detail) {
                     SymbolIcon(shell.host.root == .on ? "lock.open.fill" : "lock.fill")
                 } trailing: {
