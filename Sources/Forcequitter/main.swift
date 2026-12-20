@@ -2,6 +2,7 @@ import AppKit
 import DisplaysCore
 import FansCore
 import RadarCore
+import SoundCore
 import ForcequitterKit
 import ModuleKit
 
@@ -52,6 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 print(report)
             }
+            exit(EXIT_SUCCESS)
+        }
+        if CommandLine.arguments.contains("--check-sound") {
+            print(checkSound())
             exit(EXIT_SUCCESS)
         }
         if CommandLine.arguments.contains("--check-displays") {
@@ -166,6 +171,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lines += Diagnosis.findings(for: result).map { "\($0.grade): \($0.title). \($0.detail)" }
         lines += SpeedVerdict.verdicts(for: result).map { "\($0.title): \($0.detail)" }
         return lines.joined(separator: "\n")
+    }
+
+    /// The sound devices and cameras of this Mac as the app reads them: `Forcequitter --check-sound`.
+    /// Reads only.
+    private func checkSound() -> String {
+        let system = SystemSound()
+        func line(_ device: SoundDevice) -> String {
+            let level = device.volume.map { "at \(Int(($0 * 100).rounded())) %" } ?? "no volume of its own"
+            let mute = device.isMuted.map { $0 ? ", muted" : "" } ?? ", no mute"
+            return "\(device.isDefault ? "*" : " ") \(device.name) (\(device.kindTitle)): \(level)\(mute)\(device.isInUse ? ", in use" : "")"
+        }
+        return (["Output:"] + system.devices(.output).map(line) + ["Input:"] + system.devices(.input).map(line)
+            + ["Cameras:"] + system.cameras().map { "  \($0.name)\($0.isInUse ? ", in use" : "")" }).joined(separator: "\n")
     }
 
     /// The connected displays, how each one is reached and where its settings stand:

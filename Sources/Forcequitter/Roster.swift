@@ -8,6 +8,7 @@ import Lockdown
 import ModuleKit
 import Processes
 import Radar
+import Sound
 import Telemetry
 import Tools
 
@@ -18,6 +19,7 @@ enum Roster {
         ProcessesModule.manifest,
         TelemetryModule.manifest,
         DisplaysModule.manifest,
+        SoundModule.manifest,
         BatteryModule.manifest,
         FansModule.manifest,
         BoostModule.manifest,

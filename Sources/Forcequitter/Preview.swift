@@ -12,6 +12,7 @@ import ModuleKit
 import Observation
 import Processes
 import Radar
+import Sound
 import SwiftUI
 import Telemetry
 import Tools
@@ -60,6 +61,11 @@ enum Preview {
         }
         scenes += CapturePreview.scenes.map { scene in
             let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest])
+            shell.open(scene.manifest.id)
+            return (scene.name, shell)
+        }
+        scenes += SoundPreview.scenes.map { scene in
+            let shell = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest, scene.manifest])
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }
