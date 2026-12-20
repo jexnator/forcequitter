@@ -21,6 +21,13 @@ import Testing
         #expect(try String(contentsOf: store.file, encoding: .utf8).contains("2027-01-15T08:00:00Z"))
     }
 
+    @Test func theHomeFolderCanBeMovedForAMeasurement() {
+        #expect(Files.home(in: [:]).path.hasSuffix("/Library/Application Support/Forcequitter"))
+        #expect(Files.home(in: ["FORCEQUITTER_HOME": "/tmp/elsewhere"]).path == "/tmp/elsewhere")
+        // A relative path would depend on where the app was started from.
+        #expect(Files.home(in: ["FORCEQUITTER_HOME": "elsewhere"]).path.hasSuffix("/Application Support/Forcequitter"))
+    }
+
     @Test func aDamagedFileReadsAsNothingStored() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }

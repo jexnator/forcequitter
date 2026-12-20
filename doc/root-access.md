@@ -33,7 +33,7 @@ make install IDENTITY="Developer ID Application: Your Name (TEAMID)"
 
 1. **Install the app** in `/Applications` with `make install`, and use that copy rather than the one in the build folder: the approval belongs to the app you keep.
 
-2. **Click the lock** at the top right of the panel, or choose _Turn On Root Access…_ from the menu.
+2. **Click the lock** at the top right of the panel, or press _Turn on_ next to _Root access_ under _Modules and settings_.
 
 3. **Allow Forcequitter** in _System Settings › General › Login Items & Extensions_. macOS asks for Touch ID or your password here. This is the only authentication; Forcequitter never sees it.
 
@@ -41,7 +41,7 @@ make install IDENTITY="Developer ID Application: Your Name (TEAMID)"
 
 ## What the Helper Does
 
-The helper understands two requests and nothing else.
+The helper answers typed calls and nothing else: no shell, no generic file access. Each module declares its own calls; the process module has two.
 
 | **Request**   | **Input**                         | **Effect**                                                                 |
 | ------------- | --------------------------------- | -------------------------------------------------------------------------- |
@@ -65,4 +65,4 @@ The team identifier is read from the signature at run time. Nothing in the sourc
 
 ## Turning It Off
 
-Choose _Turn Off Root Access_ from the menu, or switch Forcequitter off under _Login Items & Extensions_. `make uninstall` does it for you and lifts all blocks first.
+Press _Turn off_ next to _Root access_ under _Modules and settings_, or switch Forcequitter off under _Login Items & Extensions_. `make uninstall` does it for you and lifts all blocks first.

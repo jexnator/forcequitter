@@ -6,7 +6,7 @@
   <img src="doc/img/icon.png" alt="Forcequitter icon" width="128">
   <br />
   <a href="#getting-started">
-    <img src="https://img.shields.io/badge/macOS-13_or_later-7B42BC?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 13 or later" height="40">
+    <img src="https://img.shields.io/badge/macOS-14_or_later-7B42BC?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 14 or later" height="40">
   </a>
 
   <p align="center">
@@ -16,6 +16,8 @@
     <br />
     <br />
     <a href="doc/how-it-works.md">How It Works</a>
+    ·
+    <a href="doc/architecture.md">Architecture</a>
     ·
     <a href="https://github.com/jexnator/forcequitter/issues">Report Bug</a>
     ·
@@ -61,7 +63,7 @@ Forcequitter only acts on what you tick. It never ends or blocks anything on its
 
 | **Task**                         | **Description**                                                                                                                                              |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Listing**                      | Shows every running program in four tabs: Apps, Background, System, Blocked. Helper processes are grouped under the app they belong to.                       |
+| **Listing**                      | Shows every running program in four lists: Apps, Background, System, Blocked. Helper processes are grouped under the app they belong to.                      |
 | **Force Quit**                   | Sends `SIGKILL` to all processes of a program and to everything they started. Repeats until nothing is left, so watchdogs cannot revive each other.           |
 | **Stopping the Restart**         | Unloads the launchd jobs of a third-party program, so `KeepAlive` does not bring it back. It stays gone until the next login or until you start it.           |
 | **Blocking**                     | Disables those launchd jobs for good and watches the system for the program. Every later start is ended within a fraction of a second.                        |
@@ -80,8 +82,8 @@ Forcequitter only acts on what you tick. It never ends or blocks anything on its
 | **Blocks Need Forcequitter**     | The watch runs inside the app. Turn on _Launch at Login_ so blocks hold after a restart. Disabled launchd jobs stay disabled either way.                       |
 
 <div align="center">
-  <img src="doc/img/apps-dark.png" alt="Apps tab with two apps ticked" width="285">
-  <img src="doc/img/background-light.png" alt="Background tab in light appearance" width="285">
+  <img src="doc/img/apps-dark.png" alt="Apps with two of them ticked" width="285">
+  <img src="doc/img/background-light.png" alt="Background programs in light appearance" width="285">
   <img src="doc/img/blocked-dark.png" alt="Block list" width="285">
 </div>
 
@@ -105,7 +107,7 @@ Forcequitter only acts on what you tick. It never ends or blocks anything on its
 **Interface**
 
 - AppKit for the status item and the borderless panel
-- SwiftUI for everything inside the panel, limited to APIs available since macOS 13
+- SwiftUI for everything inside the panel, limited to APIs available since macOS 14
 - System fonts and SF Symbols only, light and dark appearance
 
 **System Layer**
@@ -132,7 +134,7 @@ Forcequitter is built from source. One command builds, signs and installs it.
 
 ### Prerequisites
 
-- **macOS 13 Ventura or later**. Developed and tested on macOS 27 on Apple silicon.
+- **macOS 14 Sonoma or later**. Developed and tested on macOS 27 on Apple silicon.
 - **Xcode 16 or later**, for the Swift 6 toolchain. Built and tested with Xcode 27:
 
   ```bash
@@ -160,7 +162,7 @@ Forcequitter is built from source. One command builds, signs and installs it.
 
 3. **Open the panel** - Click the octagon in the menu bar. On the very first start the panel opens by itself.
 
-4. **Keep it running** - Choose _Launch at Login_ from the menu at the top left of the panel, so your blocks hold after a restart.
+4. **Keep it running** - Open _Modules and settings_ with the button at the top left of the panel and switch on _Launch at login_, so your blocks hold after a restart.
 
 ### Uninstalling
 
@@ -180,33 +182,35 @@ Tick what should go, then press one of the two buttons in the capsule at the bot
 | -------------------------- | ------------------------------------------------------------------ |
 | **Click a row**            | Tick or untick it                                                  |
 | **Shift-click a row**      | Tick everything between the last click and this row                |
-| **⌘A**                     | Tick everything on screen: the current tab or all search results   |
-| **Type**                   | Search by name or path across all tabs                             |
+| **⌘A**                     | Tick everything on screen: the current list or all search results  |
+| **Type**                   | Search by name or path across all lists                            |
 | **↑ ↓**                    | Move the highlight. With Shift, tick rows along the way            |
 | **↩** or the white button  | Force quit what is ticked, or the highlighted row                  |
 | **⌘↩** or the ⊘ button     | Block it for good                                                  |
 | **+**                      | Block a program that is not running, picked from disk              |
-| **⌘1** to **⌘4**           | Switch tabs                                                        |
+| **⌃⇥**                     | Next list. With Shift, the one before                              |
+| **⌘K**                     | Command palette: find a program or a command by typing            |
+| **⌘,**                     | Modules and settings                                               |
 | **Esc**                    | Clear the search, then the ticks, then close the panel             |
-| **Right-click the icon**   | Menu with _Launch at Login_, root access and _Quit Forcequitter_   |
+| **Right-click the icon**   | Menu with settings, root access and _Quit Forcequitter_            |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## System Architecture
 
-The app does everything it can with the rights of your user. Only what it is refused goes to the helper.
+A shell hosts modules, and force quitting is the first of them. The app does everything it can with the rights of your user. Only what it is refused goes to the helper.
 
 ```mermaid
 graph TB
     subgraph "Forcequitter.app, runs as you"
-        A[Menu bar item and panel] --> B[AppModel]
+        A[Shell: menu bar item, panel, palette] --> B[Processes module]
         B --> C[Terminator]
         B --> D[Sentinel]
         B --> E[Blocklist]
     end
 
     subgraph "ForcequitterHelper, runs as root on demand"
-        F[XPC listener] --> G[Terminator]
+        F[Router] --> G[Terminator]
     end
 
     subgraph "macOS"
@@ -222,7 +226,7 @@ graph TB
     G --> I
 ```
 
-**Data Flow**: The panel reads the process table and groups it into programs. A verdict goes to the Terminator, which unloads launchd jobs and sends `SIGKILL`; processes of other users are handed to the helper with the same request. The Sentinel watches for blocked programs and feeds every match back into the Terminator. Details in [How It Works](doc/how-it-works.md).
+**Data Flow**: The module reads the process table and groups it into programs. A verdict goes to the Terminator, which unloads launchd jobs and sends `SIGKILL`; processes of other users are handed to the helper with the same request. The Sentinel watches for blocked programs and feeds every match back into the Terminator. Details in [How It Works](doc/how-it-works.md), the module contract and its zero idle cost rule in [Architecture](doc/architecture.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -230,7 +234,7 @@ graph TB
 
 ### Everything in One List
 
-Apps with a Dock icon, menu bar agents, processes without any interface and macOS itself, each in its own tab. A search spans all of them and matches names and paths, so one word finds every part of a product.
+Apps with a Dock icon, menu bar agents, processes without any interface and macOS itself, each in its own list. A search spans all of them and matches names and paths, so one word finds every part of a product.
 
 ### Quit That Stays Quit
 
@@ -271,46 +275,33 @@ forcequitter
 │   ├── Info.plist
 │   └── ch.jexnator.forcequitter.helper.plist
 ├── Sources
+│   ├── DesignKit
 │   ├── Forcequitter
-│   │   ├── AppModel.swift
-│   │   ├── MenuBar.swift
-│   │   ├── Preview.swift
-│   │   ├── RootAccess.swift
-│   │   ├── UI
-│   │   │   ├── Composer.swift
-│   │   │   ├── Controls.swift
-│   │   │   ├── Lists.swift
-│   │   │   ├── Mark.swift
-│   │   │   ├── PanelView.swift
-│   │   │   └── Theme.swift
-│   │   └── main.swift
-│   ├── ForcequitterCore
-│   │   ├── Blocklist.swift
-│   │   ├── Identity.swift
-│   │   ├── Launchd.swift
-│   │   ├── Location.swift
-│   │   ├── ProcessTable.swift
-│   │   ├── Program.swift
-│   │   ├── Sentinel.swift
-│   │   ├── Terminator.swift
-│   │   └── Wire.swift
-│   └── ForcequitterHelper
-│       └── main.swift
+│   ├── ForcequitterHelper
+│   ├── ForcequitterKit
+│   ├── ModuleKit
+│   ├── Processes
+│   └── ProcessesCore
 ├── Tests
-│   ├── ForcequitterCoreTests
-│   ├── ForcequitterTests
-│   └── TestSupport
-└── doc
-    ├── how-it-works.md
-    ├── img
-    └── root-access.md
+├── doc
+│   ├── architecture.md
+│   ├── footprint.md
+│   ├── how-it-works.md
+│   ├── img
+│   └── root-access.md
+└── tools
+    └── footprint.swift
 ```
 
 | **Target**             | **Role**                                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------------ |
-| **ForcequitterCore**   | Process table, grouping, termination, launchd, block list, sentinel. No interface code.           |
-| **Forcequitter**       | The menu bar app. State in `AppModel`, views in `UI`.                                             |
-| **ForcequitterHelper** | The root helper. Fifty lines around the same `Terminator`.                                        |
+| **ForcequitterKit**    | What app and helper share: identity, wire format, JSON store.                                     |
+| **ModuleKit**          | The module contract, the registry and the context that hands out clocks.                          |
+| **DesignKit**          | Tokens, the mark and shared controls.                                                             |
+| **ProcessesCore**      | Process table, grouping, termination, launchd, block list, sentinel. No interface code.           |
+| **Processes**          | The first module: lists, selection and the block list.                                            |
+| **Forcequitter**       | The shell: status item, panel, dock, command palette.                                             |
+| **ForcequitterHelper** | The root helper. A router in front of the module cores.                                           |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -341,6 +332,7 @@ Fork the repository, create a feature branch with a descriptive name (`feature/v
 make test         # Unit and integration tests, they start and end throwaway processes
 make test-system  # Adds tests that load a throwaway job into your launchd session
 make assets       # Regenerates the icon and the README pictures from the real views
+make footprint    # Measures memory, processor time and wakeups of the installed app
 ```
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

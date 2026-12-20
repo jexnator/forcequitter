@@ -2,8 +2,17 @@ import Foundation
 
 /// Where Forcequitter keeps its files.
 public enum Files {
-    /// `~/Library/Application Support/Forcequitter`
-    public static let home = URL.applicationSupportDirectory.appending(path: "Forcequitter", directoryHint: .isDirectory)
+    /// `~/Library/Application Support/Forcequitter`, unless `FORCEQUITTER_HOME` names another folder.
+    public static let home = home(in: ProcessInfo.processInfo.environment)
+
+    /// The override lets a measurement or a manual test run against a folder of its own instead of
+    /// the user's block list and settings. Only an absolute path counts.
+    static func home(in environment: [String: String]) -> URL {
+        if let folder = environment["FORCEQUITTER_HOME"], folder.hasPrefix("/") {
+            return URL(fileURLWithPath: folder, isDirectory: true)
+        }
+        return URL.applicationSupportDirectory.appending(path: "Forcequitter", directoryHint: .isDirectory)
+    }
 }
 
 /// One value kept as a small JSON file. Readable by a human, written atomically, and a damaged

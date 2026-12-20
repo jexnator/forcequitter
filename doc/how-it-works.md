@@ -1,6 +1,6 @@
 # How Forcequitter Works
 
-Forcequitter ends a program the way macOS runs it: as a set of processes that launchd may keep restarting. This page describes what happens when you quit or block something. The code lives in `Sources/ForcequitterCore`.
+Forcequitter ends a program the way macOS runs it: as a set of processes that launchd may keep restarting. This page describes what happens when you quit or block something. The code lives in `Sources/ProcessesCore`.
 
 - [What Counts as a Program](#what-counts-as-a-program)
 - [The Three Verdicts](#the-three-verdicts)

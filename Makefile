@@ -15,7 +15,7 @@ ARCH_FLAGS  := $(foreach arch,$(ARCHS),--arch $(arch))
 IDENTITY    ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk -F'"' 'NF > 2 { print $$2; exit }')
 SIGN        := $(if $(IDENTITY),$(IDENTITY),-)
 
-.PHONY: app install uninstall test test-system assets clean
+.PHONY: app install uninstall test test-system assets footprint clean
 
 ## Build, bundle and sign build/Forcequitter.app
 app:
@@ -65,6 +65,11 @@ assets:
 	iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 	cp build/render/{demo.gif,apps-dark.png,background-light.png,blocked-dark.png,menubar.png} doc/img/
 	sips -z 256 256 build/render/icon.png --out doc/img/icon.png >/dev/null
+
+## Measure memory, processor time and wakeups of the installed app. Takes about five minutes;
+## leave the Mac alone meanwhile, the panel opens twice on screen.
+footprint:
+	swift tools/footprint.swift "$(INSTALL_DIR)/$(APP).app"
 
 clean:
 	rm -rf .build build
