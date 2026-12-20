@@ -1,0 +1,13 @@
+import ModuleKit
+import Processes
+
+/// Every module the app ships, in the order of the dock. This is the only place that knows them
+/// all: a new feature area is two targets and one line here.
+enum Roster {
+    static let modules: [ModuleManifest] = [
+        ProcessesModule.manifest,
+    ]
+
+    /// What is switched on before the user has chosen anything.
+    static let defaults: [ModuleID] = [ProcessesModule.manifest.id]
+}

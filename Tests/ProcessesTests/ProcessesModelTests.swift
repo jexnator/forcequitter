@@ -1,24 +1,32 @@
-import AppKit
 import Foundation
 import Testing
 import TestSupport
-@testable import Forcequitter
-import DesignKit
-import ModuleKit
+@testable import ModuleKit
+@testable import Processes
 @testable import ProcessesCore
 
 /// Drives the model the way the panel does, against real processes. The block list lives in a
 /// temporary file, so the user's own list is never touched.
 @MainActor
 @Suite(.serialized)
-struct AppModelTests {
-    private let file = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)/blocklist.json")
+struct ProcessesModelTests {
+    private let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
+    private var file: URL { directory.appending(path: "blocklist.json") }
 
-    private func liveModel() -> AppModel {
-        AppModel(blocklist: Blocklist(file: file))
+    /// Root access is fixed to off, so no test ever reaches the real helper.
+    private func context(root: RootAccess.State = .off) -> ModuleContext {
+        ModuleContext(host: ModuleHost(root: root), directory: directory, pulse: Pulse())
     }
 
-    private func settled(_ model: AppModel, within seconds: Double = 5, _ condition: () -> Bool = { true }) async -> Bool {
+    private func liveModel(_ context: ModuleContext? = nil) -> ProcessesModel {
+        ProcessesModel(context: context ?? self.context())
+    }
+
+    private func model(_ fixture: ProcessesModel.Fixture = .init(), root: RootAccess.State = .off) -> ProcessesModel {
+        ProcessesModel(context: context(root: root), fixture: fixture)
+    }
+
+    private func settled(_ model: ProcessesModel, within seconds: Double = 5, _ condition: () -> Bool = { true }) async -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if !model.isBusy, condition() { return true }
@@ -38,8 +46,8 @@ struct AppModelTests {
         let process = try fixture.launch("parent")
         #expect(eventually { fixture.running.count == 2 })
         let model = liveModel()
-        model.panelDidOpen()
-        defer { model.panelDidClose() }
+        model.attention(true)
+        defer { model.attention(false) }
 
         let listed = try #require(model.programs.first { $0.id == fixture.bundle })
         #expect(listed.kind == .process)
@@ -70,10 +78,13 @@ struct AppModelTests {
         defer { fixture.remove() }
         try fixture.launch()
         #expect(eventually { !fixture.running.isEmpty })
-        let model = liveModel()
+        let context = context()
+        let model = liveModel(context)
         model.start()
-        model.panelDidOpen()
-        defer { model.panelDidClose() }
+        // With nothing blocked the module keeps nothing alive.
+        #expect(context.notes.isEmpty)
+        model.attention(true)
+        defer { model.attention(false) }
 
         model.tab = .background
         model.toggle(try #require(model.visible.first { $0.id == fixture.bundle }))
@@ -82,6 +93,7 @@ struct AppModelTests {
         #expect(model.notice?.title == "Fixture stays out.")
         #expect(fixture.running.isEmpty)
         #expect(Blocklist(file: file).load().map(\.id) == [fixture.bundle])
+        #expect(context.notes == ["Watches for blocked programs"])
 
         // Every further start has to die without anyone touching the panel.
         for attempt in 1...2 {
@@ -95,6 +107,7 @@ struct AppModelTests {
         #expect(await settled(model) { model.notice?.title == "Fixture may run again." })
         #expect(model.rules.isEmpty)
         #expect(Blocklist(file: file).load().isEmpty)
+        #expect(context.notes.isEmpty)
         let guest = try fixture.launch()
         try await Task.sleep(for: .milliseconds(400))
         #expect(guest.isRunning)
@@ -103,7 +116,7 @@ struct AppModelTests {
     @Test func whatTheSessionNeedsCannotBeTickedAndMacOSCannotBeBlocked() {
         let launchd = program("launchd", "/sbin/launchd", .system)
         let dock = program("Dock", "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock", .system)
-        let model = AppModel(fixture: .init(programs: [dock, launchd], tab: .system))
+        let model = model(.init(programs: [dock, launchd], tab: .system))
 
         model.toggle(launchd)
         #expect(model.selection.isEmpty)
@@ -118,7 +131,7 @@ struct AppModelTests {
     }
 
     @Test func aSearchSpansEveryTabAndTheKeyboardWalksTheResults() {
-        let model = AppModel(fixture: .init(programs: [
+        let model = model(.init(programs: [
             program("Sync", "/Applications/Sync.app/Contents/MacOS/Sync", .app),
             program("Notes", "/Applications/Notes.app/Contents/MacOS/Notes", .app),
             program("Cloud Sync", "/Applications/Cloud Sync.app/Contents/MacOS/Cloud Sync", .agent),
@@ -152,7 +165,7 @@ struct AppModelTests {
         let names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]
         let apps = names.map { program($0, "/Applications/\($0).app/Contents/MacOS/\($0)", .app) }
         let agent = program("Echo Agent", "/Applications/Echo Agent.app/Contents/MacOS/Echo Agent", .agent)
-        let model = AppModel(fixture: .init(programs: apps + [agent, launchd]))
+        let model = model(.init(programs: apps + [agent, launchd]))
 
         model.toggle(apps[1])
         model.toggle(apps[3], extending: true)
@@ -186,7 +199,7 @@ struct AppModelTests {
 
     @Test func shiftAndArrowsTickRowsAlongTheWay() {
         let apps = ["Alpha", "Bravo", "Charlie"].map { program($0, "/Applications/\($0).app/Contents/MacOS/\($0)", .app) }
-        let model = AppModel(fixture: .init(programs: apps))
+        let model = model(.init(programs: apps))
         model.moveCursor(by: 1)
         #expect(model.selection.isEmpty)
         model.moveCursor(by: 1, extending: true)
@@ -204,8 +217,8 @@ struct AppModelTests {
             outcome.services = services
             return outcome
         }
-        func notice(_ outcome: Outcome, _ verdict: Verdict = .quit, root: RootAccess.State = .on, lostFrontend: Bool = false) -> AppModel.Notice {
-            AppModel.notice(for: [.init(program: agent, outcome: outcome, lostFrontend: lostFrontend)], verdict, root: root)
+        func notice(_ outcome: Outcome, _ verdict: Verdict = .quit, root: RootAccess.State = .on, lostFrontend: Bool = false) -> ProcessesModel.Notice {
+            ProcessesModel.notice(for: [.init(program: agent, outcome: outcome, lostFrontend: lostFrontend)], verdict, root: root)
         }
         let job = LaunchdService(domain: "gui/501", label: "com.shield.agent")
 
@@ -243,45 +256,80 @@ struct AppModelTests {
         let agent = program("Shield Agent", "/Library/Shield/Shield Agent.app/Contents/MacOS/Shield Agent", .agent)
         let extensionProcess = program("com.shield.filter", "/Library/SystemExtensions/0B3F/com.shield.filter.systemextension/Contents/MacOS/com.shield.filter", .process)
         let rule = BlockRule(target: agent.target, name: agent.name, bundleID: nil)
-        let shield = AppModel.Diagnosis(obstacle: .shielded, guardian: "Shield Corp")
-        let model = AppModel(fixture: .init(programs: [agent, extensionProcess], rules: [rule], diagnoses: [agent.id: shield], tab: .background))
+        let shield = ProcessesModel.Diagnosis(obstacle: .shielded, guardian: "Shield Corp")
+        let model = model(.init(programs: [agent, extensionProcess], rules: [rule], diagnoses: [agent.id: shield], tab: .background))
 
         #expect(model.diagnoses[agent.id]?.label == "Protected by Shield Corp")
         #expect(model.diagnoses[agent.id]?.explanation.contains("Only its own uninstaller") == true)
         #expect(extensionProcess.isSystemExtension && !agent.isSystemExtension)
-        #expect(AppModel.Diagnosis(obstacle: .systemExtension, guardian: nil).label == "System extension, off only in System Settings")
-        #expect(AppModel.Diagnosis(obstacle: .shielded, guardian: nil).label == "Protected")
+        #expect(ProcessesModel.Diagnosis(obstacle: .systemExtension, guardian: nil).label == "System extension, off only in System Settings")
+        #expect(ProcessesModel.Diagnosis(obstacle: .shielded, guardian: nil).label == "Protected")
     }
 
     @Test func theHeadlineExplainsEachState() {
-        let empty = AppModel(fixture: .init(tab: .blocked))
+        let empty = model(.init(tab: .blocked))
         #expect(empty.headline.title == "Nothing is blocked.")
         let rule = BlockRule(target: Target(path: "/Applications/Foo.app"), name: "Foo", bundleID: nil)
-        let blocked = AppModel(fixture: .init(rules: [rule], tab: .blocked))
+        let blocked = model(.init(rules: [rule], tab: .blocked))
         #expect(blocked.headline.title == "1 program stays out.")
         #expect(blocked.headline.detail?.contains("Launch at Login") == true)
-        let idle = AppModel(fixture: .init(userName: "Ada"))
+        let idle = model(.init(userName: "Ada"))
         #expect(idle.headline.title == "Who has to go, Ada?")
-        let waiting = AppModel(fixture: .init(root: .needsApproval))
+        let waiting = model(root: .needsApproval)
         #expect(waiting.headline.detail?.contains("System Settings") == true)
+        // The result of an action can offer the way back, and a failure is marked as one.
+        let gone = model(.init(notice: .init(title: "Foo is gone.", reopen: URL(fileURLWithPath: "/Applications/Foo.app"))))
+        #expect(gone.headline.offer?.title == "Reopen" && !gone.headline.isAlert)
+        #expect(model(.init(notice: .init(title: "Foo resists.", isWarning: true))).headline.isAlert)
     }
 
-    @Test func thePanelRendersLiveDataInBothAppearances() throws {
-        let model = liveModel()
-        model.panelDidOpen()
-        defer { model.panelDidClose() }
-        #expect(model.programs.contains { $0.kind == .app })
-        #expect(model.programs.contains { $0.kind == .system })
-        for (appearance, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-            let bitmap = try #require(Preview.render(PanelView(model: model), size: Theme.panelSize, appearance: appearance))
-            // The canvas colour in the middle of the top edge proves the view was drawn, not a blank bitmap.
-            let canvas = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 6))
-            #expect(canvas.alphaComponent > 0.99)
-            #expect(appearance == .darkAqua ? canvas.brightnessComponent < 0.2 : canvas.brightnessComponent > 0.9)
-            // Opt-in export for a look at the real thing; never written by default, it shows what runs on this Mac.
-            if let directory = ProcessInfo.processInfo.environment["FORCEQUITTER_RENDER_DIR"] {
-                try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appending(path: "live-\(name).png"))
-            }
-        }
+    @Test func theModuleSpeaksTheContractOfTheShell() throws {
+        let apps = ["Alpha", "Bravo"].map { program($0, "/Applications/\($0).app/Contents/MacOS/\($0)", .app) }
+        let model = model(.init(programs: apps))
+        #expect(model.scopes.map(\.title) == ["Apps", "Background", "System", "Blocked"])
+        #expect(model.scope == "0" && model.prompt == "Search")
+
+        // Nothing chosen: the buttons that end things are dead, the one that adds a rule is not.
+        func action(_ role: Action.Role) -> Action? { model.actions.first { $0.role == role } }
+        #expect(action(.primary)?.isEnabled == false && action(.secondary)?.isEnabled == false && action(.leading)?.isEnabled == true)
+
+        #expect(model.handle(.down(extending: false)))
+        #expect(model.chosen.map(\.name) == ["Alpha"])
+        #expect(action(.primary)?.isEnabled == true && action(.primary)?.count == 0)
+        #expect(model.handle(.selectAll))
+        #expect(action(.primary)?.count == 2 && action(.secondary)?.isEnabled == true)
+
+        // Escape peels off the selection and then has nothing left to do.
+        #expect(model.handle(.escape) && model.selection.isEmpty)
+        #expect(!model.handle(.escape))
+
+        model.scope = "3"
+        #expect(model.tab == .blocked && model.prompt == "Search blocked")
+        model.scope = "nonsense"
+        #expect(model.tab == .blocked)
+    }
+
+    @Test func thePaletteLeadsToAProgramWithoutEndingIt() throws {
+        let app = program("Echo", "/Applications/Echo.app/Contents/MacOS/Echo", .app)
+        let agent = program("Echo Agent", "/Applications/Echo Agent.app/Contents/MacOS/Echo Agent", .agent)
+        let system = program("echod", "/usr/libexec/echod", .system)
+        let model = model(.init(programs: [app, agent, system], selection: [app.id]))
+
+        // Without a query the palette lists the ways in, not every running program.
+        #expect(model.commands(matching: "").map(\.title) == ["Show apps", "Show background programs", "Show system processes",
+                                                              "Show blocked programs", "Block a program that is not running…"])
+        let found = model.commands(matching: "ech")
+        #expect(found.prefix(3).map(\.title) == ["Echo", "Echo Agent", "echod"])
+        #expect(found.allSatisfy { $0.opensModule })
+
+        // Running the hit puts the highlight on the program, in its own list. Nothing is ticked, nothing ends.
+        try #require(found.first { $0.title == "Echo Agent" }).run()
+        #expect(model.tab == .background && model.cursor == agent.id && model.selection.isEmpty)
+        #expect(model.chosen.map(\.id) == [agent.id] && model.programs.count == 3)
+        try #require(found.first { $0.title == "echod" }).run()
+        #expect(model.tab == .system && model.cursor == system.id)
+
+        try #require(model.commands(matching: "").first { $0.title == "Show blocked programs" }).run()
+        #expect(model.tab == .blocked)
     }
 }

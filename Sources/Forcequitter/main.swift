@@ -1,5 +1,6 @@
 import AppKit
 import ForcequitterKit
+import ModuleKit
 
 /// Menu bar app: no Dock icon, no main window, just the status item and its panel.
 @MainActor
@@ -11,17 +12,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Preview.renderIfRequested() { return NSApp.terminate(nil) }
         #endif
         if CommandLine.arguments.contains("--reset") {
-            AppModel.reset()
+            ShellModel.reset(Roster.modules)
             return NSApp.terminate(nil)
         }
         // A second copy would fight the first one over the same processes.
         let twins = NSRunningApplication.runningApplications(withBundleIdentifier: Identity.app)
         guard twins.allSatisfy({ $0 == .current }) else { return NSApp.terminate(nil) }
 
-        let model = AppModel()
-        let menuBar = MenuBarController(model: model)
+        let host = ModuleHost(), pulse = Pulse()
+        // Creates and starts the modules that are switched on; from here on they react to events.
+        let registry = Registry(manifests: Roster.modules, defaults: Roster.defaults, host: host, pulse: pulse)
+        let menuBar = MenuBarController(shell: ShellModel(registry: registry, host: host, pulse: pulse))
         self.menuBar = menuBar
-        model.start()
         // The very first start shows where the app lives; after that it stays quiet in the menu bar.
         if !UserDefaults.standard.bool(forKey: "hasLaunched") {
             UserDefaults.standard.set(true, forKey: "hasLaunched")

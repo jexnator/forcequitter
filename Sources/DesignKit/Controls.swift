@@ -115,3 +115,68 @@ public struct Tag: View {
             .overlay(Capsule().strokeBorder(Theme.tertiary.opacity(0.4), lineWidth: 1))
     }
 }
+
+/// A small text button for the trailing edge of a row.
+public struct PillButton: View {
+    private let title: String
+    private let action: () -> Void
+
+    public init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.primary)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(Theme.control, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
+        }
+        .buttonStyle(Pressable())
+    }
+}
+
+/// The look of an on/off switch. Used with `Toggle`, which keeps its accessibility behaviour.
+public struct SwitchStyle: ToggleStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            Capsule()
+                .fill(configuration.isOn ? Theme.signal : Theme.control)
+                .frame(width: 34, height: 20)
+                .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle().fill(.white).frame(width: 16, height: 16).padding(2).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+                }
+                .animation(.easeOut(duration: 0.14), value: configuration.isOn)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "on" : "off")
+    }
+}
+
+/// A key or shortcut, drawn as a key cap.
+public struct KeyCap: View {
+    private let text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+
+    public var body: some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(Theme.tertiary)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.tertiary.opacity(0.45), lineWidth: 1))
+    }
+}

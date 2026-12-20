@@ -2,7 +2,8 @@
 import AppKit
 import DesignKit
 import ModuleKit
-import ProcessesCore
+import Observation
+import Processes
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -16,21 +17,71 @@ enum Preview {
         guard let flag = arguments.firstIndex(of: "--render"), arguments.indices.contains(flag + 1) else { return false }
         let directory = URL(fileURLWithPath: arguments[flag + 1], isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        seedIcons()
-        for (name, fixture) in scenes {
+        ProcessesPreview.seedIcons()
+
+        var scenes = ProcessesPreview.scenes.map { scene in (scene.name, shell([scene.manifest], root: scene.root)) }
+        scenes += shellScenes
+        for (name, shell) in scenes {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
-                let view = PanelView(model: AppModel(fixture: fixture))
                 let suffix = appearance == .darkAqua ? "dark" : "light"
-                write(render(view, size: Theme.panelSize, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
+                write(render(PanelView(shell: shell), size: Theme.panelSize, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
             }
         }
-        // The same panel as a short film for the README: tick, quit, block.
-        writeGIF(demo.map { fixture, seconds in
-            (render(Backdrop(model: AppModel(fixture: fixture)), size: Backdrop.size, appearance: .darkAqua), seconds)
+        // The same panel as a short film for the README.
+        writeGIF(ProcessesPreview.film.map { frame in
+            (render(Backdrop(shell: shell([frame.scene.manifest], root: frame.scene.root)), size: Backdrop.size, appearance: .darkAqua), frame.seconds)
         }, to: directory.appending(path: "demo.gif"))
         write(render(AppIcon(), size: CGSize(width: 512, height: 512), appearance: .darkAqua), to: directory.appending(path: "icon.png"))
         write(render(MenuBarSample(), size: CGSize(width: 120, height: 24), appearance: .aqua), to: directory.appending(path: "menubar.png"))
         return true
+    }
+
+    /// A shell around fixed modules, opened the way the panel opens it.
+    static func shell(_ manifests: [ModuleManifest], root: RootAccess.State = .off) -> ShellModel {
+        let host = ModuleHost(root: root), pulse = Pulse()
+        let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse,
+                                directory: FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-\(getpid())"))
+        let shell = ShellModel(registry: registry, host: host, pulse: pulse, userName: "jexnator")
+        shell.panelDidOpen()
+        return shell
+    }
+
+    /// States of the shell itself. The ones named `check-` show how it copes with modules that
+    /// do not exist yet; they are for the eye of whoever changes the shell, not for the README.
+    private static var shellScenes: [(String, ShellModel)] {
+        let processes = ProcessesPreview.scenes[0].manifest
+        let planned: [(String, String)] = [
+            ("Telemetry", "waveform.path.ecg"), ("Displays", "sun.max"), ("Battery", "battery.75percent"), ("Fans", "fanblades"),
+            ("Boost", "bolt"), ("Capture", "camera.viewfinder"), ("Radar", "dot.radiowaves.left.and.right"), ("Cleaner", "trash"),
+            ("Lockdown", "lock.shield"), ("Tools", "wrench.and.screwdriver"),
+        ]
+        func standIn(_ entry: (String, String), chips: [String] = [], availability: Availability = .ready) -> ModuleManifest {
+            ModuleManifest(id: ModuleID(rawValue: entry.0.lowercased()), title: entry.0, symbol: entry.1, summary: "Not built yet", probe: { availability }) { _ in
+                StandIn(title: entry.0, chips: chips)
+            }
+        }
+
+        let modules = shell([processes], root: .on)
+        modules.toggleModules()
+        let palette = shell([processes])
+        palette.togglePalette()
+        palette.text = "sy"
+        let paletteEmpty = shell([processes])
+        paletteEmpty.togglePalette()
+
+        let dock = shell([processes, standIn(planned[1]), standIn(planned[9])])
+        let full = shell([processes] + planned.map { standIn($0) })
+        full.open("displays")
+        let chips = shell([processes, standIn(planned[9], chips: ["Awake 42 min", "Mic lock"])])
+        let manyChips = shell([processes, standIn(planned[9], chips: ["Awake 42 min", "Mic lock", "Clean mode", "Boost", "Dimmed to 40 %"])])
+        let sheet = shell([processes, standIn(planned[1], chips: ["Awake 42 min"]), standIn(planned[3], availability: .unavailable("This Mac has no fans.")),
+                           standIn(planned[5], availability: .limited("Needs Screen Recording"))])
+        sheet.setEnabled("fans", true)
+        sheet.toggleModules()
+        let nothing = shell([processes])
+        nothing.setEnabled(processes.id, false)
+        return [("modules", modules), ("palette", palette), ("palette-all", paletteEmpty), ("check-dock", dock), ("check-dock-full", full),
+                ("check-chips", chips), ("check-chips-many", manyChips), ("check-modules", sheet), ("check-nothing-on", nothing)]
     }
 
     /// Hosts the view in an off-screen window and draws it into a bitmap with two pixels per point,
@@ -58,7 +109,7 @@ enum Preview {
         return bitmap
     }
 
-    private static func write(_ bitmap: NSBitmapImageRep?, to url: URL) {
+    static func write(_ bitmap: NSBitmapImageRep?, to url: URL) {
         guard let data = bitmap?.representation(using: .png, properties: [:]) else { return }
         try? data.write(to: url)
     }
@@ -73,152 +124,42 @@ enum Preview {
         CGImageDestinationFinalize(destination)
     }
 
-    // MARK: Fixtures
+}
 
-    private static let scenes: [(String, AppModel.Fixture)] = {
-        let apps = running.filter { $0.kind == .app }
-        let huddle = apps[1]
-        let vpn = running.first { $0.name == "Tunnel VPN" }!
-        let guarded = AppModel.Diagnosis(obstacle: .shielded, guardian: "Tunnel Labs Inc.")
-        return [
-            ("apps", .init(programs: running, selection: [huddle.id, apps[4].id])),
-            ("background", .init(programs: running, root: .on, tab: .background, selection: [vpn.id])),
-            ("system", .init(programs: running, tab: .system)),
-            ("search", .init(programs: running, tab: .background, query: "sync")),
-            ("gone", .init(programs: running.filter { $0.id != huddle.id },
-                           notice: .init(title: "Huddle is gone.", reopen: URL(fileURLWithPath: huddle.id)))),
-            ("resists", .init(programs: running, tab: .background,
-                              notice: .init(title: "Tunnel VPN resists.", detail: "It runs as root. Unlock root access at the top right.", isWarning: true))),
-            ("protected", .init(programs: running, diagnoses: [vpn.id: guarded], root: .on, tab: .background,
-                                notice: .init(title: "Tunnel VPN is protected.",
-                                              detail: "Tunnel Labs Inc. vetoes the kill. Its launch job is off from the next login.", isWarning: true))),
-            // The longest headline the app can produce has to stay readable.
-            ("protected-long", .init(programs: running, root: .on, tab: .background,
-                                     notice: .init(title: "Meridian Endpoint Security Tools is protected.",
-                                                   detail: "Meridian Systems GmbH vetoes the kill. Only its own uninstaller can stop it.", isWarning: true))),
-            ("blocked", .init(programs: running.filter { $0.name != "huddle-updater" }, rules: rules, diagnoses: [vpn.id: guarded],
-                              root: .on, tab: .blocked)),
-            ("blocked-empty", .init(programs: running, tab: .blocked)),
-        ]
-    }()
+/// Stands in for a module that does not exist yet.
+@MainActor
+@Observable
+private final class StandIn: ForcequitterModule {
+    private let title: String
+    private var chips: [String]
 
-    /// The story the animation tells, with the time each frame stays on screen.
-    private static let demo: [(AppModel.Fixture, Double)] = {
-        let huddle = running.first { $0.name == "Huddle" }!
-        let banned = running.filter { ["Nimbus Sync", "Tunnel VPN"].contains($0.name) }
-        let afterQuit = running.filter { $0.id != huddle.id }
-        let afterBlock = afterQuit.filter { program in !banned.contains { $0.id == program.id } }
-        let fresh = banned.map { BlockRule(target: $0.target, name: $0.name, bundleID: nil, since: Date(timeIntervalSince1970: 1_797_700_000)) }
-        return [
-            (.init(programs: running), 1.5),
-            (.init(programs: running, selection: [huddle.id]), 1.0),
-            (.init(programs: afterQuit, notice: .init(title: "Huddle is gone.", reopen: URL(fileURLWithPath: huddle.id))), 1.8),
-            (.init(programs: afterQuit, root: .on, tab: .background, notice: .init(title: "Who has to go, jexnator?")), 1.0),
-            (.init(programs: afterQuit, root: .on, tab: .background, selection: Set(banned.map(\.id)), notice: .init(title: "Who has to go, jexnator?")), 1.1),
-            (.init(programs: afterBlock, root: .on, tab: .background, notice: .init(title: "2 programs stay out.")), 1.8),
-            (.init(programs: afterBlock, rules: (rules.filter { ["Adware Helper", "Stream Deck Lite"].contains($0.name) } + fresh).sorted { $0.name < $1.name },
-                   root: .on, tab: .blocked), 2.6),
-        ]
-    }()
+    init(title: String, chips: [String]) {
+        self.title = title
+        self.chips = chips
+    }
 
-    /// Invented third-party software next to real macOS apps; no real vendor is shown in the README.
-    private static let running: [Program] = {
-        var pid: pid_t = 600
-        func program(_ executable: String, _ kind: Program.Kind, processes: Int = 1, root: Bool = false, name: String? = nil) -> Program {
-            let entries = (0..<processes).map { index -> ProcessEntry in
-                pid += 1
-                return ProcessEntry(pid: pid, parent: 1, uid: root && index == 0 ? 0 : getuid(), path: executable)
-            }
-            let id = Location.root(of: executable)
-            return Program(id: id, name: name ?? Location.name(of: id), kind: kind, processes: entries)
+    func start() {}
+
+    var headline: Headline { Headline(title: "\(title) goes here.") }
+
+    var states: [ActiveState] {
+        chips.map { chip in
+            ActiveState(id: chip, symbol: "cup.and.saucer.fill", title: chip) { [weak self] in self?.chips.removeAll { $0 == chip } }
         }
-        func app(_ bundle: String, _ kind: Program.Kind, processes: Int = 1, root: Bool = false, name: String? = nil) -> Program {
-            program("\(bundle)/Contents/MacOS/\(Location.name(of: bundle))", kind, processes: processes, root: root, name: name)
-        }
-        let core = "/System/Library/CoreServices"
-        return [
-            app("\(core)/Finder.app", .app),
-            app("/Applications/Huddle.app", .app, processes: 9),
-            app("/System/Applications/Mail.app", .app, processes: 3),
-            app("/System/Applications/Music.app", .app),
-            app("/Applications/Nimbus Notes.app", .app, processes: 6),
-            app("/Applications/Safari.app", .app, processes: 14),
-            app("/System/Applications/Utilities/Terminal.app", .app, processes: 4),
-            app("/Applications/Keymap.app", .agent),
-            app("/Applications/Nimbus Sync.app", .agent, processes: 3, root: true),
-            app("/Applications/PixelShot.app", .agent),
-            app("/Library/Application Support/PrintPilot/PrintPilot Agent.app", .agent, processes: 2),
-            app("/Applications/Tunnel VPN.app", .agent, processes: 2, root: true),
-            program("/Library/PrivilegedHelperTools/com.nimbus.syncd", .process, root: true),
-            program("/opt/homebrew/bin/fish", .process, processes: 2),
-            program("/Library/Application Support/Huddle/huddle-updater", .process),
-            program("/Library/Application Support/PrintPilot/telemetryd", .process, root: true),
-            program("/Library/SystemExtensions/0B3F/com.tunnel.filter.systemextension/Contents/MacOS/com.tunnel.filter", .process, root: true),
-            app("\(core)/ControlCenter.app", .system, name: "Control Center"),
-            app("\(core)/Dock.app", .system),
-            program("/sbin/launchd", .system, root: true),
-            app("\(core)/loginwindow.app", .system),
-            program("/usr/libexec/logd", .system, root: true),
-            program("/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds", .system, root: true),
-            app("\(core)/Spotlight.app", .system),
-            app("\(core)/SystemUIServer.app", .system),
-            program("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer", .system, root: true),
-        ]
-    }()
+    }
 
-    private static let rules: [BlockRule] = [
-        BlockRule(target: Target(path: "/Applications/Adware Helper.app"), name: "Adware Helper", bundleID: nil,
-                  since: Date(timeIntervalSince1970: 1_796_000_000), strikes: 41),
-        BlockRule(target: Target(path: "/Library/Application Support/Huddle/huddle-updater"), name: "huddle-updater", bundleID: nil,
-                  since: Date(timeIntervalSince1970: 1_797_300_000), strikes: 1),
-        BlockRule(target: Target(path: "/Applications/Stream Deck Lite.app"), name: "Stream Deck Lite", bundleID: nil,
-                  since: Date(timeIntervalSince1970: 1_797_600_000)),
-        BlockRule(target: Target(path: "/Applications/Tunnel VPN.app"), name: "Tunnel VPN", bundleID: nil,
-                  since: Date(timeIntervalSince1970: 1_797_700_000), strikes: 7),
-    ]
-
-    /// Draws icons for the invented apps, so the screenshots do not show rows of blank placeholders.
-    private static func seedIcons() {
-        let invented: [(String, String, UInt32)] = [
-            ("/Applications/Huddle.app", "video.fill", 0x6E56CF),
-            ("/Applications/Nimbus Notes.app", "note.text", 0xE2A336),
-            ("/Applications/Keymap.app", "keyboard.fill", 0x5B6B7A),
-            ("/Applications/Nimbus Sync.app", "arrow.triangle.2.circlepath", 0x3B82C4),
-            ("/Applications/PixelShot.app", "camera.viewfinder", 0xC4533B),
-            ("/Library/Application Support/PrintPilot/PrintPilot Agent.app", "printer.fill", 0x4E8F6B),
-            ("/Applications/Tunnel VPN.app", "lock.shield.fill", 0x2F7D6D),
-            ("/Applications/Adware Helper.app", "megaphone.fill", 0xB0486A),
-            ("/Applications/Stream Deck Lite.app", "square.grid.3x3.fill", 0x444B8C),
-        ]
-        for (path, symbol, colour) in invented {
-            let icon = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
-                let body = rect.insetBy(dx: 6, dy: 6)
-                NSColor(srgbRed: CGFloat(colour >> 16 & 0xFF) / 255, green: CGFloat(colour >> 8 & 0xFF) / 255,
-                        blue: CGFloat(colour & 0xFF) / 255, alpha: 1).setFill()
-                NSBezierPath(roundedRect: body, xRadius: 12, yRadius: 12).fill()
-                let configuration = NSImage.SymbolConfiguration(pointSize: 24, weight: .semibold)
-                    .applying(.init(paletteColors: [.white]))
-                if let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(configuration) {
-                    glyph.draw(in: CGRect(x: rect.midX - glyph.size.width / 2, y: rect.midY - glyph.size.height / 2,
-                                          width: glyph.size.width, height: glyph.size.height))
-                }
-                return true
-            }
-            Icons.seed(icon, for: path)
-        }
-        let executable = NSWorkspace.shared.icon(for: .unixExecutable)
-        for program in running where program.kind == .process { Icons.seed(executable, for: program.id) }
-        for rule in rules where !Location.isBundle(rule.id) { Icons.seed(executable, for: rule.id) }
+    func view() -> AnyView {
+        AnyView(EmptyState(""))
     }
 }
 
 /// The panel on an opaque stage. A GIF has no soft transparency, so the rounded corners need a background.
 private struct Backdrop: View {
     static let size = CGSize(width: Theme.panelSize.width + 56, height: Theme.panelSize.height + 56)
-    let model: AppModel
+    let shell: ShellModel
 
     var body: some View {
-        PanelView(model: model)
+        PanelView(shell: shell)
             .frame(width: Theme.panelSize.width, height: Theme.panelSize.height)
             .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
             .frame(width: Self.size.width, height: Self.size.height)

@@ -1,0 +1,114 @@
+import SwiftUI
+
+/// Shared anatomy of a list row: icon, two lines of text, trailing controls.
+public struct ListRow<Icon: View, Trailing: View>: View {
+    private let title: String
+    private let detail: String
+    private let detailTint: Color
+    private let detailLines: Int
+    private let isLit: Bool
+    private let icon: Icon
+    private let trailing: Trailing
+
+    @State private var isHovered = false
+
+    /// - Parameter detailLines: More than one lets a long second line wrap and the row grow with it.
+    public init(title: String, detail: String, detailTint: Color = Theme.tertiary, detailLines: Int = 1, isLit: Bool = false,
+                @ViewBuilder icon: () -> Icon, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.detail = detail
+        self.detailTint = detailTint
+        self.detailLines = detailLines
+        self.isLit = isLit
+        self.icon = icon()
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        HStack(spacing: 11) {
+            icon.frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.primary).lineLimit(1)
+                if !detail.isEmpty {
+                    Text(detail).font(.system(size: 11.5)).foregroundStyle(detailTint).lineLimit(detailLines)
+                        .truncationMode(detailLines > 1 ? .tail : .middle).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, detailLines > 1 ? 7 : 0)
+        .frame(minHeight: 48)
+        .background(isLit || isHovered ? Theme.highlight : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// The Finder icon of a file or bundle.
+public struct FileIcon: View {
+    private let path: String
+
+    public init(_ path: String) {
+        self.path = path
+    }
+
+    public var body: some View {
+        Image(nsImage: Icons.icon(for: path)).resizable().interpolation(.high)
+    }
+}
+
+/// An SF Symbol on a small tile, for rows that have no icon of their own.
+public struct SymbolIcon: View {
+    private let symbol: String
+
+    public init(_ symbol: String) {
+        self.symbol = symbol
+    }
+
+    public var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Theme.primary)
+            .frame(width: 30, height: 30)
+            .background(Theme.control, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+}
+
+public struct SectionTitle: View {
+    private let title: String
+
+    public init(_ title: String) {
+        self.title = title
+    }
+
+    public var body: some View {
+        Text(title.uppercased())
+            .font(.system(size: 10.5, weight: .semibold))
+            .tracking(0.8)
+            .foregroundStyle(Theme.tertiary)
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// What a list says when it has nothing to show.
+public struct EmptyState: View {
+    private let text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+
+    public var body: some View {
+        Text(text)
+            .font(Theme.display(17))
+            .foregroundStyle(Theme.tertiary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 32)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

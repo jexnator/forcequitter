@@ -6,7 +6,7 @@ import ServiceManagement
 /// and a few ways to be seen.
 @MainActor
 @Observable
-public final class Host {
+public final class ModuleHost {
     public private(set) var root: RootAccess.State
     public private(set) var launchesAtLogin: Bool
     /// Counts finished actions; the mark in the header is pressed once for each.

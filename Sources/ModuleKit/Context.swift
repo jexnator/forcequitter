@@ -25,7 +25,7 @@ public final class Hold {
 @MainActor
 public final class ModuleContext {
     /// What the shell shares with every module.
-    public let host: Host
+    public let host: ModuleHost
     /// Folder for the module's own files.
     public let directory: URL
 
@@ -43,13 +43,13 @@ public final class ModuleContext {
     private var isRevoked = false
     private(set) var isWatched = false
 
-    public init(host: Host, directory: URL, pulse: Pulse) {
+    public init(host: ModuleHost, directory: URL, pulse: Pulse) {
         self.host = host
         self.directory = directory
         self.pulse = pulse
     }
 
-    /// Repeats `work` while the module is on screen, and never otherwise. The only clock a module gets.
+    /// Repeats `work` while the module can be seen, and never otherwise. The only clock a module gets.
     /// - Parameter note: Says what runs, in words the list of modules can show.
     public func sample(every seconds: TimeInterval, _ note: String, _ work: @escaping @MainActor () -> Void) {
         guard !isRevoked else { return }
@@ -101,7 +101,7 @@ public final class ModuleContext {
 
     var isClear: Bool { holds.isEmpty && samples.isEmpty }
 
-    /// Starts or stops the module's clocks as it comes on screen or leaves it.
+    /// Starts or stops the module's clocks as it comes into view or goes out of it.
     func watch(_ isWatched: Bool) {
         guard isWatched != self.isWatched else { return }
         self.isWatched = isWatched

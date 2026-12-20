@@ -52,7 +52,7 @@ final class Probe: ForcequitterModule {
 final class Bench {
     let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
     let pulse = Pulse()
-    let host = Host(root: .off)
+    let host = ModuleHost(root: .off)
     private(set) var created = 0
     private var probes: [ModuleID: () -> Probe?] = [:]
     var availability = Availability.ready
@@ -107,6 +107,13 @@ final class Bench {
         #expect(bench.pulse.period == 2)
         bench.pulse.beat()
         #expect(bench.probe("a")?.ticks == 1)
+
+        // Covered by the palette it stays on screen and keeps its state, but nothing ticks.
+        registry.panel(isOpen: true, isCovered: true)
+        #expect(!bench.pulse.isRunning && bench.probe("a")?.log == ["start", "watched"])
+        #expect(registry.holdings(of: "a") == ["Watches something"])
+        registry.panel(isOpen: true)
+        #expect(bench.pulse.isRunning && bench.probe("a")?.log == ["start", "watched"])
 
         registry.panel(isOpen: false)
         #expect(!bench.pulse.isRunning)

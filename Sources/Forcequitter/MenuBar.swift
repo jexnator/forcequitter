@@ -10,18 +10,19 @@ import SwiftUI
 /// while the panel is open, and flashes whenever a blocked program is stopped.
 @MainActor
 final class MenuBarController: NSObject, NSWindowDelegate {
-    private let model: AppModel
+    private let shell: ShellModel
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     /// Exists only while it is on screen; its view tree is released when it closes.
     private var panel: Panel?
     private var closedAt = Date.distantPast
     private var animation: Timer?
 
-    init(model: AppModel) {
-        self.model = model
+    init(shell: ShellModel) {
+        self.shell = shell
         super.init()
-        model.onStrike = { [weak self] in self?.flash() }
-        model.onReveal = { [weak self] in self?.open() }
+        shell.host.onFlash = { [weak self] in self?.flash() }
+        shell.host.onReveal = { [weak self] in self?.open() }
+        shell.close = { [weak self] in self?.close() }
         guard let button = item.button else { return }
         button.image = Mark.statusImage(lit: false)
         button.toolTip = "Forcequitter"
@@ -34,7 +35,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     @objc private func clicked() {
         if NSApp.currentEvent?.type == .rightMouseUp {
             // Attached for the duration of one click, so the left button keeps opening the panel.
-            item.menu = AppMenu.make(for: model)
+            item.menu = makeMenu()
             item.button?.performClick(nil)
             item.menu = nil
         } else if panel != nil {
@@ -95,7 +96,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         let panel = makePanel()
         panel.setFrame(CGRect(x: x, y: top - size.height, width: size.width, height: size.height), display: false)
         self.panel = panel
-        model.panelDidOpen()
+        shell.panelDidOpen()
         panel.makeKeyAndOrderFront(nil)
         press(lit: true)
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
@@ -110,7 +111,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         animation?.invalidate()
         item.button?.image = Mark.statusImage(lit: false)
         closedAt = Date()
-        model.panelDidClose()
+        shell.panelDidClose()
         Icons.clear()
     }
 
@@ -121,7 +122,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private func makePanel() -> Panel {
         let panel = Panel(contentRect: CGRect(origin: .zero, size: Theme.panelSize),
                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        let host = NSHostingView(rootView: PanelView(model: model))
+        let host = NSHostingView(rootView: PanelView(shell: shell))
         // The window dictates the size; the content adapts, e.g. on a small display.
         host.sizingOptions = []
         panel.contentView = host
@@ -134,32 +135,39 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         panel.isMovable = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.delegate = self
-        panel.onKey = { [weak self] event in self?.handle(event) ?? false }
+        panel.onKey = { [weak self] event in self?.shell.handle(event) ?? false }
         return panel
     }
 
-    /// Keyboard control of the panel. Returns false for keys that belong to the search field.
-    private func handle(_ event: NSEvent) -> Bool {
-        let command = event.modifierFlags.contains(.command), shift = event.modifierFlags.contains(.shift)
-        switch event.keyCode {
-        case 126: model.moveCursor(by: -1, extending: shift)
-        case 125: model.moveCursor(by: 1, extending: shift)
-        case 36, 76: model.terminate(command ? .block : .quit)
-        case 53: if !model.clearInput() { close() }
-        default:
-            guard command, let key = event.charactersIgnoringModifiers else { return false }
-            if key == "q" {
-                NSApp.terminate(nil)
-            } else if key == "a" {
-                // Deliberately not "select the search text": the rows are what an action applies to.
-                model.selectAll()
-            } else if let number = Int(key), let tab = AppModel.Tab(rawValue: number - 1) {
-                model.tab = tab
-            } else {
-                return false
-            }
+    /// The menu behind a right-click on the status item: the settings that should be reachable
+    /// without opening the panel.
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(ActionItem("Modules and Settings…") { [weak self] in
+            self?.open()
+            if self?.shell.overlay != .modules { self?.shell.toggleModules() }
+        })
+        menu.addItem(ActionItem("Launch at Login", isOn: shell.host.launchesAtLogin) { [shell] in shell.toggleLaunchAtLogin() })
+        let root = ActionItem(rootTitle) { [shell] in shell.switchRoot() }
+        root.isEnabled = shell.host.root != .unavailable
+        menu.addItem(root)
+        menu.addItem(.separator())
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development build"
+        let about = NSMenuItem(title: "Forcequitter \(version)", action: nil, keyEquivalent: "")
+        about.isEnabled = false
+        menu.addItem(about)
+        menu.addItem(ActionItem("Quit Forcequitter", key: "q") { NSApp.terminate(nil) })
+        return menu
+    }
+
+    private var rootTitle: String {
+        switch shell.host.root {
+        case .on: "Turn Off Root Access"
+        case .off: "Turn On Root Access…"
+        case .needsApproval: "Approve Root Access…"
+        case .unavailable: "Root Access Needs a Signed Build"
         }
-        return true
     }
 }
 
@@ -172,39 +180,6 @@ final class Panel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, onKey?(event) == true { return }
         super.sendEvent(event)
-    }
-}
-
-/// The app's only menu, shared by the header button and a right-click on the status item.
-@MainActor
-enum AppMenu {
-    static func make(for model: AppModel) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addItem(ActionItem("Launch at Login", isOn: model.launchesAtLogin) { model.toggleLaunchAtLogin() })
-        let root = ActionItem(rootTitle(model.root)) { model.switchRoot() }
-        root.isEnabled = model.root != .unavailable
-        menu.addItem(root)
-        menu.addItem(.separator())
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development build"
-        let about = NSMenuItem(title: "Forcequitter \(version)", action: nil, keyEquivalent: "")
-        about.isEnabled = false
-        menu.addItem(about)
-        menu.addItem(ActionItem("Quit Forcequitter", key: "q") { NSApp.terminate(nil) })
-        return menu
-    }
-
-    static func pop(for model: AppModel) {
-        make(for: model).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    private static func rootTitle(_ state: RootAccess.State) -> String {
-        switch state {
-        case .on: "Turn Off Root Access"
-        case .off: "Turn On Root Access…"
-        case .needsApproval: "Approve Root Access…"
-        case .unavailable: "Root Access Needs a Signed Build"
-        }
     }
 }
 

@@ -12,7 +12,7 @@ import Testing
 
     private let pulse = Pulse()
     private func context() -> ModuleContext {
-        ModuleContext(host: Host(root: .off), directory: FileManager.default.temporaryDirectory, pulse: pulse)
+        ModuleContext(host: ModuleHost(root: .off), directory: FileManager.default.temporaryDirectory, pulse: pulse)
     }
 
     private func settle() async {
@@ -101,7 +101,7 @@ import Testing
     }
 
     @Test func aFixedHostIgnoresTheMachine() throws {
-        let host = Host(root: .needsApproval, launchesAtLogin: true)
+        let host = ModuleHost(root: .needsApproval, launchesAtLogin: true)
         host.refresh()
         host.setRoot(true)
         try host.setLaunchesAtLogin(false)

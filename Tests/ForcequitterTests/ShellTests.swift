@@ -1,0 +1,189 @@
+import AppKit
+import DesignKit
+import Foundation
+import Processes
+import Testing
+@testable import Forcequitter
+@testable import ModuleKit
+
+/// Drives the shell the way the panel does: with key events and the composer's text.
+@MainActor
+@Suite(.serialized)
+struct ShellTests {
+    private let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    /// The shipped modules against real processes, with their files in a temporary folder and
+    /// root access fixed to off, so neither the user's block list nor the helper is touched.
+    private func liveShell() -> (shell: ShellModel, pulse: Pulse) {
+        let host = ModuleHost(root: .off), pulse = Pulse()
+        let registry = Registry(manifests: Roster.modules, defaults: Roster.defaults, host: host, pulse: pulse, directory: directory)
+        return (ShellModel(registry: registry, host: host, pulse: pulse, userName: "Ada"), pulse)
+    }
+
+    private func press(_ shell: ShellModel, _ code: UInt16, _ characters: String = "", _ flags: NSEvent.ModifierFlags = []) -> Bool {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                     characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+        return event.map(shell.handle) ?? false
+    }
+
+    private enum Code {
+        static let `return`: UInt16 = 36, tab: UInt16 = 48, escape: UInt16 = 53, down: UInt16 = 125, up: UInt16 = 126, k: UInt16 = 40, comma: UInt16 = 43
+    }
+
+    @Test func thePanelRendersLiveDataInBothAppearances() throws {
+        let (shell, _) = liveShell()
+        shell.panelDidOpen()
+        defer { shell.panelDidClose() }
+        #expect(shell.headline.title.hasPrefix("Who has to go"))
+        for (appearance, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            let bitmap = try #require(Preview.render(PanelView(shell: shell), size: Theme.panelSize, appearance: appearance))
+            // The canvas colour in the middle of the top edge proves the view was drawn, not a blank bitmap.
+            let canvas = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 6))
+            #expect(canvas.alphaComponent > 0.99)
+            #expect(appearance == .darkAqua ? canvas.brightnessComponent < 0.2 : canvas.brightnessComponent > 0.9)
+            // Opt-in export for a look at the real thing; never written by default, it shows what runs on this Mac.
+            if let directory = ProcessInfo.processInfo.environment["FORCEQUITTER_RENDER_DIR"] {
+                try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appending(path: "live-\(name).png"))
+            }
+        }
+    }
+
+    @Test func everyShippedModuleCostsNothingWhileIdleAndLeavesNothingBehind() throws {
+        final class Witness {
+            var context: ModuleContext?
+            weak var module: (any ForcequitterModule)?
+        }
+        for manifest in Roster.modules {
+            let witness = Witness(), host = ModuleHost(root: .off), pulse = Pulse()
+            let watched = ModuleManifest(id: manifest.id, title: manifest.title, symbol: manifest.symbol, summary: manifest.summary) { context in
+                let module = manifest.make(context)
+                witness.context = context
+                witness.module = module
+                return module
+            }
+            let registry = Registry(manifests: [watched], defaults: [manifest.id], host: host, pulse: pulse, directory: directory)
+            let context = try #require(witness.context)
+
+            // Switched on, panel closed, nothing configured: no clock, and nothing held that would be shown.
+            #expect(!pulse.isRunning, "\(manifest.title) ticks with the panel closed")
+            #expect(registry.holdings(of: manifest.id).isEmpty, "\(manifest.title) holds something while idle")
+
+            registry.panel(isOpen: true)
+            registry.panel(isOpen: true, isCovered: true)
+            #expect(!pulse.isRunning, "\(manifest.title) ticks while it cannot be seen")
+            registry.panel(isOpen: false)
+            #expect(!pulse.isRunning)
+
+            registry.setEnabled(manifest.id, false)
+            #expect(witness.module == nil, "\(manifest.title) is still alive after being switched off")
+            #expect(context.isClear, "\(manifest.title) left something in its ledger")
+        }
+    }
+
+    @Test func thePaletteFindsACommandAndRunsIt() throws {
+        let shell = Preview.shell([ProcessesPreview.scenes[0].manifest])
+        let module = try #require(shell.registry.current)
+        #expect(shell.overlay == nil && shell.prompt == "Search")
+
+        #expect(press(shell, Code.k, "k", .command))
+        #expect(shell.overlay == .palette && shell.prompt == "Run a command")
+        #expect(shell.headline.title == "What now, jexnator?")
+        // Typed text goes to the palette now, not to the module's search.
+        shell.text = "blocked"
+        #expect(module.query.isEmpty)
+        #expect(shell.commands.first?.title == "Show blocked programs")
+        #expect(press(shell, Code.return))
+        #expect(shell.overlay == nil && module.scope == "3" && shell.text.isEmpty)
+
+        // An empty palette is a menu of everything, modules first, then the app itself.
+        #expect(press(shell, Code.k, "k", .command))
+        #expect(shell.commands.first?.title == "Show apps" && shell.commands.last?.title == "Quit Forcequitter")
+        #expect(shell.commands.contains { $0.title == "Turn off Processes" })
+        #expect(press(shell, Code.down) && press(shell, Code.down) && shell.highlighted == 2)
+        #expect(press(shell, Code.up) && shell.highlighted == 1)
+        shell.text = "zzz"
+        #expect(shell.commands.isEmpty && shell.highlighted == 0)
+        #expect(shell.headline.detail == "No command matches “zzz”.")
+
+        // Escape first empties the field, then leaves the palette.
+        #expect(press(shell, Code.escape) && shell.overlay == .palette && shell.text.isEmpty)
+        #expect(press(shell, Code.escape) && shell.overlay == nil)
+    }
+
+    @Test func keysReachTheModuleOnScreenAndItsButtons() throws {
+        let scene = try #require(ProcessesPreview.scenes.first { $0.name == "system" })
+        let shell = Preview.shell([scene.manifest])
+        let module = try #require(shell.registry.current)
+        var closed = 0
+        shell.close = { closed += 1 }
+
+        // ⌃⇥ walks the scopes in both directions and wraps around.
+        #expect(module.scope == "2")
+        #expect(press(shell, Code.tab, "\t", .control) && module.scope == "3")
+        #expect(press(shell, Code.tab, "\t", .control) && module.scope == "0")
+        #expect(press(shell, Code.tab, "\t", [.control, .shift]) && module.scope == "3")
+        #expect(!press(shell, Code.tab, "\t"))
+        module.scope = "0"
+
+        // Typing searches the module, and the arrow keys move its highlight.
+        shell.text = "hud"
+        #expect(module.query == "hud" && shell.text == "hud")
+        #expect(module.actions.first { $0.role == .primary }?.isEnabled == true)
+        // Escape goes to the module first: it empties the search, then drops the ticks. The panel
+        // only closes once the module has nothing left to clear.
+        #expect(press(shell, Code.escape) && module.query.isEmpty && closed == 0)
+        #expect(press(shell, 0, "a", .command))
+        #expect(module.actions.first { $0.role == .primary }?.count == 7)
+        #expect(press(shell, Code.escape) && closed == 0)
+        #expect(module.actions.first { $0.role == .primary }?.isEnabled == false)
+        #expect(press(shell, Code.escape) && closed == 1)
+
+        // A key the shell has no use for goes on to the text field.
+        #expect(!press(shell, 0, "a"))
+        #expect(!press(shell, 7, "x", .command))
+    }
+
+    @Test func theListOfModulesIsHomeWhenNothingIsSwitchedOn() throws {
+        let shell = Preview.shell([ProcessesPreview.scenes[0].manifest])
+        var closed = 0
+        shell.close = { closed += 1 }
+        #expect(press(shell, Code.comma, ",", .command) && shell.overlay == .modules)
+        #expect(shell.headline.title == "Modules" && shell.prompt == "Search modules and settings")
+        // Typing over the list searches modules, settings and everything else.
+        shell.text = "root"
+        #expect(shell.overlay == .palette)
+        #expect(press(shell, Code.escape) && press(shell, Code.escape) && shell.overlay == nil)
+
+        shell.setEnabled("processes", false)
+        #expect(shell.registry.current == nil && shell.overlay == .modules)
+        #expect(shell.headline.title == "Modules")
+        // There is nothing to go back to: the header button stays put and Escape closes the panel.
+        shell.toggleModules()
+        #expect(shell.overlay == .modules)
+        #expect(press(shell, Code.escape) && closed == 1)
+        #expect(shell.commands.contains { $0.title == "Turn on Processes" })
+
+        shell.setEnabled("processes", true)
+        #expect(shell.registry.active == "processes")
+        #expect(press(shell, 18, "1", .command) && shell.overlay == nil)
+        shell.panelDidClose()
+        shell.panelDidOpen()
+        #expect(shell.overlay == nil)
+    }
+
+    @Test func theShellSpeaksUpAboutRootAccess() {
+        let unsigned = Preview.shell([ProcessesPreview.scenes[0].manifest], root: .unavailable)
+        unsigned.rootPressed()
+        #expect(unsigned.headline.title == "This build has no root access." && unsigned.headline.isAlert)
+        #expect(!unsigned.commands.contains { $0.id == "shell.root" })
+
+        let unlocked = Preview.shell([ProcessesPreview.scenes[0].manifest], root: .on)
+        unlocked.rootPressed()
+        #expect(unlocked.headline.title == "Root access is on.")
+        #expect(unlocked.commands.contains { $0.title == "Turn off root access" })
+        // What the shell had to say goes away with the panel.
+        unlocked.panelDidClose()
+        unlocked.panelDidOpen()
+        #expect(unlocked.headline.title == "Who has to go, jexnator?")
+    }
+}

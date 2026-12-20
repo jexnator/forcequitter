@@ -157,8 +157,9 @@ public struct ActiveState: Identifiable {
 public protocol ForcequitterModule: AnyObject {
     /// Wires up what reacts to events. Called once, right after creation.
     func start()
-    /// The panel started or stopped showing this module.
-    func attention(_ isWatched: Bool)
+    /// The module came on screen or left it. Covered by the list of modules or the palette it
+    /// stays on screen and keeps its state; only its clocks pause.
+    func attention(_ isOnScreen: Bool)
     /// Hands back to macOS whatever the module took over. Everything registered with the context
     /// is released right afterwards.
     func stop()
@@ -182,7 +183,7 @@ public protocol ForcequitterModule: AnyObject {
 }
 
 public extension ForcequitterModule {
-    func attention(_ isWatched: Bool) {}
+    func attention(_ isOnScreen: Bool) {}
     func stop() {}
 
     var scopes: [Scope] { [] }

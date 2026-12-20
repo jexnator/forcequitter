@@ -23,7 +23,10 @@ public final class Registry {
     /// connected, say) comes back by itself once it can.
     @ObservationIgnored private var wanted: Set<ModuleID>
     @ObservationIgnored private var isOpen = false
-    private let host: Host
+    @ObservationIgnored private var isCovered = false
+    /// Modules that were told they are on screen.
+    @ObservationIgnored private var attended: Set<ModuleID> = []
+    private let host: ModuleHost
     private let pulse: Pulse
     private let directory: URL
     private let store: Store<[String]>
@@ -31,7 +34,7 @@ public final class Registry {
     /// - Parameters:
     ///   - defaults: What is on before the user has chosen anything.
     ///   - directory: Where the choice and the modules' own files are kept.
-    public init(manifests: [ModuleManifest], defaults: [ModuleID] = [], host: Host, pulse: Pulse, directory: URL = Files.home) {
+    public init(manifests: [ModuleManifest], defaults: [ModuleID] = [], host: ModuleHost, pulse: Pulse, directory: URL = Files.home) {
         self.manifests = manifests
         self.host = host
         self.pulse = pulse
@@ -82,9 +85,10 @@ public final class Registry {
         retarget()
     }
 
-    /// The panel opened or closed.
-    public func panel(isOpen: Bool) {
+    /// The panel opened or closed, or something came to lie over the module it shows.
+    public func panel(isOpen: Bool, isCovered: Bool = false) {
         self.isOpen = isOpen
+        self.isCovered = isCovered
         retarget()
     }
 
@@ -119,22 +123,22 @@ public final class Registry {
     private func switchOff(_ id: ModuleID) {
         guard let entry = live.removeValue(forKey: id) else { return }
         enabled.remove(id)
-        if entry.context.isWatched {
-            entry.context.watch(false)
-            entry.module.attention(false)
-        }
+        entry.context.watch(false)
+        if attended.remove(id) != nil { entry.module.attention(false) }
         entry.module.stop()
         // Whatever the module did not give back itself is taken from it here.
         entry.context.revoke()
     }
 
-    /// Only the module the open panel shows is being watched, so only it may sample.
+    /// Only the module the open panel shows is on screen, and its clocks only run while it can
+    /// actually be seen: not while the list of modules or the palette lies over it.
     private func retarget() {
         for (id, entry) in live {
-            let isWatched = isOpen && id == active
-            guard isWatched != entry.context.isWatched else { continue }
-            entry.context.watch(isWatched)
-            entry.module.attention(isWatched)
+            let isOnScreen = isOpen && id == active
+            entry.context.watch(isOnScreen && !isCovered)
+            guard isOnScreen != attended.contains(id) else { continue }
+            if isOnScreen { attended.insert(id) } else { attended.remove(id) }
+            entry.module.attention(isOnScreen)
         }
     }
 }

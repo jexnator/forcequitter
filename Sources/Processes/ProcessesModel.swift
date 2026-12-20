@@ -1,14 +1,14 @@
 import AppKit
-import DesignKit
-import ModuleKit
 import ForcequitterKit
+import ModuleKit
+import Observation
 import ProcessesCore
-import ServiceManagement
 import UniformTypeIdentifiers
 
-/// State and behaviour behind the panel. Lives on the main actor; blocking work goes through `Engine`.
+/// State and behaviour behind the process lists. Lives on the main actor; blocking work goes through `Engine`.
 @MainActor
-final class AppModel: ObservableObject {
+@Observable
+public final class ProcessesModel {
     enum Tab: Int, CaseIterable, Identifiable {
         case apps, background, system, blocked
 
@@ -24,7 +24,7 @@ final class AppModel: ObservableObject {
     }
 
     /// The line under the mark: a greeting while idle, otherwise the result of the last action.
-    struct Notice: Equatable {
+    struct Notice: Equatable, Sendable {
         var title: String
         var detail: String?
         var isWarning = false
@@ -34,7 +34,7 @@ final class AppModel: ObservableObject {
 
     /// What stands between a program and its end, once that is known to be final. Its row says so,
     /// and the sentinel stops trying where trying is pointless.
-    struct Diagnosis: Equatable {
+    struct Diagnosis: Equatable, Sendable {
         let obstacle: Obstacle
         let guardian: String?
 
@@ -62,12 +62,11 @@ final class AppModel: ObservableObject {
         var lostFrontend = false
     }
 
-    /// Fixed content for previews and screenshots.
-    struct Fixture {
+    /// Fixed content for previews and tests.
+    struct Fixture: Sendable {
         var programs: [Program] = []
         var rules: [BlockRule] = []
         var diagnoses: [Program.ID: Diagnosis] = [:]
-        var root = RootAccess.State.off
         var tab = Tab.apps
         var query = ""
         var selection: Set<Program.ID> = []
@@ -75,22 +74,18 @@ final class AppModel: ObservableObject {
         var userName = "jexnator"
     }
 
-    @Published private(set) var programs: [Program] = []
-    @Published private(set) var rules: [BlockRule]
-    @Published private(set) var root: RootAccess.State
-    @Published private(set) var launchesAtLogin: Bool
-    @Published private(set) var notice: Notice?
-    @Published private(set) var diagnoses: [Program.ID: Diagnosis] = [:]
-    @Published private(set) var isBusy = false
-    /// Counts finished actions; the mark turns once for each.
-    @Published private(set) var pulse = 0
+    private(set) var programs: [Program] = []
+    private(set) var rules: [BlockRule]
+    private(set) var notice: Notice?
+    private(set) var diagnoses: [Program.ID: Diagnosis] = [:]
+    private(set) var isBusy = false
     /// Highlighted by the keyboard; the target of an action while nothing is ticked.
-    @Published private(set) var cursor: Program.ID?
-    @Published var selection: Set<Program.ID> = []
-    @Published var tab = Tab.apps {
+    private(set) var cursor: Program.ID?
+    var selection: Set<Program.ID> = []
+    var tab = Tab.apps {
         didSet { if tab != oldValue { selection = []; cursor = nil; anchor = nil } }
     }
-    @Published var query = "" {
+    public var query = "" {
         didSet {
             guard query != oldValue else { return }
             let rows = visible
@@ -99,35 +94,38 @@ final class AppModel: ObservableObject {
             selection.formIntersection(rows.map(\.id))
         }
     }
+    private var hasActed = UserDefaults.standard.bool(forKey: "hasActed")
 
-    /// Called when a blocked program tried to start and was stopped; the status item flashes.
-    var onStrike: (() -> Void)?
-    /// Called when the panel should come back, after a system dialog took its place.
-    var onReveal: (() -> Void)?
-
-    private let isLive: Bool
-    private let greeting: String
-    private let blocklist: Blocklist
-    private lazy var sentinel = Sentinel { [weak self] target in
+    @ObservationIgnored private let context: ModuleContext
+    @ObservationIgnored private let isLive: Bool
+    @ObservationIgnored private let greeting: String
+    @ObservationIgnored private let blocklist: Blocklist
+    @ObservationIgnored private lazy var sentinel = Sentinel { [weak self] target in
         Task { @MainActor in self?.strike(target, rule: target.path) }
     }
-    private var timer: Timer?
-    private var noticeExpiry: Task<Void, Never>?
-    private var isOpen = false
+    /// Held while something is blocked; without a rule the module keeps nothing alive.
+    @ObservationIgnored private var guardDuty: Hold?
+    @ObservationIgnored private var noticeExpiry: Hold?
+    @ObservationIgnored private var isOpen = false
     /// Row of the last plain click; a shift-click selects everything from here to there.
-    private var anchor: Program.ID?
-    private var hasActed = UserDefaults.standard.bool(forKey: "hasActed")
+    @ObservationIgnored private var anchor: Program.ID?
 
     private static let ownRoot = ProcessTable.path(of: getpid()).map(Location.root(of:))
 
-    init(fixture: Fixture? = nil, blocklist: Blocklist = Blocklist()) {
+    private var host: ModuleHost { context.host }
+    var hasRoot: Bool { host.root == .on }
+
+    public convenience init(context: ModuleContext) {
+        self.init(context: context, fixture: nil)
+    }
+
+    init(context: ModuleContext, fixture: Fixture?) {
+        self.context = context
         isLive = fixture == nil
-        self.blocklist = blocklist
+        blocklist = Blocklist(file: context.directory.appending(path: "blocklist.json"))
         let name = fixture?.userName ?? NSFullUserName().split(separator: " ").first.map(String.init)
         greeting = name.map { "Who has to go, \($0)?" } ?? "Who has to go?"
         rules = fixture?.rules ?? blocklist.load()
-        root = fixture?.root ?? RootAccess.state
-        launchesAtLogin = fixture == nil && SMAppService.mainApp.status == .enabled
         if let fixture {
             programs = fixture.programs
             diagnoses = fixture.diagnoses
@@ -139,7 +137,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Undoes everything Forcequitter changed on this Mac: `Forcequitter --reset`, used by `make uninstall`.
+    /// Lifts every block: part of `Forcequitter --reset`, used by `make uninstall`.
     /// Disabled launchd jobs would otherwise stay disabled with nothing left to enable them.
     static func reset() {
         let blocklist = Blocklist()
@@ -151,49 +149,63 @@ final class AppModel: ObservableObject {
             FileHandle.standardError.write(Data("Root access is off. Enable these jobs yourself:\n\(commands)\n".utf8))
         }
         try? blocklist.save([])
-        _ = RootAccess.disable()
-        try? SMAppService.mainApp.unregister()
     }
 
     // MARK: Lifecycle
 
-    /// Arms the block list. Runs for the whole life of the app, with or without the panel.
-    func start() {
+    /// Arms the block list. From here on the module reacts to events, with or without the panel.
+    public func start() {
+        guard isLive else { return }
+        rearm()
+        // Root access arrived or left: judge again what was out of reach before.
+        context.track({ [host] in host.root }) { [weak self] state in
+            guard let self else { return }
+            diagnoses.removeAll()
+            if state == .on { sentinel.watch(rules.map(\.target)) }
+        }
+        context.sample(every: 2, "Refreshes the list every 2 s") { [weak self] in
+            Task { await self?.refresh() }
+        }
+    }
+
+    public func attention(_ isOnScreen: Bool) {
+        isOpen = isOnScreen
+        if isOnScreen {
+            // Synchronous on purpose (a few milliseconds): the first frame already shows the real list.
+            if isLive { apply(Self.snapshot()) }
+        } else {
+            noticeExpiry?.release()
+            query = ""
+            selection = []
+            cursor = nil
+            anchor = nil
+            notice = nil
+            // Nothing is held or computed while nobody is looking.
+            if isLive { programs = [] }
+        }
+    }
+
+    /// Watches for blocked programs, or stops watching once nothing is blocked.
+    private func rearm() {
         guard isLive else { return }
         sentinel.watch(rules.map(\.target))
-        // The sentinel matches by path. This catches a blocked bundle that starts from somewhere else.
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  let bundleID = app.bundleIdentifier else { return }
-            let pid = app.processIdentifier
-            MainActor.assumeIsolated { self?.judge(bundleID: bundleID, pid: pid) }
+        if rules.isEmpty {
+            guardDuty?.release()
+            guardDuty = nil
+        } else if guardDuty == nil {
+            // The sentinel matches by path. This catches a blocked bundle that starts from somewhere else.
+            let center = NSWorkspace.shared.notificationCenter
+            let observer = center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      let bundleID = app.bundleIdentifier else { return }
+                let pid = app.processIdentifier
+                MainActor.assumeIsolated { self?.judge(bundleID: bundleID, pid: pid) }
+            }
+            guardDuty = context.hold("Watches for blocked programs") { [weak self] in
+                center.removeObserver(observer)
+                self?.sentinel.watch([])
+            }
         }
-    }
-
-    func panelDidOpen() {
-        isOpen = true
-        guard isLive else { return }
-        // Synchronous on purpose (a few milliseconds): the first frame already shows the real list.
-        apply(Self.snapshot())
-        refreshStatus()
-        timer = .scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refresh() }
-        }
-    }
-
-    func panelDidClose() {
-        isOpen = false
-        timer?.invalidate()
-        timer = nil
-        query = ""
-        selection = []
-        cursor = nil
-        anchor = nil
-        notice = nil
-        // Nothing is held or computed while the panel is closed.
-        if isLive { programs = [] }
     }
 
     // MARK: Derived state
@@ -234,16 +246,17 @@ final class AppModel: ObservableObject {
 
     var canAct: Bool { !isBusy && !chosen.isEmpty }
 
-    var headline: Notice {
+    /// What the header says: the result of the last action, or where things stand.
+    var banner: Notice {
         if let notice { return notice }
         if tab == .blocked {
             guard !rules.isEmpty else {
                 return Notice(title: "Nothing is blocked.", detail: "Tick a program and press Block to keep it out.")
             }
             return Notice(title: rules.count == 1 ? "1 program stays out." : "\(rules.count) programs stay out.",
-                          detail: launchesAtLogin ? nil : "Blocks hold while Forcequitter runs. Turn on Launch at Login.")
+                          detail: host.launchesAtLogin ? nil : "Blocks hold while Forcequitter runs. Turn on Launch at Login.")
         }
-        if root == .needsApproval {
+        if host.root == .needsApproval {
             return Notice(title: greeting, detail: "Root access waits for your approval in System Settings.")
         }
         return Notice(title: greeting, detail: hasActed ? nil : "Tick what should go, then quit or block it.")
@@ -302,6 +315,17 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    /// Puts the keyboard highlight on a program, in the list it belongs to.
+    func focus(_ program: Program) {
+        query = ""
+        tab = switch program.kind {
+        case .app: .apps
+        case .agent, .process: .background
+        case .system: .system
+        }
+        cursor = program.id
+    }
+
     // MARK: Actions
 
     /// Force quits the chosen programs, or blocks them for good.
@@ -341,16 +365,16 @@ final class AppModel: ObservableObject {
         tab = .blocked
         run([(program, Bundle(path: root)?.bundleIdentifier)], .block)
         // The file dialog closed the panel; bring it back so the new rule is seen.
-        onReveal?()
+        host.reveal()
     }
 
     func unblock(_ rule: BlockRule) {
         rules.removeAll { $0.id == rule.id }
         save()
-        sentinel.watch(rules.map(\.target))
+        rearm()
         let system = rule.services.filter { $0.domain == Launchd.systemDomain }
         let session = rule.services.filter { $0.domain != Launchd.systemDomain }
-        let escalate = root == .on
+        let escalate = hasRoot
         Task {
             await Engine.run {
                 session.forEach(Launchd.restore)
@@ -367,51 +391,13 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    func toggleLaunchAtLogin() {
-        do {
-            if launchesAtLogin { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
-        } catch {
-            show(Notice(title: "Launch at Login failed.", detail: error.localizedDescription, isWarning: true))
-        }
-        launchesAtLogin = SMAppService.mainApp.status == .enabled
-    }
-
-    /// The lock in the header: explains the state, and turns root access on if it is off.
-    func rootPressed() {
-        if root == .on {
-            show(Notice(title: "Root access is on.", detail: "Turn it off from the menu at the top left."))
-        } else {
-            switchRoot()
-        }
-    }
-
-    func switchRoot() {
-        switch root {
-        case .unavailable:
-            show(Notice(title: "This build has no root access.",
-                        detail: "Sign it with a developer certificate, see the README.", isWarning: true))
-        case .on:
-            root = RootAccess.disable()
-            show(Notice(title: "Root access is off."))
-        case .off, .needsApproval:
-            root = RootAccess.enable()
-            if root == .on {
-                sentinel.watch(rules.map(\.target))
-                show(Notice(title: "Root access is on."))
-            } else {
-                // Only the user can approve a root helper; macOS asks for Touch ID or the password there.
-                RootAccess.openSettings()
-            }
-        }
-    }
-
     // MARK: Internals
 
     private func run(_ victims: [(program: Program, bundleID: String?)], _ verdict: Verdict) {
         isBusy = true
         selection = []
         cursor = nil
-        let escalate = root == .on
+        let escalate = hasRoot
         Task {
             var results: [Report] = []
             for (program, bundleID) in victims {
@@ -429,7 +415,7 @@ final class AppModel: ObservableObject {
             }
             if verdict == .block {
                 save()
-                sentinel.watch(rules.map(\.target))
+                rearm()
             }
             if !hasActed {
                 hasActed = true
@@ -444,10 +430,8 @@ final class AppModel: ObservableObject {
                 results[index].lostFrontend = (before.kind == .app || before.kind == .agent) && now?.kind == .process
             }
             isBusy = false
-            pulse += 1
-            // On a Force Touch trackpad the kill is felt, not just seen.
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-            show(Self.notice(for: results, verdict, root: root))
+            host.acknowledge()
+            show(Self.notice(for: results, verdict, root: host.root))
         }
     }
 
@@ -455,7 +439,7 @@ final class AppModel: ObservableObject {
     private func strike(_ target: Target, rule id: String) {
         // A program that is known to be shielded is left alone: another signal changes nothing.
         guard rules.contains(where: { $0.id == id }), diagnoses[id] == nil else { return }
-        let escalate = root == .on
+        let escalate = hasRoot
         Task {
             let outcome = await Engine.run { Engine.terminate(target, .block, escalate: escalate) }
             // The rule may have been lifted while the kill was running.
@@ -465,7 +449,7 @@ final class AppModel: ObservableObject {
             rules[index].services += outcome.services.filter { !rules[index].services.contains($0) }
             if outcome.remaining == 0 {
                 rules[index].strikes += 1
-                onStrike?()
+                host.flash()
             }
             save()
             guard isOpen else { return }
@@ -488,7 +472,6 @@ final class AppModel: ObservableObject {
         let fresh = await Engine.run { Program.group(ProcessTable.snapshot(), frontends: frontends, excluding: own) }
         guard isOpen else { return }
         apply(fresh)
-        refreshStatus()
     }
 
     private func apply(_ fresh: [Program]) {
@@ -498,18 +481,6 @@ final class AppModel: ObservableObject {
         let alive = Set(fresh.map(\.id))
         selection.formIntersection(alive)
         if let cursor, !alive.contains(cursor) { self.cursor = nil }
-    }
-
-    private func refreshStatus() {
-        let state = RootAccess.state
-        if state != root {
-            // Root just arrived: judge again what was out of reach before.
-            diagnoses.removeAll()
-            if state == .on { sentinel.watch(rules.map(\.target)) }
-            root = state
-        }
-        let atLogin = SMAppService.mainApp.status == .enabled
-        if atLogin != launchesAtLogin { launchesAtLogin = atLogin }
     }
 
     /// Remembers an obstacle that no further attempt will change, and forgets it once the program is gone.
@@ -530,11 +501,8 @@ final class AppModel: ObservableObject {
 
     private func show(_ notice: Notice) {
         self.notice = notice
-        noticeExpiry?.cancel()
-        noticeExpiry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(notice.isWarning ? 8 : 5))
-            if !Task.isCancelled { self?.notice = nil }
-        }
+        noticeExpiry?.release()
+        noticeExpiry = context.after(notice.isWarning ? 8 : 5) { [weak self] in self?.notice = nil }
     }
 
     private static func snapshot() -> [Program] {
