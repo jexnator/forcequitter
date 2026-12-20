@@ -120,9 +120,10 @@ Forcequitter only acts on what you tick. It never ends or blocks anything on its
 
 **Footprint**
 
-- 1.2 MB app bundle
-- About 17 MB of memory after launch, about 33 MB once the panel has been opened
-- No CPU use while the panel is closed and nothing is blocked
+- 2.2 MB app bundle
+- About 18 MB of memory after launch, about 32 MB once the panel has been opened
+- No measurable processor use while the panel is closed: 1 ms and 4 wakeups per minute
+- Measured, not estimated: see [Footprint](doc/footprint.md)
 
 </details>
 
