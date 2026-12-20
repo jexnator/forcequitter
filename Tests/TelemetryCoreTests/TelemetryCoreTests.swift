@@ -80,6 +80,62 @@ import TestSupport
     }
 }
 
+@Suite struct CalmTests {
+    private func look(at time: TimeInterval, load: Double, heat: Double? = nil, received: Double = 0) -> Snapshot {
+        var look = Snapshot()
+        look.at = time
+        look.cores = [load, load / 2]
+        look.temperatures = Temperatures(processor: heat)
+        look.graphics = load
+        look.received = received
+        return look
+    }
+
+    @Test func aReadingArrivesByAShareThatGrowsWithTheTimeItStandsFor() {
+        var calm = Calm()
+        // The first look is shown as it is.
+        #expect(calm.take(look(at: 100, load: 0.1, heat: 50, received: 1000)).cores == [0.1, 0.05])
+        // Two seconds of full load: about three fifths of the way there.
+        let burst = calm.take(look(at: 102, load: 1, heat: 80, received: 0))
+        #expect(abs(burst.cores[0] - 0.637) < 0.01 && abs(burst.cores[1] - 0.3185) < 0.01 && abs((burst.graphics ?? 0) - 0.637) < 0.01)
+        #expect(abs((burst.temperatures.processor ?? 0) - 67.9) < 0.2 && abs(burst.received - 403) < 5)
+        // The load lasts: shown in full within three looks.
+        _ = calm.take(look(at: 104, load: 1))
+        #expect(calm.take(look(at: 106, load: 1)).load > 0.7 && calm.take(look(at: 108, load: 1)).cores[0] > 0.97)
+        // What does not change stays where it is, to the digit.
+        var steady = Calm()
+        _ = steady.take(look(at: 1, load: 0.25))
+        #expect(steady.take(look(at: 3, load: 0.25)).cores == [0.25, 0.125])
+    }
+
+    @Test func aLookRightAfterAnotherCountsForAlmostNothingAndALateOneForAll() {
+        var calm = Calm()
+        _ = calm.take(look(at: 10, load: 0.08))
+        // The panel is opened between two ticks: twenty milliseconds were measured, and one busy tick reads as full load.
+        let noise = calm.take(look(at: 10.02, load: 1))
+        #expect(noise.cores[0] < 0.09)
+        // After a long rest the new value is simply the value.
+        #expect(abs(calm.take(look(at: 70, load: 0.5)).cores[0] - 0.5) < 0.001)
+        // A look without a time of its own, or one that is older than the last, is shown as it is.
+        #expect(calm.take(look(at: 0, load: 0.9)).cores[0] == 0.9 && calm.take(look(at: 0, load: 0.2)).cores[0] == 0.2)
+    }
+
+    @Test func whatHasNoCounterpartIsTakenAsItComes() {
+        var calm = Calm()
+        _ = calm.take(look(at: 1, load: 0.2, heat: nil))
+        // A sensor that only now answers, and a Mac that woke with another number of cores.
+        var later = look(at: 3, load: 0.6, heat: 70)
+        later.cores = [0.6, 0.6, 0.6]
+        later.memoryUsed = 42
+        let shown = calm.take(later)
+        #expect(shown.temperatures.processor == 70 && shown.cores == [0.6, 0.6, 0.6] && shown.memoryUsed == 42)
+        // A reading that went away is gone, not kept alive by its past.
+        var gone = look(at: 5, load: 0.6, heat: nil)
+        gone.graphics = nil
+        #expect(calm.take(gone).temperatures.processor == nil && calm.take(gone).graphics == nil)
+    }
+}
+
 @Suite struct MeterTests {
     @Test func thisMacIsReadWithoutAnyPrivilege() async throws {
         let telemetry = Telemetry(sensors: { nil })
@@ -94,6 +150,8 @@ import TestSupport
         #expect(snapshot.memoryTotal == ProcessInfo.processInfo.physicalMemory)
         #expect(snapshot.memoryUsed > 0 && snapshot.memoryUsed < snapshot.memoryTotal)
         #expect(snapshot.received >= 0 && snapshot.sent >= 0)
+        // Every look knows when it was taken, which is what calming the readings goes by.
+        #expect(snapshot.at > 0 && snapshot.at <= ProcessInfo.processInfo.systemUptime)
         if let graphics = snapshot.graphics { #expect((0...1).contains(graphics)) }
         // Without a sensor controller there are no temperatures and no fans, and everything else still stands.
         #expect(snapshot.temperatures.isEmpty && snapshot.fans.isEmpty)

@@ -31,6 +31,7 @@ public final class Telemetry: @unchecked Sendable {
             thermometer = sensors().map(Thermometer.init(bus:))
         }
         var snapshot = Snapshot()
+        snapshot.at = ProcessInfo.processInfo.systemUptime
         snapshot.cores = processor.load()
         snapshot.isEfficiency = processor.isEfficiency
         let memory = MemoryMeter.read()

@@ -25,11 +25,54 @@ public struct Snapshot: Equatable, Sendable {
     /// Bytes per second.
     public var received: Double = 0
     public var sent: Double = 0
+    /// When the look was taken, in seconds since the Mac started. Zero for a look that was made up.
+    public var at: TimeInterval = 0
 
     public init() {}
 
     /// Load across all cores between 0 and 1.
     public var load: Double {
         cores.isEmpty ? 0 : cores.reduce(0, +) / Double(cores.count)
+    }
+}
+
+/// Calms the readings for the eye.
+///
+/// A load is a difference between two looks, so each value is true for its stretch of time and
+/// still jumps from one to the next: half a second of work in one core is a tall bar that is gone
+/// again two seconds later. Shown as they come, such values make a display nervous without
+/// telling more. Every new value is therefore taken over by a share that grows with the time it
+/// stands for. Two seconds weigh about three fifths, so a load that lasts is shown in full within
+/// three looks. A look that comes right after another, as when the panel is opened between two
+/// ticks, measured almost no time, is mostly noise, and counts for almost nothing.
+public struct Calm: Sendable {
+    /// Seconds after which a change has arrived to about two thirds.
+    public static let settling: TimeInterval = 2.2
+
+    private var shown: Snapshot?
+
+    public init() {}
+
+    /// What to show for a look, given what was shown before it.
+    public mutating func take(_ look: Snapshot) -> Snapshot {
+        var next = look
+        // The first look, or one without a time of its own, is shown as it is.
+        if let shown, look.at > shown.at {
+            let share = 1 - exp(-(look.at - shown.at) / Self.settling)
+            func blend(_ before: Double, _ now: Double) -> Double { before + (now - before) * share }
+            func blend(_ before: Double?, _ now: Double?) -> Double? {
+                guard let before, let now else { return now }
+                return blend(before, now)
+            }
+            // A core that was not there before has nothing to be blended with.
+            if shown.cores.count == look.cores.count { next.cores = zip(shown.cores, look.cores).map(blend) }
+            next.graphics = blend(shown.graphics, look.graphics)
+            next.temperatures.processor = blend(shown.temperatures.processor, look.temperatures.processor)
+            next.temperatures.graphics = blend(shown.temperatures.graphics, look.temperatures.graphics)
+            next.received = blend(shown.received, look.received)
+            next.sent = blend(shown.sent, look.sent)
+        }
+        shown = next
+        return next
     }
 }

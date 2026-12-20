@@ -58,6 +58,7 @@ public final class TelemetryModel {
     @ObservationIgnored let userName: String?
     @ObservationIgnored private var clock: Hold?
     @ObservationIgnored private var noticeEnd: Hold?
+    @ObservationIgnored private var calm = Calm()
     @ObservationIgnored private var isOnScreen = false
     @ObservationIgnored private var looks = 0
 
@@ -111,13 +112,14 @@ public final class TelemetryModel {
 
     func take(_ snapshot: Snapshot) {
         looks += 1
-        now = snapshot
-        // The first look has nothing to measure a load or a rate against.
-        guard looks > 1 else { return }
+        // The first look has nothing to measure a load or a rate against: it is kept out of
+        // what is shown, and out of what the next looks are calmed against.
+        guard looks > 1 else { return now = snapshot }
+        now = calm.take(snapshot)
         hasReadings = true
-        load.add(snapshot.load)
-        graphics.add(snapshot.graphics ?? 0)
-        traffic.add(snapshot.received)
+        load.add(now.load)
+        graphics.add(now.graphics ?? 0)
+        traffic.add(now.received)
     }
 
     // MARK: Menu bar
