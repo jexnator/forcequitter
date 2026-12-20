@@ -70,11 +70,17 @@ private struct Header: View {
         VStack(spacing: 10) {
             ZStack {
                 HStack {
-                    if shell.overlay == .shortcuts {
-                        Orb("chevron.left", label: "Back", action: shell.closeShortcuts)
-                    } else {
-                        Orb(label: shell.overlay == .modules ? "Back" : "Modules and settings (⌘,)", action: shell.toggleModules) {
-                            if shell.overlay == .modules && shell.registry.current != nil { Image(systemName: "xmark") } else { MenuGlyph() }
+                    // One button for the way in and the way back, so that it stays the same control
+                    // whatever lies over the module.
+                    Orb(label: shell.overlay == .modules || shell.overlay == .shortcuts ? "Back" : "Modules and settings (⌘,)") {
+                        if shell.overlay == .shortcuts { shell.closeShortcuts() } else { shell.toggleModules() }
+                    } glyph: {
+                        if shell.overlay == .shortcuts {
+                            Image(systemName: "chevron.left")
+                        } else if shell.overlay == .modules && shell.registry.current != nil {
+                            Image(systemName: "xmark")
+                        } else {
+                            MenuGlyph()
                         }
                     }
                     Spacer()

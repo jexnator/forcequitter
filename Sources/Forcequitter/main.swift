@@ -35,6 +35,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(EXIT_SUCCESS)
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-access") {
+            let report = checkAccess()
+            if CommandLine.arguments.indices.contains(flag + 1) {
+                try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
+            } else {
+                print(report)
+            }
+            exit(EXIT_SUCCESS)
+        }
         // A second copy would fight the first one over the same processes.
         let twins = NSRunningApplication.runningApplications(withBundleIdentifier: Identity.app)
         guard twins.allSatisfy({ $0 == .current }) else { return NSApp.terminate(nil) }
@@ -64,6 +73,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         registry?.shutDown()
+    }
+
+    /// What macOS lets this app do right now, one line per permission: `Forcequitter --check-access`.
+    /// Asks for nothing and changes nothing. Started through Finder or `open -n`, so that macOS
+    /// answers for the app itself and not for the terminal that started it.
+    private func checkAccess() -> String {
+        func line(_ name: String, _ isGranted: Bool, _ use: String) -> String { "\(isGranted ? "yes" : "no ")  \(name): \(use)" }
+        // No call says whether the whole disk is open; a file only such an app can read does.
+        let guarded = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/com.apple.TCC/TCC.db")
+        let disk = open(guarded.path, O_RDONLY)
+        if disk >= 0 { close(disk) }
+        let root: String = switch (RootAccess.state, RootAccess.send(Hello())) {
+        case (.on, .success(let helper)): "yes  Root access: the helper answers as user \(helper.user)"
+        case (let state, _): "no   Root access: \(state)"
+        }
+        return [
+            line("Accessibility", AXIsProcessTrusted(), "brightness and volume keys, moving windows"),
+            line("Screen recording", CGPreflightScreenCaptureAccess(), "captures and recordings"),
+            line("Input monitoring", CGPreflightListenEventAccess(), "keys pressed in other apps"),
+            line("Full disk access", disk >= 0, "sizes and leftovers in protected folders"),
+            root,
+        ].joined(separator: "\n") + "\n"
     }
 
     /// One round trip through the real helper that changes nothing: `Forcequitter --check-helper`.

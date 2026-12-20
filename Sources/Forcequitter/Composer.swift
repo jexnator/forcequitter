@@ -50,6 +50,8 @@ struct Composer: View {
         .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
         .padding(.horizontal, 12)
         .onAppear { isFocused = true }
+        // Whatever comes up over the module, what is typed next goes here.
+        .onChange(of: shell.overlay) { isFocused = true }
     }
 
     private func button(_ action: Action) -> some View {
