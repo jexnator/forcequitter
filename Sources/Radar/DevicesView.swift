@@ -299,8 +299,15 @@ private struct DeviceRow: View {
                     SymbolIcon(device.kind.symbol)
                 } trailing: {
                     HStack(spacing: 6) {
-                        if device.isNew { Tag("NEW") }
-                        if device.isBarred { Tag(model.isFenced ? "SHUT OUT" : "NEEDS ROOT") }
+                        // With details the second line says "new today"; the room goes to the addresses.
+                        if device.isNew, !model.settings.showsDetails { Tag("NEW") }
+                        if device.isBarred {
+                            Image(systemName: "nosign")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(model.isFenced ? Theme.accent : Theme.tertiary)
+                                .help(model.isFenced ? "Shut out of this Mac" : "Shut out as soon as root access is on")
+                                .accessibilityLabel(model.isFenced ? "Shut out" : "Shut out once root access is on")
+                        }
                         if device.kind != .thisMac {
                             Text(device.latency.map(Latency.text) ?? "silent")
                                 .font(.system(size: 11.5, weight: .medium).monospacedDigit())
