@@ -120,6 +120,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         panel.delegate = nil
         panel.orderOut(nil)
         panel.contentView = nil
+        // Closing, not just hiding, gives the window back to the window server.
+        panel.close()
         animation?.invalidate()
         item.button?.image = Mark.statusImage(lit: false)
         closedAt = Date()
@@ -156,6 +158,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         host.sizingOptions = []
         panel.contentView = host
         panel.isReleasedWhenClosed = false
+        // No system animation: one that is still running when the panel is let go leaves its
+        // window behind on screen, empty and for good.
+        panel.animationBehavior = .none
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
