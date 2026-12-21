@@ -160,7 +160,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 - 6.4 MB app bundle
 - About 18 MB of memory after launch, about 31 MB once the panel has been opened
 - No measurable processor use while the panel is closed: 2 ms and 5 wakeups per minute
-- With every module on and four readings in the menu bar: 0.6 s of processor time per minute, and nothing while the displays sleep
+- With every module on and four readings in the menu bar: 0.6 to 0.9 s of processor time per minute, and nothing while the displays sleep
 - Measured, not estimated: see [Footprint](doc/footprint.md)
 
 </details>
