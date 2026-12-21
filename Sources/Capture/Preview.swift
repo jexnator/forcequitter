@@ -148,6 +148,20 @@ public enum CapturePreview {
         return AnyView(Toolbar(model: model, actions: CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {})).padding(Toolbar.margin))
     }
 
+    /// The live check of the slip in the corner.
+    public static func checkSlip() -> String { SlipWindow.check() }
+
+    /// The slips that stand in the corner after a copy and after a save, side by side.
+    public static func slips() -> (view: AnyView, size: CGSize)? {
+        guard let image = sample(width: 320, height: 200) else { return nil }
+        let shot = Shot(image: image, scale: 2), size = SlipWindow.size(of: shot)
+        let slips = [Slip(shot: shot, title: "Copied", offer: ("Save…", {})), Slip(shot: shot, title: "Saved", offer: ("Show", {}))]
+        let row = HStack(spacing: 24) {
+            ForEach(Array(slips.enumerated()), id: \.offset) { SlipView(slip: $0.element, close: {}).frame(width: size.width, height: size.height) }
+        }
+        return (AnyView(row.padding(24).background(Theme.frame)), CGSize(width: size.width * 2 + 72, height: size.height + 48))
+    }
+
     /// Looks of text to check the field against: what is typed must stand where it will be drawn.
     public static let looks: [Style] = [
         Style(ink: .black, width: 6, face: .serif, heft: .regular, isItalic: true, isUnderlined: true),

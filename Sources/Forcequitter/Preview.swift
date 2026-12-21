@@ -129,6 +129,9 @@ enum Preview {
             if wanted("toolbar"), let toolbar = CapturePreview.toolbar() {
                 write(render(toolbar, size: CGSize(width: 914, height: 124), appearance: appearance), to: directory.appending(path: "toolbar-\(suffix).png"))
             }
+            if wanted("slips"), let slips = CapturePreview.slips() {
+                write(render(slips.view, size: slips.size, appearance: appearance), to: directory.appending(path: "slips-\(suffix).png"))
+            }
             if wanted("toolbar-loose"), let toolbar = CapturePreview.looseToolbar() {
                 write(render(toolbar, size: CGSize(width: 914, height: 84), appearance: appearance), to: directory.appending(path: "toolbar-loose-\(suffix).png"))
             }

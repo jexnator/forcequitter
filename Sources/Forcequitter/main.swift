@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import Capture
 import CaptureCore
 import DisplaysCore
 import FansCore
@@ -54,6 +55,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--check-storage") {
             let report = checkStorage()
+            if CommandLine.arguments.indices.contains(flag + 1) {
+                try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
+            } else {
+                print(report)
+            }
+            exit(EXIT_SUCCESS)
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-slip") {
+            let report = CapturePreview.checkSlip()
             if CommandLine.arguments.indices.contains(flag + 1) {
                 try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
             } else {

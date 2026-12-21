@@ -105,6 +105,10 @@ private final class Bench {
     /// default the name and the folder that are offered.
     var asked: [(name: String, folder: URL)] = []
     var answer: (String, URL) -> URL? = { name, folder in folder.appending(path: name + ".png") }
+    /// The slips shown in the corner, how many of them were taken away, and what the last one offers.
+    var slips: [String] = []
+    var slipsGone = 0
+    var offer: (title: String, run: @MainActor () -> Void)?
 
     var world: CaptureModel.World {
         var world = CaptureModel.World(shooter: studio)
@@ -124,6 +128,12 @@ private final class Bench {
         world.edit = { url in
             self.edited.append(url)
             return self.decision(Shot(image: picture(), scale: 2))
+        }
+        world.slipSeconds = 0.2
+        world.slip = { slip in
+            self.slips.append(slip.title)
+            self.offer = slip.offer
+            return { self.slipsGone += 1 }
         }
         world.ask = { name, folder in
             self.asked.append((name, folder))
@@ -172,7 +182,8 @@ struct CaptureModelTests {
         #expect(bench.studio.targets.count == 2 && bench.studio.targets.contains(.display(1)) && bench.studio.targets.contains(.display(2)))
         #expect(bench.stages.count == 1 && bench.stages[0].frozen == [1, 2] && bench.stages[0].start == .pick && bench.stages[0].windows == [7] && !bench.stages[0].isQuick)
         #expect(model.recent.map(\.url.lastPathComponent) == ["Capture 2026-12-20 at \(hour).10.12.png"] && model.recent[0].preview != nil)
-        // Saved is saved: the clipboard is left alone. Nothing lingers once it is done.
+        // Saved is saved: the clipboard is left alone. Nothing lingers once the slip that says so is gone.
+        await settle { bench.slipsGone == 1 }
         #expect(bench.images.isEmpty && !model.isBusy && context.isClear && model.states.isEmpty)
         try? FileManager.default.removeItem(at: bench.folder)
     }
@@ -209,6 +220,30 @@ struct CaptureModelTests {
         later.shoot(.pick)
         await settle { bench.asked.count == 5 && !later.isBusy }
         #expect(bench.asked[4].folder == bench.folder)
+        try? FileManager.default.removeItem(at: bench.folder)
+    }
+
+    @Test func aSlipInTheCornerSaysWhatBecameOfTheCaptureAndKeepsAWayOpen() async throws {
+        let bench = Bench(), (model, context) = model(bench)
+        // Copied: the slip says so, and offers to save it after all.
+        bench.decision = { .copy($0) }
+        model.shoot(.pick)
+        await settle { bench.slips.count == 1 && !model.isBusy }
+        #expect(bench.slips == ["Copied"] && bench.offer?.title == "Save…" && bench.asked.isEmpty && context.notes.contains("Shows what became of the capture"))
+        // Taking the offer asks for name and place, and the slip of the copy makes room for the one that says it is saved.
+        bench.offer?.run()
+        #expect(bench.asked.count == 1 && bench.slips == ["Copied", "Saved"] && bench.slipsGone == 1 && bench.offer?.title == "Show")
+        bench.offer?.run()
+        #expect(bench.revealed.count == 1 && bench.revealed[0].pathExtension == "png")
+        // After a few seconds it goes by itself, and nothing of it is left.
+        await settle { bench.slipsGone == 2 }
+        #expect(bench.slipsGone == 2 && !context.notes.contains("Shows what became of the capture"))
+        // Backing out of the dialog shows no slip: nothing was saved.
+        bench.decision = { .save($0) }
+        bench.answer = { _, _ in nil }
+        model.shoot(.pick)
+        await settle { bench.asked.count == 2 && !model.isBusy }
+        #expect(bench.slips.count == 2)
         try? FileManager.default.removeItem(at: bench.folder)
     }
 
@@ -305,6 +340,7 @@ struct CaptureModelTests {
         #expect(bench.edited == [item.url] && bench.revealed == [item.url])
 
         // A pin is a window that stays, so it shows up in what the module holds.
+        await settle { bench.slipsGone == bench.slips.count }
         model.togglePin(item)
         #expect(model.isPinned(item) && model.states.map(\.title) == ["1 pin"] && context.notes == ["Keeps a capture pinned on screen"])
         model.togglePin(item)

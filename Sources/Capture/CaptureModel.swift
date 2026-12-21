@@ -113,6 +113,10 @@ public final class CaptureModel {
             NSApp.activate(ignoringOtherApps: true)
             return panel.runModal() == .OK ? panel.url : nil
         }
+        /// Shows what became of a capture in the corner of the display. Returns what takes it away.
+        var slip: @MainActor (Slip) -> @MainActor () -> Void = { SlipWindow.show($0) }
+        /// How long a slip stands: long enough to read it and to reach its button.
+        var slipSeconds: TimeInterval = 6
         var trash: @MainActor (URL) -> Bool = { (try? FileManager.default.trashItem(at: $0, resultingItemURL: nil)) != nil }
         /// Pins a capture on screen. Returns how to take it down, or nil if the file is gone.
         var pin: @MainActor (URL, _ onClose: @escaping @MainActor () -> Void) -> (@MainActor () -> Void)? = { Pin.show($0, onClose: $1) }
@@ -138,6 +142,8 @@ public final class CaptureModel {
     @ObservationIgnored private let context: ModuleContext
     @ObservationIgnored private let isLive: Bool
     @ObservationIgnored private var noticeEnd: Hold?
+    /// The slip in the corner, for as long as it stands there.
+    @ObservationIgnored private var slip: Hold?
     @ObservationIgnored private var pins: [URL: (hold: Hold, close: @MainActor () -> Void)] = [:]
     @ObservationIgnored private var countdown: Hold?
     @ObservationIgnored private let preferences: Store<Settings>
@@ -274,6 +280,8 @@ public final class CaptureModel {
             world.copyImage(data)
             context.host.flash()
             context.host.acknowledge()
+            // Copied by a slip of the hand where it should have been saved: the way is still open.
+            confirm(shot, "Copied", offer: ("Save…", { [weak self] in self?.save(shot) }))
         case .save(let shot):
             save(shot)
         case .pin(let shot):
@@ -303,8 +311,22 @@ public final class CaptureModel {
             context.host.flash()
             context.host.acknowledge()
             look()
+            confirm(shot, "Saved", offer: ("Show", { [weak self] in self?.world.reveal(url) }))
         } catch {
             announce(Headline(title: "The capture could not be saved.", detail: url.path, isAlert: true))
+        }
+    }
+
+    /// Says what became of a capture where it can be seen: the picture draws back into the
+    /// corner of the display and stands there for a few seconds, with one thing still on offer.
+    private func confirm(_ shot: Shot, _ title: String, offer: (title: String, run: @MainActor () -> Void)) {
+        slip?.release()
+        let close = world.slip(Slip(shot: shot, title: title, offer: offer))
+        let end = context.after(world.slipSeconds) { [weak self] in self?.slip?.release() }
+        slip = context.hold("Shows what became of the capture") { [weak self] in
+            end.release()
+            close()
+            self?.slip = nil
         }
     }
 
