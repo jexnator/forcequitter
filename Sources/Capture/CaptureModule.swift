@@ -9,7 +9,7 @@ import SwiftUI
 public enum CaptureModule {
     public static let manifest = ModuleManifest(
         id: "capture", title: "Capture", symbol: "camera.viewfinder",
-        summary: "Screenshots to draw on, text reading, recordings",
+        summary: "Screenshots to draw on, text, recordings",
         probe: {
             CGPreflightScreenCaptureAccess() ? .ready : .limited("Needs Screen Recording under Privacy & Security. macOS asks at the first capture.")
         }
@@ -108,6 +108,7 @@ extension CaptureModel: ForcequitterModule {
 struct CaptureView: View {
     let model: CaptureModel
 
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
@@ -125,7 +126,7 @@ struct CaptureView: View {
         row("viewfinder", "Area or window", "Drag, or click a window") { keyed(.pick) { PillButton("Capture") { model.shoot(.pick) } } }
         row("display", "This display", model.displays.count > 1 ? "At the pointer" : "All of it") {
             keyed(.screen) {
-                PillButton("5 s") { model.shoot(.screen, after: 5) }.help("Capture in five seconds, with time to open a menu")
+                PillButton("5 s", symbol: "timer") { model.shoot(.screen, after: 5) }.help("Capture in five seconds, with time to open a menu")
                 PillButton("Capture") { model.shoot(.screen) }
             }
         }
@@ -146,18 +147,17 @@ struct CaptureView: View {
                 .padding(.vertical, 6)
         }
         ForEach(model.recent) { item in
-            ListRow(title: Self.time(of: item), detail: Self.day(of: item)) {
+            let isPinned = model.isPinned(item), facts = model.facts[item.url]
+            LatestRow(title: Self.when(facts?.date), detail: Self.detail(facts, isPinned: isPinned), isAccent: isPinned, isPicked: model.unfolded == item.url,
+                      onPick: { pick(item.url) }) {
                 Thumbnail(image: item.preview)
-            } trailing: {
-                HStack(spacing: 5) {
-                    PillButton("Edit") { model.edit(item) }
-                    PillButton(model.isPinned(item) ? "Unpin" : "Pin") { model.togglePin(item) }
-                    PillButton("Copy") { model.copy(item) }
-                }
-            }
-            .contextMenu {
-                Button("Show in Finder") { model.reveal(item) }
-                Button("Move to Trash") { model.trash(item) }
+            } primary: {
+                PillButton("Copy") { model.copy(item) }
+            } options: {
+                [Option("Edit", symbol: "pencil.tip.crop.circle") { model.edit(item) },
+                 Option(isPinned ? "Take down" : "Pin on screen", symbol: isPinned ? "pin.slash" : "pin") { model.togglePin(item) },
+                 Option("Show in Finder", symbol: "folder", note: item.url.deletingLastPathComponent().lastPathComponent) { model.reveal(item) },
+                 Option("Move to Trash", symbol: "trash", isGrave: true) { pick(nil); model.trash(item) }]
             }
         }
     }
@@ -202,16 +202,15 @@ struct CaptureView: View {
                 .padding(.vertical, 6)
         }
         ForEach(model.movies, id: \.self) { movie in
-            ListRow(title: Self.parts(of: movie).time, detail: Self.parts(of: movie).day) {
+            let facts = model.facts[movie]
+            LatestRow(title: Self.when(facts?.date), detail: Self.detail(facts, isPinned: false), isAccent: false, isPicked: model.unfolded == movie,
+                      onPick: { pick(movie) }) {
                 SymbolIcon("film")
-            } trailing: {
-                HStack(spacing: 5) {
-                    PillButton("Play") { model.play(movie) }
-                    PillButton("Show") { model.reveal(movie) }
-                }
-            }
-            .contextMenu {
-                Button("Move to Trash") { model.trash(movie) }
+            } primary: {
+                PillButton("Play", symbol: "play.fill") { model.play(movie) }
+            } options: {
+                [Option("Show in Finder", symbol: "folder", note: movie.deletingLastPathComponent().lastPathComponent) { model.reveal(movie) },
+                 Option("Move to Trash", symbol: "trash", isGrave: true) { pick(nil); model.trash(movie) }]
             }
         }
     }
@@ -235,14 +234,75 @@ struct CaptureView: View {
     }
 
     /// The file's name carries when it was taken: "Capture 2026-12-20 at 17.50.12".
-    static func parts(of url: URL) -> (day: String, time: String) {
-        let words = url.deletingPathExtension().lastPathComponent.split(separator: " ")
-        guard words.count >= 4 else { return ("", url.lastPathComponent) }
-        return (String(words[1]), words[3].replacingOccurrences(of: ".", with: ":"))
+    /// The row whose menu is unfolded; a second click folds it again.
+    private func pick(_ url: URL?) {
+        withAnimation(.easeOut(duration: 0.15)) { model.unfolded = model.unfolded == url ? nil : url }
     }
 
-    static func time(of item: CaptureItem) -> String { parts(of: item.url).time }
-    static func day(of item: CaptureItem) -> String { parts(of: item.url).day }
+    /// When a capture was made, the way one says it: "Today, 15:50", "Yesterday, 09:12",
+    /// "Monday, 18:03", "20 Dec, 15:50".
+    static func when(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard let date else { return "Some time ago" }
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(date, inSameDayAs: now) { return "Today, \(time)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday, \(time)" }
+        if let week = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), date >= week {
+            return "\(date.formatted(.dateTime.weekday(.wide))), \(time)"
+        }
+        let isThisYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        return isThisYear ? "\(date.formatted(.dateTime.day().month(.abbreviated))), \(time)" : date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+
+    /// How large it is: pixels for a picture, bytes for both. A pinned picture says so first.
+    static func detail(_ facts: Export.Facts?, isPinned: Bool) -> String {
+        var parts: [String] = isPinned ? ["Pinned"] : []
+        if let pixels = facts?.pixels { parts.append("\(Int(pixels.width)) × \(Int(pixels.height))") }
+        if let bytes = facts?.bytes { parts.append(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// One of the latest captures: a click unfolds what can be done with it, the button at its end
+/// does what is done most.
+private struct LatestRow<Icon: View, Primary: View>: View {
+    let title: String
+    let detail: String
+    let isAccent: Bool
+    let isPicked: Bool
+    let onPick: () -> Void
+    @ViewBuilder let icon: Icon
+    @ViewBuilder let primary: Primary
+    let options: () -> [Option]
+
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onPick) {
+                ListRow(title: title, detail: detail, detailTint: isAccent ? Theme.accent : Theme.tertiary, isLit: isPicked || isHovered) {
+                    icon
+                } trailing: {
+                    HStack(spacing: 8) {
+                        primary
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Theme.tertiary)
+                            .rotationEffect(.degrees(isPicked ? 180 : 0))
+                            .frame(width: 12)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .accessibilityAddTraits(isPicked ? .isSelected : [])
+            .accessibilityHint("Shows what can be done with it")
+            if isPicked {
+                OptionMenu(options()).padding(.leading, 51).padding(.trailing, 10).padding(.top, 2).padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
 }
 
 /// A small preview with the proportions of a row's icon.

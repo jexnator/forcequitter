@@ -111,6 +111,32 @@ public enum Export {
         return Shot(image: image, scale: max((density / 72).rounded(), 1))
     }
 
+    /// What a list says about a capture besides its picture.
+    public struct Facts: Equatable, Sendable {
+        public let date: Date?
+        public let bytes: Int64?
+        /// Width and height in pixels; nil for a recording, or where the file does not say.
+        public let pixels: CGSize?
+
+        public init(date: Date?, bytes: Int64?, pixels: CGSize?) {
+            self.date = date
+            self.bytes = bytes
+            self.pixels = pixels
+        }
+    }
+
+    /// When a file was made and how large it is, read from its header: nothing is decoded.
+    public static func facts(of url: URL) -> Facts {
+        let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
+        var pixels: CGSize?
+        if url.pathExtension.lowercased() == "png", let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int {
+            pixels = CGSize(width: width, height: height)
+        }
+        return Facts(date: values?.creationDate, bytes: values?.fileSize.map(Int64.init), pixels: pixels)
+    }
+
     /// A small preview, decoded straight to that size without ever holding the full picture.
     public static func thumbnail(of url: URL, side: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }

@@ -64,6 +64,9 @@ public final class CaptureModel {
         var recordsSound = false
         /// The folder the last capture was saved to by hand: the next one is offered the same.
         var lastFolder: String?
+        /// Captures saved by hand, newest first: wherever they went and whatever they are called,
+        /// the list of the latest shows them.
+        var saved: [String] = []
 
         init() {}
 
@@ -72,6 +75,7 @@ public final class CaptureModel {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             recordsSound = try values.decodeIfPresent(Bool.self, forKey: .recordsSound) ?? false
             lastFolder = try values.decodeIfPresent(String.self, forKey: .lastFolder)
+            saved = try values.decodeIfPresent([String].self, forKey: .saved) ?? []
         }
     }
 
@@ -126,6 +130,10 @@ public final class CaptureModel {
     private(set) var recent: [CaptureItem] = []
     /// The newest recordings.
     private(set) var movies: [URL] = []
+    /// When each of the latest captures and recordings was made, and how large it is.
+    private(set) var facts: [URL: Export.Facts] = [:]
+    /// The capture or recording whose menu is unfolded under it.
+    var unfolded: URL?
     private(set) var settings: Settings
     /// Since when the screen is being recorded; nil while it is not.
     private(set) var recordingSince: Date?
@@ -154,10 +162,10 @@ public final class CaptureModel {
     /// The shortcuts that start a capture from any app, without a detour through the panel. One
     /// key for all of them, the A, and one more modifier for each other kind: easy to keep in the
     /// hand. The user can give each one other keys in the list of shortcuts.
-    static let shortcuts: [(mode: Mode, id: String, title: String, fallback: Shortcut)] = [
-        (.pick, "capture.pick", "Capture area or window", .shiftCommand(0, "A")),
-        (.screen, "capture.screen", "Capture this display", .shiftCommand(0, "A", control: true)),
-        (.text, "capture.text", "Copy text from screen", .shiftCommand(0, "A", option: true)),
+    static let shortcuts: [(mode: Mode, id: String, title: String, symbol: String, fallback: Shortcut)] = [
+        (.pick, "capture.pick", "Capture area or window", "viewfinder", .shiftCommand(0, "A")),
+        (.screen, "capture.screen", "Capture this display", "display", .shiftCommand(0, "A", control: true)),
+        (.text, "capture.text", "Copy text from screen", "text.viewfinder", .shiftCommand(0, "A", option: true)),
     ]
 
     public convenience init(context: ModuleContext) {
@@ -177,10 +185,10 @@ public final class CaptureModel {
     /// Offers the shortcuts. They cost nothing until one is pressed.
     public func start() {
         for shortcut in Self.shortcuts {
-            context.shortcut(shortcut.id, shortcut.title, fallback: shortcut.fallback) { [weak self] in self?.shoot(shortcut.mode) }
+            context.shortcut(shortcut.id, shortcut.title, icon: .symbol(shortcut.symbol), fallback: shortcut.fallback) { [weak self] in self?.shoot(shortcut.mode) }
         }
         // The same key with every modifier: one press starts a recording, the next one ends it.
-        context.shortcut(Self.recordShortcut, "Start or stop recording", fallback: .shiftCommand(0, "A", control: true, option: true)) { [weak self] in
+        context.shortcut(Self.recordShortcut, "Start or stop recording", icon: .symbol("record.circle"), fallback: .shiftCommand(0, "A", control: true, option: true)) { [weak self] in
             self?.toggleRecording()
         }
     }
@@ -307,6 +315,7 @@ public final class CaptureModel {
         do {
             try Export.write(shot.image, scale: shot.scale, to: url)
             settings.lastFolder = url.deletingLastPathComponent().path
+            settings.saved = Array(([url.path] + settings.saved.filter { $0 != url.path }).prefix(Self.latest))
             try? preferences.save(settings)
             context.host.flash()
             context.host.acknowledge()
@@ -533,14 +542,29 @@ public final class CaptureModel {
     }
 
     /// Reads the newest captures from the folder, with previews decoded at their small size.
+    /// How many captures and recordings the lists of the latest show.
+    nonisolated static let latest = 8
+
+    /// Reads the newest captures, from the folder and wherever they were saved by hand, with
+    /// previews decoded at their small size.
     private func look() {
-        let folder = world.folder
+        let folder = world.folder, elsewhere = settings.saved.map { URL(fileURLWithPath: $0) }
         Task { [weak self] in
-            let (items, movies) = await background {
-                (Export.recent(in: folder, limit: 8).map { Loaded(url: $0, preview: Export.thumbnail(of: $0, side: 120)) }, Export.recordings(in: folder, limit: 8))
+            let (items, movies, facts) = await background {
+                // One file, however it is spelled: /var and /private/var are the same place.
+                func key(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
+                var seen = Set<String>(), pictures: [URL] = []
+                for url in Export.recent(in: folder, limit: Self.latest) + elsewhere where FileManager.default.fileExists(atPath: url.path) {
+                    if seen.insert(key(url)).inserted { pictures.append(url) }
+                }
+                let movies = Export.recordings(in: folder, limit: Self.latest)
+                let facts = Dictionary((pictures + movies).map { ($0, Export.facts(of: $0)) }, uniquingKeysWith: { first, _ in first })
+                pictures = Array(pictures.sorted { (facts[$0]?.date ?? .distantPast) > (facts[$1]?.date ?? .distantPast) }.prefix(Self.latest))
+                return (pictures.map { Loaded(url: $0, preview: Export.thumbnail(of: $0, side: 120)) }, movies, facts)
             }
             self?.recent = items.map { CaptureItem(url: $0.url, preview: $0.preview) }
             if self?.movies != movies { self?.movies = movies }
+            if self?.facts != facts { self?.facts = facts }
         }
     }
 

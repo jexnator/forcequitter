@@ -49,12 +49,24 @@ public enum CapturePreview {
         let folder = FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-captures", directoryHint: .isDirectory)
         try? FileManager.default.removeItem(at: folder)
         guard let image = sample() else { return folder }
+        // Each file is dated to the moment in its name, as a real capture is.
+        func date(_ url: URL, _ moment: Date) {
+            try? FileManager.default.setAttributes([.creationDate: moment, .modificationDate: moment], ofItemAtPath: url.path)
+        }
         for minute in [50, 41, 12] {
-            _ = try? Export.save(image, scale: 2, to: folder, at: Date(timeIntervalSince1970: 1_797_775_200 + Double(minute * 60 + 12)))
+            let moment = Date(timeIntervalSince1970: 1_797_775_200 + Double(minute * 60 + 12))
+            if let url = try? Export.save(image, scale: 2, to: folder, at: moment) { date(url, moment) }
         }
         // Two recordings, as far as the list is concerned: names with nothing in them.
         for minute in [47, 9] {
-            if let movie = try? Export.movie(in: folder, at: Date(timeIntervalSince1970: 1_797_775_200 + Double(minute * 60 + 30))) { try? Data().write(to: movie) }
+            let moment = Date(timeIntervalSince1970: 1_797_775_200 + Double(minute * 60 + 30))
+            if let movie = try? Export.movie(in: folder, at: moment), FileManager.default.createFile(atPath: movie.path, contents: nil),
+               let handle = try? FileHandle(forWritingTo: movie) {
+                // As large as a short recording, without writing a byte of it.
+                try? handle.truncate(atOffset: 24_300_000)
+                try? handle.close()
+                date(movie, moment)
+            }
         }
         return folder
     }
@@ -89,6 +101,10 @@ public enum CapturePreview {
         scene("capture", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "MERIDIAN 34W")]),
         scene("capture-empty", folder: nil),
         scene("capture-video", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "MERIDIAN 34W")]) { $0.area = .video },
+        // The newest capture with what can be done with it unfolded.
+        scene("capture-latest", folder: folder()) { model in
+            model.unfolded = Export.recent(in: model.world.folder, limit: 1).first
+        },
         scene("capture-recording", folder: folder()) { model in
             model.area = .video
             model.began([(NoTape(), URL(fileURLWithPath: "/dev/null"))])

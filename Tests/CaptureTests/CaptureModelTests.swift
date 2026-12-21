@@ -198,6 +198,10 @@ struct CaptureModelTests {
         await settle { bench.asked.count == 1 && !model.isBusy }
         #expect(bench.asked[0].folder == bench.folder && bench.asked[0].name.hasPrefix("Capture ") && !bench.asked[0].name.hasSuffix(".png"))
         #expect(FileManager.default.fileExists(atPath: elsewhere.appending(path: "Step one.png").path))
+        // Wherever it went and whatever it is called, it is among the latest, with what it is.
+        await settle { model.recent.contains { $0.url.lastPathComponent == "Step one.png" } }
+        let saved = try #require(model.recent.first { $0.url.lastPathComponent == "Step one.png" })
+        #expect(model.facts[saved.url]?.pixels != nil && (model.facts[saved.url]?.bytes ?? 0) > 0)
         // From then on the folder that was chosen is the one offered, also after the app starts again.
         bench.answer = { name, folder in folder.appending(path: name + ".png") }
         model.shoot(.pick)
@@ -245,6 +249,26 @@ struct CaptureModelTests {
         await settle { bench.asked.count == 2 && !model.isBusy }
         #expect(bench.slips.count == 2)
         try? FileManager.default.removeItem(at: bench.folder)
+    }
+
+    @Test func theLatestSayWhenTheyWereMadeTheWayOneSaysIt() throws {
+        let calendar = Calendar.current
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 12)))
+        func ago(days: Int, hours: Int = 0) throws -> Date {
+            try #require(calendar.date(byAdding: DateComponents(day: -days, hour: -hours), to: now))
+        }
+        func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+        let today = try ago(days: 0, hours: 2), yesterday = try ago(days: 1), sunday = try ago(days: 3), autumn = try ago(days: 40), last = try ago(days: 400)
+        #expect(CaptureView.when(today, now: now) == "Today, \(time(today))")
+        #expect(CaptureView.when(yesterday, now: now) == "Yesterday, \(time(yesterday))")
+        #expect(CaptureView.when(sunday, now: now) == "\(sunday.formatted(.dateTime.weekday(.wide))), \(time(sunday))")
+        #expect(CaptureView.when(autumn, now: now) == "\(autumn.formatted(.dateTime.day().month(.abbreviated))), \(time(autumn))")
+        #expect(CaptureView.when(last, now: now) == last.formatted(.dateTime.day().month(.abbreviated).year()))
+        #expect(CaptureView.when(nil, now: now) == "Some time ago")
+        // How large it is, and that it is pinned, first.
+        let facts = Export.Facts(date: nil, bytes: 23_000, pixels: CGSize(width: 1280, height: 800))
+        #expect(CaptureView.detail(facts, isPinned: true) == "Pinned · 1280 × 800 · 23 KB")
+        #expect(CaptureView.detail(Export.Facts(date: nil, bytes: 24_300_000, pixels: nil), isPinned: false) == "24.3 MB")
     }
 
     @Test func aDisplayCanBeTakenWholeByPointerOrByName() async {
