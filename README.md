@@ -105,7 +105,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Telemetry** | Processor, memory, graphics, heat, fans, network; readings for the menu bar; open ports and who listens on them           | Nothing                                       |
 | **Displays**  | Brightness, contrast and volume of external displays, a dimmer for those without a channel, the Mac's keys for every display | Accessibility, for the keys                |
 | **Windows**   | Profiles that open your apps and put every window back, per desk setup; halves, quarters and thirds by key or click       | Accessibility                                 |
-| **Sound**     | Which device plays and which listens, how loud, mute; says when a microphone or a camera is in use                        | Nothing                                       |
+| **Sound**     | Which device plays and which listens, how loud, mute; says who has the microphone open and whether a camera is on         | Nothing                                       |
 | **Battery**   | Charge, health, heat and power; uses the battery down to a level although plugged in                                      | Root access, for the discharge                |
 | **Fans**      | Cool, full or a speed of your own, with the heat as guard                                                                 | Root access                                   |
 | **Boost**     | The app in front gets the machine; the others are slowed or frozen while they wait                                        | Root access, for High Power Mode              |
@@ -239,7 +239,7 @@ Shortcuts that work in every app, each of which can be given other keys or none 
 | **⇧⌘A**                          | Capture an area or a window                                       |
 | **⌃⇧⌘A** and **⌥⇧⌘A**            | Capture the display at the pointer, copy text from the screen     |
 | **⌃⌥⇧⌘A**                        | Start or stop a recording                                         |
-| **⌃⌥ ← → ↑ ↓**                   | Window to a half. The same key again: two thirds, then a third    |
+| **⌃⌥ ← → ↑ ↓**                   | Window to a half. Left or right again: two thirds, then a third   |
 | **⌃⌥ U I J K** and **D F G E T** | Window to a quarter, to a third, to two thirds                    |
 | **⌃⌥↩** and **⌃⌥C**              | Window fills its display, window to the centre                    |
 | **⌃⌥⌘ ← →**                      | Window to the previous or the next display                        |

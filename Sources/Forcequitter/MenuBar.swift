@@ -21,6 +21,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     /// item's one picture.
     private var strip: NSImage?
     private var mark: (lit: Bool, scale: CGFloat) = (false, 1)
+    private var appearance: NSKeyValueObservation?
     private var animation: Timer?
 
     init(shell: ShellModel) {
@@ -55,6 +56,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         // Drawn as it is: a picture that has to be scaled is sampled anew for every menu bar.
         button.imageScaling = .scaleNone
         draw()
+        // The picture is drawn in the ink of the menu bar. When the menu bar turns light or
+        // dark it is drawn anew at once, instead of with the next reading that moves.
+        appearance = button.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.show(self.shown.indicators)
+            }
+        }
         button.toolTip = "Forcequitter"
         button.target = self
         button.action = #selector(clicked)
@@ -64,11 +73,15 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     /// Puts the readings the modules ask for to the left of the mark, and follows them as they change.
     private func showIndicators() {
-        let indicators = withObservationTracking {
+        show(withObservationTracking {
             shell.registry.indicators
         } onChange: { [weak self] in
             Task { @MainActor in self?.showIndicators() }
-        }
+        })
+    }
+
+    /// Draws the readings anew if they or the ink of the menu bar changed.
+    private func show(_ indicators: [Indicator]) {
         guard let button = item.button else { return }
         // The menu bar is light or dark with the wallpaper behind it, whatever the app looks like.
         let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .vibrantDark, .aqua, .vibrantLight]).map { $0 == .darkAqua || $0 == .vibrantDark } ?? true
