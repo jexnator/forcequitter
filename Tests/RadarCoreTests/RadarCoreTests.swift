@@ -405,6 +405,14 @@ struct BonjourTests {
         #expect(facts(record(["md=Cast"]) + [200, 65, 66]) == ["md": "Cast"] && facts([]).isEmpty && facts([0, 5]).isEmpty && facts(record(["ci="])).isEmpty)
     }
 
+    @Test func listeningEndsOnTimeAndCanBeDoneAgain() {
+        // Whatever the network of the machine that runs this holds: the conversation with the
+        // system is opened and closed ten times over, each time for as long as was asked.
+        let start = Date()
+        for _ in 0..<10 { _ = Bonjour.listen(for: 0.15) }
+        #expect(Date().timeIntervalSince(start) < 6)
+    }
+
     @Test func theAppDeclaresExactlyTheServicesItListensFor() throws {
         // macOS hands an app only the kinds of service it has declared.
         let plist = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: "Resources/Info.plist")

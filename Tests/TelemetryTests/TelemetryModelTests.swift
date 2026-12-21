@@ -132,13 +132,14 @@ struct TelemetryModelTests {
         let before = machine.wanted.count
         pulse.beat()
         pulse.beat()
-        await settle { model.hasReadings }
+        // Both looks have been asked for, not only come back: what is asked for is what is counted here.
+        await settle { machine.wanted.count >= before + 2 && model.hasReadings }
         // For the load alone no sensor is read; with the heat in the menu bar, the processor's and no other.
-        #expect(machine.wanted.dropFirst(before).allSatisfy { $0 == [] } && machine.wanted.prefix(before).allSatisfy { $0 == .everything })
+        #expect(Array(machine.wanted.dropFirst(before)) == [[], []] && machine.wanted.prefix(before).allSatisfy { $0 == .everything })
         model.setShown(.heat, true)
         pulse.beat()
-        await settle { machine.wanted.last == .heat }
-        #expect(machine.wanted.last == .heat)
+        await settle { machine.wanted.count > before + 2 }
+        #expect(Array(machine.wanted.dropFirst(before + 2)) == [.heat])
         model.setShown(.heat, false)
         #expect(model.indicators == [Indicator(id: "telemetry.processor", text: "\u{2007}7%", gauge: .bars([0.07, 0.07], isMinor: [false, false]))])
         // While no display is on, nobody reads it, and nothing is read.

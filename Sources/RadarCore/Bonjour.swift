@@ -253,12 +253,15 @@ private final class Listener: @unchecked Sendable {
     /// Ends the conversation and returns what was heard. On the queue the system calls back on,
     /// as it asks for: nothing can arrive halfway through.
     func stop() -> [Heard] {
-        queue.sync {
+        let heard = queue.sync {
             if let connection { DNSServiceRefDeallocate(connection) }
             connection = nil
-            leads.removeAll()
-            return heard
+            return self.heard
         }
+        // The leads go last, behind anything that was already lined up on the queue: the system
+        // holds bare pointers to them, and an answer that is late must still find them.
+        queue.async { [self] in leads.removeAll() }
+        return heard
     }
 
     private func found(_ name: String?, of type: String, in domain: String?, on interface: UInt32, flags: DNSServiceFlags, error: DNSServiceErrorType) {
