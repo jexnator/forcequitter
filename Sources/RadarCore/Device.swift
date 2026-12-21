@@ -177,15 +177,26 @@ public enum Vendors {
     }
 }
 
-/// What this Mac knows about the devices it has seen: since when, what the user calls them, and
-/// which ones the user shut out. All of it by hardware address, which is what a device keeps.
+/// What this Mac knows about the devices it has seen: since when, what the user calls them,
+/// which ones the user shut out, and what each was last known as. All of it by hardware address,
+/// which is what a device keeps.
 public struct Acquaintances: Codable, Equatable, Sendable {
+    /// What a device was last known as.
+    public struct Memory: Codable, Equatable, Sendable {
+        public var name: String?
+        public var model: String?
+        public var kind: DeviceKind?
+    }
+
     /// When each hardware address was first seen.
     public var firstSeen: [String: Date] = [:]
     /// The names the user gave. Missing in files written before there were any.
     public var labels: [String: String]?
     /// The devices the user shut out of this Mac.
     public var barred: [String]?
+    /// What each device said it is the last time it said so. A name does not always come in
+    /// time; a look that learns less than the one before it does not make the list forget.
+    public var remembered: [String: Memory]?
 
     public init() {}
 
@@ -201,8 +212,27 @@ public struct Acquaintances: Codable, Equatable, Sendable {
             device.firstSeen = firstSeen[device.mac]
             device.label = labels?[device.mac]
             device.isBarred = device.canBeBarred && barred?.contains(device.mac) == true
+            recall(&device)
             return device
         }
+    }
+
+    /// Fills in what this look did not learn from what an earlier one did, and remembers what
+    /// it did learn. What a device is by its place, this Mac or the router, is not remembered.
+    private mutating func recall(_ device: inout Device) {
+        var memory = remembered?[device.mac] ?? Memory()
+        memory.name = device.name ?? memory.name
+        memory.model = device.model ?? memory.model
+        switch device.kind {
+        case .hidden, .unknown: device.kind = memory.kind ?? device.kind
+        case .thisMac, .router: break
+        default: memory.kind = device.kind
+        }
+        (device.name, device.model) = (memory.name, memory.model)
+        guard memory != Memory() else { return }
+        var remembered = self.remembered ?? [:]
+        remembered[device.mac] = memory
+        self.remembered = remembered
     }
 
     /// Gives a device a name of the user's own. An empty one takes it away again.

@@ -172,10 +172,46 @@ struct DeviceTests {
         #expect(known.labels == nil && known.barred == nil)
         // A file from before there were names is read as it is.
         let old = try JSONDecoder().decode(Acquaintances.self, from: Data(#"{"firstSeen":{"28:24:ff:00:00:09":788918400}}"#.utf8))
-        #expect(old.firstSeen.count == 1 && old.labels == nil && old.barred == nil)
+        #expect(old.firstSeen.count == 1 && old.labels == nil && old.barred == nil && old.remembered == nil)
         // A name is cut at a length that still fits a row.
         known.name(tv.mac, String(repeating: "x", count: 90))
         #expect(known.labels?[tv.mac]?.count == 40)
+    }
+}
+
+struct MemoryTests {
+    private let day = Date(timeIntervalSince1970: 1_797_768_612)
+
+    @Test func aLookThatLearnsLessDoesNotMakeTheListForget() throws {
+        var known = Acquaintances()
+        let mac = "ce:11:22:33:44:55"
+        // The first look hears the name, the model and what it is.
+        let heard = known.meet([Device(mac: mac, ip: "10.0.0.9", name: "Annas MacBook Air", kind: .laptop, model: "Mac14,2", offers: ["AirPlay"])], at: day)[0]
+        #expect(heard.title == "Annas MacBook Air" && known.remembered?[mac] == .init(name: "Annas MacBook Air", model: "Mac14,2", kind: .laptop))
+        // The next one hears nothing: a private address without a name. It is still the laptop it was.
+        let silent = known.meet([Device(mac: mac, ip: "10.0.0.9", kind: .hidden)], at: day.addingTimeInterval(60))[0]
+        #expect(silent.name == "Annas MacBook Air" && silent.model == "Mac14,2" && silent.kind == .laptop && silent.offers.isEmpty)
+        // What it offers is of the moment and is not remembered; what is learned anew replaces the old.
+        let renamed = known.meet([Device(mac: mac, ip: "10.0.0.9", name: "Studio", kind: .computer)], at: day.addingTimeInterval(120))[0]
+        #expect(renamed.name == "Studio" && renamed.kind == .computer && renamed.model == "Mac14,2")
+        #expect(known.remembered?[mac] == .init(name: "Studio", model: "Mac14,2", kind: .computer))
+        // It survives being written down and read again.
+        var again = try JSONDecoder().decode(Acquaintances.self, from: JSONEncoder().encode(known))
+        #expect(again == known && again.meet([Device(mac: mac, ip: "10.0.0.77")], at: day)[0].title == "Studio")
+    }
+
+    @Test func whatADeviceIsByItsPlaceIsNotRemembered() {
+        var known = Acquaintances()
+        let router = Device(mac: "44:df:65:01:02:03", ip: "10.0.0.1", kind: .router), own = Device(mac: "ae:22:90:aa:bb:cc", ip: "10.0.0.20", name: "Adas-MacBook", kind: .thisMac)
+        _ = known.meet([router, own, Device(mac: "28:24:ff:00:00:09", ip: "10.0.0.56")], at: day)
+        // Nothing to remember about a device that said nothing; the name of this Mac is one, its place is not.
+        #expect(known.remembered == ["ae:22:90:aa:bb:cc": .init(name: "Adas-MacBook")])
+        // The old router, put to other use, is whatever it then says it is.
+        let demoted = known.meet([Device(mac: router.mac, ip: "10.0.0.7", kind: .unknown)], at: day)[0]
+        #expect(demoted.kind == .unknown)
+        // And a guess that says nothing does not overwrite one that did.
+        _ = known.meet([Device(mac: "28:24:ff:00:00:09", ip: "10.0.0.56", kind: .speaker)], at: day)
+        #expect(known.meet([Device(mac: "28:24:ff:00:00:09", ip: "10.0.0.56", kind: .unknown)], at: day)[0].kind == .speaker)
     }
 }
 

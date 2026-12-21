@@ -115,15 +115,15 @@ Modules decide what they can do by probing the machine at hand, never from a lis
 
 Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `FORCEQUITTER_HOME` to an absolute path moves it, which measurements and manual tests use to stay away from real settings.
 
-| File             | Holds                                              |
-| ---------------- | -------------------------------------------------- |
-| `modules.json`   | The modules switched on                            |
-| `palette.json`   | How often each command was run, for ranking        |
-| `blocklist.json` | Blocked programs                                   |
-| `displays.json`  | Whether the Mac's keys are used, and shades per display |
-| `shortcuts.json` | Keys the user gave a shortcut, or took from it     |
-| `telemetry.json` | The readings shown in the menu bar                 |
-| `windows.json`   | Window profiles, one picture per desk setup        |
-| `radar.json`, `radar-view.json`, `speed.json` | Names given to devices and which are shut out, the view, past speed measurements |
-| `capture.json`, `storage.json` | Whether a recording takes the Mac's sound; whether removing skips the Trash |
-| `boost.json`, `fans.json`, `battery.json`, `lockdown.json`, `tools.json` | What each of these modules was asked to do |
+| File                                                                     | Holds                                                                                                         |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `modules.json`                                                           | The modules switched on                                                                                       |
+| `palette.json`                                                           | How often each command was run, for ranking                                                                   |
+| `blocklist.json`                                                         | Blocked programs                                                                                              |
+| `displays.json`                                                          | Whether the Mac's keys are used, and shades per display                                                       |
+| `shortcuts.json`                                                         | Keys the user gave a shortcut, or took from it                                                                |
+| `telemetry.json`                                                         | The readings shown in the menu bar                                                                            |
+| `windows.json`                                                           | Window profiles, one picture per desk setup                                                                   |
+| `radar.json`, `radar-view.json`, `speed.json`                            | Names given to devices, which are shut out and what each was last known as, the view, past speed measurements |
+| `capture.json`, `storage.json`                                           | Whether a recording takes the Mac's sound; whether removing skips the Trash                                   |
+| `boost.json`, `fans.json`, `battery.json`, `lockdown.json`, `tools.json` | What each of these modules was asked to do                                                                    |
