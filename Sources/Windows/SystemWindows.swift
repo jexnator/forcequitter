@@ -42,9 +42,7 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
         let own = getpid(), order = Self.order()
         var found: [(element: AXUIElement, app: NSRunningApplication, title: String, frame: CGRect, isMinimized: Bool, rank: Int)] = []
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated && app.processIdentifier != own && app.bundleIdentifier != nil {
-            let element = Self.element(of: app)
-            for window in Self.value(element, kAXWindowsAttribute) as [AXUIElement]? ?? [] {
-                guard let (title, frame, isMinimized) = Self.read(window) else { continue }
+            for (window, title, frame, isMinimized) in Self.elements(of: app.processIdentifier) {
                 let rank = isMinimized ? nil : order.firstIndex { $0.pid == app.processIdentifier && abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.minY - frame.minY) < 2 }
                 found.append((window, app, title, frame, isMinimized, rank ?? Int.max))
             }
@@ -67,11 +65,7 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
             let element = Self.element(of: app)
             for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
                 guard let window = Self.element(element, attribute), let (title, frame, isMinimized) = Self.read(window) else { continue }
-                return lock.withLock {
-                    let ticket = table.first { CFEqual($0.value, window) }?.key ?? take()
-                    table[ticket] = window
-                    return Self.window(ticket, app, title, frame, isMinimized)
-                }
+                return Self.window(ticket(for: window), app, title, frame, isMinimized)
             }
         }
         // Forcequitter itself is in front, with its panel open: the window right behind it.
@@ -157,6 +151,23 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
     private func take() -> Int {
         defer { next += 1 }
         return next
+    }
+
+    /// The ticket of a window: the one it has, or a new one. A window keeps its ticket for as
+    /// long as it lives.
+    func ticket(for window: AXUIElement) -> Int {
+        lock.withLock {
+            let ticket = table.first { CFEqual($0.value, window) }?.key ?? take()
+            table[ticket] = window
+            return ticket
+        }
+    }
+
+    /// The ordinary windows of one program, as the interface hands them out, front to back.
+    static func elements(of pid: pid_t) -> [(element: AXUIElement, title: String, frame: CGRect, isMinimized: Bool)] {
+        (value(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as [AXUIElement]? ?? []).compactMap { window in
+            read(window).map { (window, $0.title, $0.frame, $0.isMinimized) }
+        }
     }
 
     private static func window(_ ticket: Int, _ app: NSRunningApplication, _ title: String, _ frame: CGRect, _ isMinimized: Bool) -> OpenWindow {
