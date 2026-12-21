@@ -21,9 +21,10 @@ public struct Offer: Equatable, Sendable {
         self.kind = kind
     }
 
-    /// The model as words the list of hints can read: "iMac21,1" is an "iMac".
+    /// The name and the model as words the list of hints can read: "iMac21,1" is an "iMac", and
+    /// a "Fire TV Stick" is a "firetv".
     var clues: [String?] {
-        [name, model, model.map { String($0.prefix { $0.isLetter }) }]
+        [name, model, model.map { String($0.prefix { $0.isLetter }) }, model.map { $0.filter { !$0.isWhitespace } }]
     }
 }
 
@@ -51,9 +52,9 @@ public enum Bonjour {
         ("_nfs._tcp", "File sharing"), ("_ssh._tcp", "Remote login"), ("_adisk._tcp", "Time Machine"), ("_ipp._tcp", "Printing"),
         ("_ipps._tcp", "Printing"), ("_printer._tcp", "Printing"), ("_pdl-datastream._tcp", "Printing"), ("_uscan._tcp", "Scanning"),
         ("_hap._tcp", "HomeKit"), ("_hue._tcp", "Hue"), ("_matter._tcp", "Matter"), ("_esphomelib._tcp", "ESPHome"), ("_shelly._tcp", "Shelly"),
-        ("_home-assistant._tcp", "Home Assistant"), ("_axis-video._tcp", "Video stream"), ("_kdeconnect._udp", "KDE Connect"), ("_companion-link._tcp", nil),
-        ("_mediaremotetv._tcp", nil),
-        ("_androidtvremote2._tcp", nil), ("_workstation._tcp", nil), ("_airport._tcp", nil), ("_apple-mobdev2._tcp", nil),
+        ("_home-assistant._tcp", "Home Assistant"), ("_axis-video._tcp", "Video stream"), ("_kdeconnect._udp", "KDE Connect"),
+        ("_companion-link._tcp", nil), ("_mediaremotetv._tcp", nil), ("_androidtvremote2._tcp", nil), ("_workstation._tcp", nil), ("_airport._tcp", nil),
+        ("_apple-mobdev2._tcp", nil),
     ]
 
     /// The kinds of service whose offers carry the name of the device, the ones that name it
@@ -169,9 +170,10 @@ public enum Bonjour {
         var found: [String: String] = [:], index = 0
         while index < record.count {
             let length = Int(record[index]), end = index + 1 + length
-            guard length > 0, end <= record.count else { break }
+            guard end <= record.count else { break }
             let entry = record[(index + 1)..<end]
             index = end
+            // An entry without a value says nothing here, and neither does an empty one.
             guard let split = entry.firstIndex(of: UInt8(ascii: "=")) else { continue }
             let key = String(decoding: entry[..<split], as: UTF8.self).lowercased()
             guard facts.contains(key), found[key] == nil, let value = plain(String(decoding: entry[(split + 1)...], as: UTF8.self)) else { continue }

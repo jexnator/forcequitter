@@ -385,7 +385,10 @@ struct BonjourTests {
         #expect(mac.kind == .printer && kind(mac) == .laptop)
         // The models Apple gives its computers, as they are announced.
         for (model, expected) in [("iMac21,1", DeviceKind.computer), ("Mac14,2", .computer), ("Macmini9,1", .computer), ("AudioAccessory5,1", .speaker), ("AppleTV11,1", .tv),
-                                  ("iPad13,1", .phone), ("RealityDevice14,1", .hidden)] {
+                                  ("iPad13,1", .phone), ("RealityDevice14,1", .hidden),
+                                  // And the names others give theirs, which come in several words.
+                                  ("Google Home Mini", .speaker), ("Nest Audio", .speaker), ("Google Nest Hub", .home), ("Fire TV Stick 4K", .tv), ("Chromecast Ultra", .tv),
+                                  ("Contoso Laser 400", .hidden)] {
             #expect(kind(Offer(model: model)) == expected, "\(model)")
         }
     }
@@ -439,6 +442,8 @@ struct BonjourTests {
             == ["model": "AppleTV6,2", "features": "0x5A7FFFF7,0x1E", "fn": "Den TV"])
         // A length that points past the end ends the reading; what stood before it is kept.
         #expect(facts(record(["md=Cast"]) + [200, 65, 66]) == ["md": "Cast"] && facts([]).isEmpty && facts([0, 5]).isEmpty && facts(record(["ci="])).isEmpty)
+        // An empty entry is passed over, as the rules of the format ask for.
+        #expect(facts([0] + record(["md=Cast"])) == ["md": "Cast"] && facts([0]).isEmpty)
     }
 
     @Test func listeningEndsOnTimeAndCanBeDoneAgain() {

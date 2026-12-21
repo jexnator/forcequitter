@@ -54,7 +54,7 @@ public enum DeviceKind: String, Codable, Sendable {
     /// Words that give a device away, in its name, its maker's name or what it announces. The
     /// order settles what a name with two such words is: a "nintendo-switch" is a console.
     private static let hints: [(kind: DeviceKind, words: [String])] = [
-        (.speaker, ["sonos", "homepod", "audioaccessory", "speaker", "soundbar", "bose", "denon", "heos"]),
+        (.speaker, ["sonos", "homepod", "audioaccessory", "speaker", "soundbar", "bose", "denon", "heos", "googlehome", "nestaudio", "nestmini"]),
         (.tv, ["appletv", "roku", "chromecast", "bravia", "webos", "tizen", "shield", "firetv", "smarttv", "television"]),
         (.console, ["nintendo", "playstation", "ps4", "ps5", "xbox", "steamdeck"]),
         (.printer, ["printer", "laserjet", "officejet", "deskjet", "envy", "epson", "brother", "canon", "lexmark", "kyocera"]),
