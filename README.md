@@ -316,7 +316,7 @@ A profile keeps which apps are open and where every window is, to the point, onc
 
 ### Captures and Recordings
 
-Every display freezes, you drag a frame or click a window, put the frame right and draw on the capture where it was taken: arrows, steps, boxes, text, a highlighter, hiding. Text in a frame is read and copied. A recording is of one display, of every display with a file each, or of a frame.
+Every display freezes, you drag a frame or click a window, put the frame right and draw on the capture where it was taken: arrows, steps, boxes, text, a highlighter, hiding. Drawing starts in a colour that shows on that capture, light or dark. Text in a frame is read and copied. A recording is of one display, of every display with a file each, or of a frame.
 
 <div align="center">
   <img src="doc/img/capture-dark.png" alt="What a capture can be of" width="285">

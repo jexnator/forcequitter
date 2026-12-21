@@ -41,10 +41,16 @@ private enum Canvas {
         return [Int(bytes[0]), Int(bytes[1]), Int(bytes[2])]
     }
 
-    static let ink = [0x7B, 0x42, 0xBC], white = [255, 255, 255]
+    static let ink = [0xA2, 0x59, 0xFF], white = [255, 255, 255]
 
     static func isInk(_ pixel: [Int]) -> Bool {
         zip(pixel, ink).allSatisfy { abs($0 - $1) <= 3 }
+    }
+
+    /// Whether a pixel of a white picture is bare: white, or no more than the grey of the soft
+    /// shadow under something that was drawn. Never a colour.
+    static func isBare(_ pixel: [Int]) -> Bool {
+        pixel[0] >= 150 && abs(pixel[0] - pixel[1]) <= 2 && abs(pixel[1] - pixel[2]) <= 2
     }
 }
 
@@ -82,8 +88,10 @@ struct ComposerTests {
         let result = try #require(Composer.render(image, annotations: [thin, thick], scale: 1))
         let red = Canvas.pixel(result, 200, 100), blue = Canvas.pixel(result, 200, 200)
         #expect(red[0] > 200 && red[2] < 90 && blue[2] > 200 && blue[0] < 80)
-        // One point of line stays within a pixel; twelve reach five pixels to each side.
-        #expect(Canvas.pixel(result, 200, 103) == Canvas.white && Canvas.pixel(result, 200, 205) == blue && Canvas.pixel(result, 200, 208) == Canvas.white)
+        // One point of line stays within a pixel; twelve reach five pixels to each side. Past
+        // that there is the shadow at most, and further out nothing at all.
+        #expect(Canvas.isBare(Canvas.pixel(result, 200, 102)) && Canvas.pixel(result, 200, 205) == blue && Canvas.isBare(Canvas.pixel(result, 200, 207)))
+        #expect(Canvas.pixel(result, 200, 112) == Canvas.white && Canvas.pixel(result, 200, 222) == Canvas.white && Canvas.pixel(result, 200, 180) == Canvas.white)
         // A width outside the slider's range is brought back into it.
         #expect(Style(width: 40).width == 12 && Style(width: 0).width == 1)
         // Twice the pixels per point: everything twice as thick.
@@ -103,28 +111,76 @@ struct ComposerTests {
         #expect(Annotation(id: 4, kind: .text(at: .zero, "one\ntwo")).frame(scale: 1).height == 2 * one && one >= Style().textSize * 1.3)
     }
 
-    @Test func anArrowBreaksOffBeforeItsHeadAndShowsOnAnyGround() throws {
+    @Test func anArrowIsAShaftOfOneThicknessWithAHeadAndNoRim() throws {
         let arrow = Annotation(id: 1, kind: .arrow(from: CGPoint(x: 40, y: 100), to: CGPoint(x: 360, y: 100)), style: Style(width: 6))
         let result = try #require(Composer.render(Canvas.blank(400, 200), annotations: [arrow], scale: 1))
-        // The shaft, then the break, then the head: that order is what tells it from a line.
-        #expect(Canvas.isInk(Canvas.pixel(result, 300, 100)) && Canvas.pixel(result, 334, 100) == Canvas.white && Canvas.isInk(Canvas.pixel(result, 350, 100)))
-        // It sets off fine and swells on its way.
-        #expect(Canvas.pixel(result, 50, 104) == Canvas.white && Canvas.isInk(Canvas.pixel(result, 320, 104)))
+        // How many pixels of ink a column holds: how thick whatever crosses it is there.
+        func thickness(_ x: Int, in picture: CGImage) -> Int { (60...140).count { Canvas.isInk(Canvas.pixel(picture, x, $0)) } }
+        // The shaft is as thick at its tail as before its head, and runs into the head without a break.
+        #expect((5...6).contains(thickness(60, in: result)) && thickness(60, in: result) == thickness(190, in: result) && thickness(190, in: result) == thickness(320, in: result))
+        #expect((40...354).allSatisfy { Canvas.isInk(Canvas.pixel(result, $0, 100)) })
         // The head is wider than the shaft, and nothing is drawn past the point it shows to.
-        #expect(Canvas.isInk(Canvas.pixel(result, 332, 112)) && Canvas.pixel(result, 300, 112) == Canvas.white && Canvas.pixel(result, 368, 100) == Canvas.white)
-        // On a dark ground a light rim runs along it; a light arrow gets a dark one.
-        func edge(_ ink: Ink, gray: CGFloat) throws -> [Int] {
+        #expect(thickness(343, in: result) >= 12 && Canvas.pixel(result, 366, 100) == Canvas.white)
+        // No rim in another tone: beside a violet arrow on a dark ground nothing is lighter
+        // than the arrow, and beside a white one on white there is its shadow and nothing darker.
+        func column(_ ink: Ink, gray: CGFloat) throws -> [[Int]] {
             let marked = Annotation(id: 1, kind: .arrow(from: CGPoint(x: 40, y: 100), to: CGPoint(x: 360, y: 100)), style: Style(ink: ink, width: 6))
             let picture = try #require(Composer.render(Canvas.blank(400, 200, gray: gray), annotations: [marked], scale: 1))
-            return (100...112).map { Canvas.pixel(picture, 200, $0)[1] }
+            return (84...116).map { Canvas.pixel(picture, 200, $0) }
         }
-        #expect(try edge(.violet, gray: 0.1).contains { $0 > 200 } && edge(.white, gray: 1).contains { $0 < 80 })
+        #expect(try column(.violet, gray: 0.1).allSatisfy { Canvas.isInk($0) || $0[1] <= 0x59 })
+        let light = try column(.white, gray: 1)
+        #expect(light.contains { $0[0] < 235 } && light.allSatisfy(Canvas.isBare), "a white arrow shows on white by its shadow alone")
         // An arrow too short for a shaft is its head alone, and one of no length is nothing.
         let short = Annotation(id: 2, kind: .arrow(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 116, y: 100)), style: Style(width: 6))
         let dart = try #require(Composer.render(Canvas.blank(400, 200), annotations: [short], scale: 1))
-        #expect(Canvas.isInk(Canvas.pixel(dart, 113, 100)) && Canvas.pixel(dart, 96, 100) == Canvas.white)
+        #expect(Canvas.isInk(Canvas.pixel(dart, 112, 100)) && thickness(101, in: dart) >= 6 && Canvas.pixel(dart, 88, 100) == Canvas.white)
         let none = Annotation(id: 3, kind: .arrow(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 100, y: 100)))
         #expect(Canvas.pixel(try #require(Composer.render(Canvas.blank(400, 200), annotations: [none], scale: 1)), 100, 100) == Canvas.white)
+    }
+
+    @Test func theNumberOfAStepStandsInTheMiddleOfItsDisc() throws {
+        // Where the pixels of the number lie: white ones inside the violet disc.
+        func middle(of number: Int, width: CGFloat) throws -> (x: Double, y: Double) {
+            let step = Annotation(id: 1, kind: .step(at: CGPoint(x: 100, y: 100), number: number), style: Style(width: width))
+            let picture = try #require(Composer.render(Canvas.blank(200, 200), annotations: [step], scale: 2))
+            let radius = Int(step.style.badgeRadius * 2) - 3
+            var columns: [Int] = [], rows: [Int] = []
+            for y in (100 - radius)...(100 + radius) {
+                for x in (100 - radius)...(100 + radius) where (x - 100) * (x - 100) + (y - 100) * (y - 100) < radius * radius && Canvas.pixel(picture, x, y)[1] > 220 {
+                    columns.append(x)
+                    rows.append(y)
+                }
+            }
+            let left = try #require(columns.min()), right = try #require(columns.max()), top = try #require(rows.min()), bottom = try #require(rows.max())
+            return (Double(left + right + 1) / 2, Double(top + bottom + 1) / 2)
+        }
+        // A 1 is narrow and an 8 wide, a 7 heavy at its top and two digits wider still: each
+        // stands in the middle by what is drawn of it, at any size.
+        for (number, width) in [(1, 3.0), (7, 3), (8, 3), (4, 8), (12, 5), (1, 12)] {
+            let middle = try middle(of: number, width: width)
+            #expect(abs(middle.x - 100) <= 1 && abs(middle.y - 100) <= 1, "\(number) at width \(width): \(middle)")
+        }
+    }
+
+    @Test func wordsHaveNoRimAndEverythingDrawnCastsASoftShadow() throws {
+        // Light words on a dark ground: nothing around them is lighter than the ground, as a rim would be.
+        let words = Annotation(id: 1, kind: .text(at: CGPoint(x: 20, y: 20), "Hi"), style: Style(ink: .black, width: 12))
+        let picture = try #require(Composer.render(Canvas.blank(300, 160, gray: 0.9), annotations: [words], scale: 2))
+        let frame = words.frame(scale: 2)
+        let tones = stride(from: Int(frame.minY) - 4, to: Int(frame.maxY) + 8, by: 2).flatMap { y in
+            stride(from: Int(frame.minX) - 4, to: Int(frame.maxX) + 8, by: 2).map { Canvas.pixel(picture, $0, y)[0] }
+        }
+        #expect(tones.allSatisfy { $0 <= 230 } && tones.contains { $0 < 40 }, "nothing lighter than the ground of 230")
+        // Under a line there is a shadow, darker than the ground and not as dark as ink, and it ends soon.
+        let line = Annotation(id: 2, kind: .line(from: CGPoint(x: 20, y: 50), to: CGPoint(x: 180, y: 50)), style: Style(ink: .white, width: 4))
+        let lifted = try #require(Composer.render(Canvas.blank(200, 100), annotations: [line], scale: 2))
+        let under = Canvas.pixel(lifted, 100, 56)[0], far = Canvas.pixel(lifted, 100, 80)
+        #expect(under < 245 && under > 140 && far == Canvas.white, "\(under)")
+        // What a text marker lays down is ink on paper and casts none.
+        let mark = Annotation(id: 3, kind: .highlight(CGRect(x: 20, y: 20, width: 100, height: 30)), style: Style(ink: .amber))
+        let marked = try #require(Composer.render(Canvas.blank(200, 100), annotations: [mark], scale: 2))
+        #expect(Canvas.pixel(marked, 70, 52) == Canvas.white && Canvas.pixel(marked, 70, 40) != Canvas.white)
     }
 
     @Test func wordsCanBeUnderlinedStruckThroughAndLeanedOver() throws {
@@ -265,6 +321,42 @@ struct StyleTests {
         #expect(Ink(red: 0.4, green: 0.4, blue: 0.4).mix == (0, 0, 0.4))
         // The colours that are always at hand have names, and no two are the same.
         #expect(Ink.presets.count == 7 && Set(Ink.presets.map(\.ink)).count == 7 && Ink.presets.allSatisfy { !$0.name.isEmpty })
+    }
+
+    @Test func theColoursAtHandShowOnLightAndOnDarkScreens() {
+        let page = Ink.white.luminance, dark = Ink(red: 0.12, green: 0.12, blue: 0.13).luminance
+        #expect(abs(page - 1) < 1e-9 && Ink(red: 0, green: 0, blue: 0).luminance == 0 && abs(Ink.contrast(page, 0) - 21) < 1e-9 && Ink.contrast(0.3, 0.3) == 1)
+        // Violet, red, green and blue stand three to one against a white page and against a dark screen alike.
+        for ink in [Ink.violet, .red, .green, .blue] {
+            #expect(Ink.contrast(ink.luminance, page) >= 3 && Ink.contrast(ink.luminance, dark) >= 3, "\(ink)")
+        }
+        // Amber is the marker's colour and for dark screens, black for light ones, white for dark ones.
+        #expect(Ink.contrast(Ink.amber.luminance, dark) >= 7 && Ink.contrast(Ink.black.luminance, page) >= 15 && Ink.contrast(Ink.white.luminance, dark) >= 15)
+    }
+
+    @Test func drawingStartsWithAColourThatShowsOnThePicture() throws {
+        func ground(red: CGFloat, green: CGFloat, blue: CGFloat, patch: CGFloat? = nil) throws -> CGImage {
+            let context = try #require(CGContext(data: nil, width: 240, height: 160, bitsPerComponent: 8, bytesPerRow: 0,
+                                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 240, height: 160))
+            if let patch {
+                context.setFillColor(CGColor(srgbRed: patch, green: patch, blue: patch, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 240, height: 48))
+            }
+            return try #require(context.makeImage())
+        }
+        // The app's own colour wherever it shows: on a white page, a light window, a dark one.
+        #expect(Composer.startingInk(for: Canvas.blank(240, 160)) == .violet && Composer.startingInk(for: Canvas.blank(240, 160, gray: 0.93)) == .violet)
+        #expect(Composer.startingInk(for: Canvas.blank(240, 160, gray: 0.12)) == .violet && Composer.startingInk(for: Canvas.blank(240, 160, gray: 0)) == .violet)
+        // A part of the picture where it does not show takes nothing from that.
+        #expect(try Composer.startingInk(for: ground(red: 1, green: 1, blue: 1, patch: 0.5)) == .violet)
+        // On a ground of its own tone it would be lost: there the first of the colours that show takes its place.
+        #expect(try Composer.startingInk(for: ground(red: 0x7B / 255, green: 0x42 / 255, blue: 0xBC / 255)) == .amber)
+        #expect(try Composer.startingInk(for: ground(red: 0.85, green: 0.2, blue: 0.18)) == .black)
+        #expect(Composer.startingInk(for: Canvas.blank(240, 160, gray: 0.5)) == .black)
+        // Mostly a mid tone with some white: still the one that shows on most of it.
+        #expect(try Composer.startingInk(for: ground(red: 0.5, green: 0.5, blue: 0.5, patch: 1)) == .black)
     }
 
     @Test func everyTypefaceIsAFontInEveryWeight() {

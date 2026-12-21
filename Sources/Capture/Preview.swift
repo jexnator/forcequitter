@@ -116,7 +116,7 @@ public enum CapturePreview {
         draw(.line, .blue, 2, from: CGPoint(x: 360, y: 600), to: CGPoint(x: 880, y: 600))
         draw(.mark, .amber, 3, from: CGPoint(x: 352, y: 374), to: CGPoint(x: 1010, y: 410))
         model.tool = .text
-        model.setInk(.amber)
+        model.setInk(.red)
         model.setWidth(6)
         model.settleStyle()
         model.press(at: CGPoint(x: 940, y: 440))
@@ -197,10 +197,40 @@ public enum CapturePreview {
             }
         }
         add(.text(at: CGPoint(x: 36, y: 560), "Light on\ndark words"), Style(ink: .white, width: 4, face: .round, heft: .bold))
-        add(.text(at: CGPoint(x: 36, y: 700), "Thin rim"), Style(ink: .amber, width: 6, face: .sans, heft: .light, isUnderlined: true))
+        add(.text(at: CGPoint(x: 36, y: 700), "Thin words"), Style(ink: .amber, width: 6, face: .sans, heft: .light, isUnderlined: true))
         add(.step(at: CGPoint(x: 80, y: 900), number: 1), Style(ink: .violet, width: 3))
         add(.step(at: CGPoint(x: 160, y: 900), number: 2), Style(ink: .amber, width: 5))
         add(.box(CGRect(x: 30, y: 960, width: 240, height: 100)), Style(ink: Ink(hue: 0.52, saturation: 0.8, brightness: 0.9), width: 3))
+        return Composer.render(image, annotations: annotations, scale: 2)
+    }
+
+    /// Every colour that is at hand on every kind of ground a screenshot can have, from a
+    /// white page to a black one and one in a colour of its own: for the eye of whoever
+    /// changes the colours.
+    public static func grounds() -> CGImage? {
+        SystemTypefaces.install
+        let tones: [(red: CGFloat, green: CGFloat, blue: CGFloat)] = [(1, 1, 1), (0.93, 0.93, 0.92), (0.5, 0.5, 0.5), (0.12, 0.12, 0.13), (0, 0, 0), (0.85, 0.2, 0.18)]
+        let width = 1_780, band = 200, height = band * tones.count
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        for (row, tone) in tones.enumerated() {
+            context.setFillColor(CGColor(srgbRed: tone.red, green: tone.green, blue: tone.blue, alpha: 1))
+            context.fill(CGRect(x: 0, y: height - (row + 1) * band, width: width, height: band))
+        }
+        guard let image = context.makeImage() else { return nil }
+        var annotations: [Annotation] = []
+        func add(_ kind: Annotation.Kind, _ ink: Ink, _ width: CGFloat) { annotations.append(Annotation(id: annotations.count + 1, kind: kind, style: Style(ink: ink, width: width))) }
+        for row in tones.indices {
+            for (column, preset) in Ink.presets.enumerated() {
+                let x = 30 + column * 250, y = row * band
+                add(.arrow(from: CGPoint(x: x, y: y + 160), to: CGPoint(x: x + 80, y: y + 50)), preset.ink, 3)
+                add(.box(CGRect(x: x + 96, y: y + 36, width: 66, height: 52)), preset.ink, 3)
+                add(.step(at: CGPoint(x: x + 129, y: y + 140), number: column + 1), preset.ink, 3)
+                add(.text(at: CGPoint(x: x + 172, y: y + 30), "Aa"), preset.ink, 5)
+                add(.line(from: CGPoint(x: x + 176, y: y + 160), to: CGPoint(x: x + 232, y: y + 116)), preset.ink, 1.5)
+            }
+        }
         return Composer.render(image, annotations: annotations, scale: 2)
     }
 }

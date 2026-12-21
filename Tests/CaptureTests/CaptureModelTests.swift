@@ -321,7 +321,32 @@ struct CaptureModelTests {
 @MainActor
 struct CanvasModelTests {
     private func canvas(_ width: Int = 800, _ height: Int = 600) throws -> CanvasModel {
-        try #require(CanvasModel(shot: Shot(image: picture(width, height), scale: 2)))
+        let model = try #require(CanvasModel(shot: Shot(image: picture(width, height), scale: 2)))
+        // The same colour to begin with in every test, whichever shows best on the picture.
+        model.setInk(.violet)
+        return model
+    }
+
+    @Test func drawingBeginsWithAColourThatShowsOnTheCapture() throws {
+        // The picture of these tests is of a middle tone, on which the app's violet would be lost.
+        let dull = try #require(CanvasModel(shot: Shot(image: picture(800, 600), scale: 2)))
+        #expect(dull.style == Style(ink: .black) && !dull.sheet.canUndo)
+        // On a white page it is the app's own.
+        let context = try #require(CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+        let white = try #require(context.makeImage()), page = try #require(CanvasModel(shot: Shot(image: white, scale: 2)))
+        #expect(page.style == Style())
+        // What is drawn first has that colour, and the colour that is chosen then is the one to go on with.
+        dull.tool = .line
+        dull.press(at: CGPoint(x: 100, y: 100))
+        dull.drag(to: CGPoint(x: 300, y: 200))
+        dull.release()
+        #expect(dull.sheet.annotations.first?.style.ink == .black)
+        dull.tool = .arrow
+        dull.setInk(.red)
+        #expect(dull.sheet.annotations.first?.style.ink == .black && dull.style.ink == .red)
     }
 
     private func draw(_ model: CanvasModel, _ tool: CanvasModel.Tool, from start: CGPoint, to end: CGPoint) {

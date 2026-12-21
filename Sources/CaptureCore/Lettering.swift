@@ -64,10 +64,9 @@ public enum Lettering {
 
     private static let shelf = Shelf()
 
-    /// The digits in a step badge: the system's own bold, whatever the text is set in.
+    /// The digits in a step badge: round and bold, whatever the text is set in.
     static func line(_ text: String, size: CGFloat) -> CTLine {
-        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil) ?? CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
-        let attributes: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorFromContextAttributeName: true]
+        let attributes: [CFString: Any] = [kCTFontAttributeName: font(Style(face: .round, heft: .bold), size: size), kCTForegroundColorFromContextAttributeName: true]
         return CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary))
     }
 
@@ -111,7 +110,7 @@ public enum Lettering {
         return ((lineHeight(style, scale: scale) - ascent - descent) / 2 + ascent).rounded()
     }
 
-    /// Room on both sides of the words, in pixels, so that the rim around them is inside the frame.
+    /// Room on both sides of the words, in pixels, so that a leaned letter stays inside the frame.
     public static func inset(scale: CGFloat) -> CGFloat { 2 * scale }
 
     static func size(of text: String, style: Style, scale: CGFloat) -> CGSize {

@@ -41,11 +41,14 @@ public struct Ink: Equatable, Hashable, Sendable {
         return ((sixth < 0 ? sixth + 6 : sixth) / 6, span / high, high)
     }
 
-    public static let violet = Ink(red: 0x7B / 255, green: 0x42 / 255, blue: 0xBC / 255)
-    public static let red = Ink(red: 0.90, green: 0.22, blue: 0.21)
-    public static let amber = Ink(red: 0.98, green: 0.72, blue: 0.10)
-    public static let green = Ink(red: 0.18, green: 0.69, blue: 0.35)
-    public static let blue = Ink(red: 0.13, green: 0.47, blue: 0.95)
+    // Violet, red, green and blue are as bright as a colour can be and still stand three to
+    // one against a white page, which makes them stand as clearly against a dark one: a
+    // screenshot can be either. The violet is the app's own, at the lightness that takes.
+    public static let violet = Ink(red: 0xA2 / 255, green: 0x59 / 255, blue: 0xFF / 255)
+    public static let red = Ink(red: 0xFF / 255, green: 0x41 / 255, blue: 0x36 / 255)
+    public static let amber = Ink(red: 0xFF / 255, green: 0xC1 / 255, blue: 0x07 / 255)
+    public static let green = Ink(red: 0x17 / 255, green: 0xA5 / 255, blue: 0x52 / 255)
+    public static let blue = Ink(red: 0x0A / 255, green: 0x84 / 255, blue: 0xFF / 255)
     public static let black = Ink(red: 0.07, green: 0.07, blue: 0.08)
     public static let white = Ink(red: 1, green: 1, blue: 1)
 
@@ -62,9 +65,21 @@ public struct Ink: Equatable, Hashable, Sendable {
         0.2126 * red + 0.7152 * green + 0.0722 * blue
     }
 
-    /// What is written on top of the colour, or drawn around it so that it shows on anything.
+    /// What is written on top of the colour so that it can be read.
     var contrast: CGColor {
         brightness > 0.6 ? Ink.black.color : Ink.white.color
+    }
+
+    /// How much light the colour gives off, between 0 and 1: the measure contrast is counted in.
+    public var luminance: Double {
+        func light(_ part: Double) -> Double { part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4) }
+        return 0.2126 * light(red) + 0.7152 * light(green) + 0.0722 * light(blue)
+    }
+
+    /// How far apart two amounts of light are for the eye: 1 for none at all, 21 for black on
+    /// white. From 3 on, a line shows clearly on its ground.
+    public static func contrast(_ one: Double, _ other: Double) -> Double {
+        (max(one, other) + 0.05) / (min(one, other) + 0.05)
     }
 }
 

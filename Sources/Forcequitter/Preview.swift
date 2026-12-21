@@ -160,6 +160,9 @@ enum Preview {
         if wanted("specimen"), let specimen = CapturePreview.specimen() {
             write(NSBitmapImageRep(cgImage: specimen), to: directory.appending(path: "specimen.png"))
         }
+        if wanted("grounds"), let grounds = CapturePreview.grounds() {
+            write(NSBitmapImageRep(cgImage: grounds), to: directory.appending(path: "grounds.png"))
+        }
         if wanted("strip") {
             for isDark in [true, false] {
                 write(render(StripSample(isDark: isDark), size: CGSize(width: 560, height: 24), appearance: isDark ? .darkAqua : .aqua),

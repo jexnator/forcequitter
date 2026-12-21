@@ -129,6 +129,8 @@ final class CanvasModel {
         self.shot = shot
         self.factor = CGFloat(base.width) / CGFloat(shot.image.width)
         preview = base
+        // The colour to begin with is one that shows on this capture.
+        style.ink = Composer.startingInk(for: base)
     }
 
     /// Size of the capture in pixels.
