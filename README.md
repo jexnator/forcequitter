@@ -315,19 +315,19 @@ A profile keeps which apps are open and where every window is, to the point, onc
 
 ### Captures and Recordings
 
-Every display freezes, you drag a frame or click a window, put the frame right and draw on the capture where it was taken: arrows, steps, boxes, text, hiding. Text in a frame is read and copied. A recording is of one display, of every display with a file each, or of a frame.
+Every display freezes, you drag a frame or click a window, put the frame right and draw on the capture where it was taken: arrows, steps, boxes, text, a highlighter, hiding. Text in a frame is read and copied. A recording is of one display, of every display with a file each, or of a frame.
 
 <div align="center">
   <img src="doc/img/capture-dark.png" alt="What a capture can be of" width="285">
   <img src="doc/img/capture-video-dark.png" alt="What a recording can be of" width="285">
 </div>
 <div align="center">
-  <img src="doc/img/editor-dark.png" alt="A capture with arrows, steps, a note and something hidden" width="580">
+  <img src="doc/img/editor-dark.png" alt="A capture with an arrow, steps, a note, a highlight and something hidden" width="580">
 </div>
 
 ### The Network Around You
 
-Radar shows the devices on your network by how fast they answer, says what each most likely is and which ones are new. A device can be asked, looked at closer, named, and shut out of this Mac. The speed test measures both ways, the delay while the line is busy, and says what holds it back. Lockdown locks, mutes and clears in one move, and seals the Mac off from every network if asked.
+Radar shows the devices on your network by how fast they answer, says what each most likely is and which ones are new. A device can be asked, looked at closer, named, and shut out of this Mac, and the list copied as a table. The speed test measures both ways, the delay while the line is busy, and says what holds it back. Lockdown locks, mutes and clears in one move, and seals the Mac off from every network if asked.
 
 <div align="center">
   <img src="doc/img/radar-picked-dark.png" alt="Devices on the network, one of them picked" width="285">

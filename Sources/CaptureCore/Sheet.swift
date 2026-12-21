@@ -24,9 +24,10 @@ public struct Sheet: Equatable, Sendable {
         annotations.first { $0.id == id }
     }
 
-    /// The annotation a click at the point means: the one drawn last, since it lies on top.
+    /// The annotation a click at the point means: the one that lies on top there. That is the
+    /// one drawn last, except that a highlight lies under everything else.
     public func topmost(at point: CGPoint, scale: CGFloat) -> Annotation? {
-        annotations.last { $0.isHit(at: point, scale: scale) }
+        annotations.last { !$0.isHighlight && $0.isHit(at: point, scale: scale) } ?? annotations.last { $0.isHit(at: point, scale: scale) }
     }
 
     /// Adds something new and returns its name.

@@ -41,7 +41,8 @@ public enum Composer {
         context.scaleBy(x: 1, y: -1)
         context.setLineCap(.round)
         context.setLineJoin(.round)
-        for annotation in annotations {
+        // The text marker first: an arrow or a frame that crosses a highlight keeps its own colour.
+        for annotation in annotations.filter(\.isHighlight) + annotations.filter({ !$0.isHighlight }) {
             let style = annotation.style, ink = style.ink.color
             context.setStrokeColor(ink)
             context.setFillColor(ink)
@@ -49,6 +50,14 @@ public enum Composer {
             switch annotation.kind {
             case .redaction:
                 break
+            case .highlight(let rect):
+                // Laid over, not multiplied in: on a dark screen a marker that only darkens
+                // would not show. Its colour at a part of its strength tints light and dark alike.
+                let box = rect.standardized, corner = min(3 * scale, box.width / 2, box.height / 2)
+                context.setFillColor(ink.copy(alpha: Annotation.highlightStrength) ?? ink)
+                context.addPath(CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil))
+                context.fillPath()
+                context.setFillColor(ink)
             case .box(let rect):
                 let box = rect.standardized, corner = min(style.width * 1.5 * scale, box.width / 2, box.height / 2)
                 context.addPath(CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil))

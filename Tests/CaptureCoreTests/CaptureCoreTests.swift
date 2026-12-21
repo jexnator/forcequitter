@@ -194,6 +194,39 @@ struct ComposerTests {
         #expect(Composer.render(image, annotations: outside, scale: 2) != nil)
     }
 
+    @Test func aHighlightTintsWhatItMarksAndLeavesItReadable() async throws {
+        let image = Canvas.text(["Account 4417 2290", "Nothing secret here"])
+        let mark = Annotation(id: 1, kind: .highlight(CGRect(x: 30, y: 30, width: 760, height: 110)), style: Style(ink: Ink(red: 1, green: 0.8, blue: 0)))
+        let marked = try #require(Composer.render(image, annotations: [mark], scale: 2))
+        // The paper under it takes a part of the marker's colour; what lies outside stays white.
+        #expect(Canvas.pixel(marked, 40, 40) == [255, 236, 158] && Canvas.pixel(marked, 900, 300) == Canvas.white)
+        // The writing under it is still what it was, to the eye and to the reader of text.
+        #expect((await TextReader.read(marked)).contains { $0.contains("4417") })
+        // On a dark screen it shows as well: it is laid over, not multiplied in.
+        let dark = try #require(Composer.render(Canvas.blank(200, 100, gray: 0.1), annotations: [Annotation(id: 1, kind: .highlight(CGRect(x: 0, y: 0, width: 200, height: 100)),
+                                                                                                            style: Style(ink: Ink(red: 1, green: 0.8, blue: 0)))], scale: 2))
+        let tinted = Canvas.pixel(dark, 100, 50)
+        #expect(tinted[0] > 100 && tinted[1] > 80 && tinted[2] < 30, "\(tinted)")
+        // It is picked anywhere on it, moved and reshaped like a frame, and a slip of the hand leaves none.
+        #expect(mark.isHit(at: CGPoint(x: 400, y: 80), scale: 2) && !mark.isHit(at: CGPoint(x: 400, y: 200), scale: 2) && mark.handles(scale: 2).count == 4)
+        #expect(mark.moved(by: CGSize(width: 10, height: 5)).frame(scale: 2) == CGRect(x: 40, y: 35, width: 760, height: 110))
+        #expect(mark.reshaped(handle: 2, to: CGPoint(x: 500, y: 100)).kind == .highlight(CGRect(x: 30, y: 30, width: 470, height: 70)))
+        #expect(mark.scaled(by: 2).kind == .highlight(CGRect(x: 60, y: 60, width: 1520, height: 220)) && mark.isWorthKeeping(scale: 2))
+        #expect(!Annotation(id: 2, kind: .highlight(CGRect(x: 0, y: 0, width: 4, height: 40))).isWorthKeeping(scale: 2))
+    }
+
+    @Test func aHighlightLiesUnderWhatIsDrawnWheneverItWasMade() throws {
+        // A line first, the marker over it afterwards: the line keeps its colour, and a click on it means the line.
+        var sheet = Sheet()
+        let line = sheet.add(.line(from: CGPoint(x: 20, y: 50), to: CGPoint(x: 180, y: 50)), style: Style(width: 6))
+        let mark = sheet.add(.highlight(CGRect(x: 0, y: 20, width: 200, height: 60)), style: Style(ink: Ink(red: 1, green: 0.8, blue: 0)))
+        let image = try #require(Composer.render(Canvas.blank(200, 100), annotations: sheet.annotations, scale: 1))
+        #expect(Canvas.isInk(Canvas.pixel(image, 100, 50)), "\(Canvas.pixel(image, 100, 50))")
+        #expect(Canvas.pixel(image, 100, 30) == [255, 236, 158])
+        #expect(sheet.topmost(at: CGPoint(x: 100, y: 50), scale: 1)?.id == line && sheet.topmost(at: CGPoint(x: 100, y: 30), scale: 1)?.id == mark)
+        #expect(sheet.topmost(at: CGPoint(x: 100, y: 95), scale: 1) == nil)
+    }
+
     @Test func dressingAddsRoomRoundCornersAndABackground() throws {
         let image = Canvas.blank(300, 200, gray: 0.2)
         let dressed = try #require(Composer.render(image, annotations: [], scale: 2, dressing: Dressing(padding: 40, corner: 12, hasShadow: true)))

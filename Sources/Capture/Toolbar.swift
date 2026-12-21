@@ -22,7 +22,7 @@ struct Toolbar: View {
     var opensUpward = false
 
     /// The row that is always there.
-    static let bar = CGSize(width: 850, height: 46)
+    static let bar = CGSize(width: 882, height: 46)
     /// Height of the row that comes and goes, and how far it stands off.
     static let drawer: CGFloat = 40, gap: CGFloat = 6
     /// Room around the tools for their shadow, where they have a window of their own.

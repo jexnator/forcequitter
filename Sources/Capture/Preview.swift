@@ -114,6 +114,7 @@ public enum CapturePreview {
         draw(.hide, .violet, 3, from: CGPoint(x: 360, y: 430), to: CGPoint(x: 900, y: 520))
         draw(.ellipse, .green, 4, from: CGPoint(x: 30, y: 560), to: CGPoint(x: 280, y: 660))
         draw(.line, .blue, 2, from: CGPoint(x: 360, y: 600), to: CGPoint(x: 880, y: 600))
+        draw(.mark, .amber, 3, from: CGPoint(x: 352, y: 374), to: CGPoint(x: 1010, y: 410))
         model.tool = .text
         model.setInk(.amber)
         model.setWidth(6)

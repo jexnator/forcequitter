@@ -127,7 +127,7 @@ enum Preview {
                 write(render(editor, size: CGSize(width: 960, height: 680), appearance: appearance), to: directory.appending(path: "editor-\(suffix).png"))
             }
             if wanted("toolbar"), let toolbar = CapturePreview.toolbar() {
-                write(render(toolbar, size: CGSize(width: 882, height: 124), appearance: appearance), to: directory.appending(path: "toolbar-\(suffix).png"))
+                write(render(toolbar, size: CGSize(width: 914, height: 124), appearance: appearance), to: directory.appending(path: "toolbar-\(suffix).png"))
             }
         }
         // The arrow keys on a control: a slider of a display, and a switch in the list of modules.

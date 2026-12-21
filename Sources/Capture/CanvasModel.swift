@@ -9,7 +9,7 @@ import Observation
 @Observable
 final class CanvasModel {
     enum Tool: String, CaseIterable, Sendable {
-        case select, arrow, line, box, ellipse, step, text, hide
+        case select, arrow, line, box, ellipse, step, text, mark, hide
 
         var title: String {
             switch self {
@@ -20,6 +20,7 @@ final class CanvasModel {
             case .ellipse: "Circle"
             case .step: "Numbered step"
             case .text: "Text"
+            case .mark: "Highlight"
             case .hide: "Hide as a mosaic"
             }
         }
@@ -33,6 +34,7 @@ final class CanvasModel {
             case .ellipse: "circle"
             case .step: "1.circle"
             case .text: "textformat"
+            case .mark: "highlighter"
             case .hide: "square.grid.3x3.fill"
             }
         }
@@ -47,6 +49,7 @@ final class CanvasModel {
             case .ellipse: "o"
             case .step: "n"
             case .text: "t"
+            case .mark: "m"
             case .hide: "h"
             }
         }
@@ -241,7 +244,7 @@ final class CanvasModel {
             selected = sheet.add(.step(at: point, number: sheet.nextStep), style: style)
             if let annotation = selection { gesture = .moving(from: point, original: annotation) }
             refresh()
-        case .arrow, .line, .box, .ellipse, .hide:
+        case .arrow, .line, .box, .ellipse, .mark, .hide:
             selected = nil
             travel = 0
             gesture = .drawing(from: point)
@@ -267,6 +270,7 @@ final class CanvasModel {
             case .line: .line(from: start, to: end)
             case .box: .box(rect)
             case .ellipse: .ellipse(rect)
+            case .mark: .highlight(rect)
             default: .redaction(rect)
             }
             draft = Annotation(id: 0, kind: kind, style: style)

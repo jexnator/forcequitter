@@ -331,6 +331,16 @@ struct CanvasModelTests {
         model.release()
     }
 
+    @Test func theMarkerIsPickedByItsKeyAndLaysAHighlight() throws {
+        let model = try canvas()
+        #expect(CanvasModel.Tool.allCases.map(\.key) == ["v", "a", "l", "r", "o", "n", "t", "m", "h"] && Set(CanvasModel.Tool.allCases.map(\.key)).count == 9)
+        #expect(CanvasModel.Tool.mark.title == "Highlight")
+        draw(model, .mark, from: CGPoint(x: 100, y: 200), to: CGPoint(x: 500, y: 240))
+        #expect(model.sheet.annotations.map(\.kind) == [.highlight(CGRect(x: 100, y: 200, width: 400, height: 40))])
+        // The tools fit the row that holds them.
+        #expect(Toolbar.bar.width >= 882)
+    }
+
     @Test func everyToolLeavesItsOwnMarkInTheStyleInHand() throws {
         let model = try canvas()
         model.setInk(.red)

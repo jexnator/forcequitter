@@ -145,6 +145,17 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         case text(at: CGPoint, String)
         /// Makes what lies under it unreadable. Baked into the pixels, not laid over them.
         case redaction(CGRect)
+        /// A stroke of a text marker: see-through, so that what it marks stays readable.
+        case highlight(CGRect)
+    }
+
+    /// How much of its colour a text marker lays over what it marks.
+    public static let highlightStrength: CGFloat = 0.38
+
+    /// Whether it is a stroke of the text marker. Those lie on the picture like ink on paper,
+    /// under everything that is drawn, whenever they were made.
+    public var isHighlight: Bool {
+        if case .highlight = kind { true } else { false }
     }
 
     public let id: Int
@@ -165,7 +176,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         switch kind {
         case .arrow(let from, let to), .line(let from, let to):
             return CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y))
-        case .box(let rect), .ellipse(let rect), .redaction(let rect):
+        case .box(let rect), .ellipse(let rect), .redaction(let rect), .highlight(let rect):
             return rect.standardized
         case .step(let center, _):
             let radius = style.badgeRadius * scale
@@ -192,7 +203,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
             let x = (point.x - box.midX) / (box.width / 2), y = (point.y - box.midY) / (box.height / 2)
             let slack = reach / (min(box.width, box.height) / 2)
             return abs(hypot(x, y) - 1) <= slack
-        case .step, .text, .redaction:
+        case .step, .text, .redaction, .highlight:
             return frame(scale: scale).contains(point)
         }
     }
@@ -203,7 +214,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         switch kind {
         case .arrow(let from, let to), .line(let from, let to):
             return [from, to]
-        case .box(let rect), .ellipse(let rect), .redaction(let rect):
+        case .box(let rect), .ellipse(let rect), .redaction(let rect), .highlight(let rect):
             let box = rect.standardized
             return [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY), CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY)]
         case .step, .text:
@@ -228,6 +239,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         case .box(let box): copy.kind = .box(rect(box))
         case .ellipse(let box): copy.kind = .ellipse(rect(box))
         case .redaction(let box): copy.kind = .redaction(rect(box))
+        case .highlight(let box): copy.kind = .highlight(rect(box))
         case .step, .text: break
         }
         return copy
@@ -243,6 +255,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         case .box(let rect): copy.kind = .box(rect.offsetBy(dx: offset.width, dy: offset.height))
         case .ellipse(let rect): copy.kind = .ellipse(rect.offsetBy(dx: offset.width, dy: offset.height))
         case .redaction(let rect): copy.kind = .redaction(rect.offsetBy(dx: offset.width, dy: offset.height))
+        case .highlight(let rect): copy.kind = .highlight(rect.offsetBy(dx: offset.width, dy: offset.height))
         case .step(let center, let number): copy.kind = .step(at: shift(center), number: number)
         case .text(let origin, let text): copy.kind = .text(at: shift(origin), text)
         }
@@ -261,6 +274,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         case .box(let rect): copy.kind = .box(scale(rect.standardized))
         case .ellipse(let rect): copy.kind = .ellipse(scale(rect.standardized))
         case .redaction(let rect): copy.kind = .redaction(scale(rect.standardized))
+        case .highlight(let rect): copy.kind = .highlight(scale(rect.standardized))
         case .step(let center, let number): copy.kind = .step(at: scale(center), number: number)
         case .text(let origin, let text): copy.kind = .text(at: scale(origin), text)
         }
@@ -271,7 +285,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
     public func isWorthKeeping(scale: CGFloat) -> Bool {
         switch kind {
         case .arrow(let from, let to), .line(let from, let to): hypot(to.x - from.x, to.y - from.y) >= 6 * scale
-        case .box(let rect), .ellipse(let rect), .redaction(let rect): rect.standardized.width >= 6 * scale && rect.standardized.height >= 6 * scale
+        case .box(let rect), .ellipse(let rect), .redaction(let rect), .highlight(let rect): rect.standardized.width >= 6 * scale && rect.standardized.height >= 6 * scale
         case .step: true
         case .text(_, let text): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
