@@ -19,8 +19,9 @@ public enum CaptureModule {
 extension CaptureModel: ForcequitterModule {
     public var headline: Headline {
         if isRecording {
+            // Among the recordings the running one has a row with its own Stop: the headline leaves it there.
             return Headline(title: "Recording.", detail: Movie.clock(elapsed) + " so far." + (recordKeys.map { " \($0) ends it from any app." } ?? ""), isAlert: true,
-                            offer: .init("Stop") { [weak self] in self?.stopRecording() })
+                            offer: area == .video ? nil : .init("Stop") { [weak self] in self?.stopRecording() })
         }
         if let notice { return notice }
         if !isAllowed {

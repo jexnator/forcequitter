@@ -925,7 +925,11 @@ struct RecordingTests {
         #expect(bench.order.first == "dismiss" && bench.deck.takes == [Take(.display(2))])
         #expect(bench.deck.urls.map(\.lastPathComponent) == ["Recording 2026-12-20 at \(Self.hour).10.12.mp4"])
         #expect(context.notes == ["Records the screen"], "with the panel closed nothing ticks")
+        // Among the recordings the running one has its own Stop; elsewhere the headline offers it.
+        #expect(model.headline == Headline(title: "Recording.", detail: "0:00 so far. ⌃⌥⇧⌘A ends it from any app.", isAlert: true))
+        model.scope = "picture"
         #expect(model.headline == Headline(title: "Recording.", detail: "0:00 so far. ⌃⌥⇧⌘A ends it from any app.", isAlert: true, offer: .init("Stop") {}))
+        model.scope = "video"
         // The menu bar says that a recording runs for as long as it does, and no more than that:
         // it is not drawn again every second.
         bench.clock.addTimeInterval(75)
