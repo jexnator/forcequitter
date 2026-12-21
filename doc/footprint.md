@@ -35,9 +35,9 @@ The displays were asleep while this was measured. The first two rows were taken 
 
 | Part                 | Size    |
 | -------------------- | ------- |
-| App bundle           | 6.4 MB  |
-| `Forcequitter`       | 4.6 MB  |
-| `ForcequitterHelper` | 1.0 MB  |
+| App bundle           | 6.6 MB  |
+| `Forcequitter`       | 4.7 MB  |
+| `ForcequitterHelper` | 1.1 MB  |
 
 ## What a Change in the Menu Bar Costs
 
@@ -59,17 +59,18 @@ So the menu bar is changed less often, not drawn differently: see the rule in [A
 | -------------------------------------------------- | ------ | ------------------------------------- | ----------------- |
 | Force quit and block list only                     | 1.3 MB | 17 MB, no processor use               | 33 MB, about 1 %  |
 | Shell with Processes, Displays, Tools and Launcher | 2.2 MB | 18 MB, 1 ms and 4 wakeups per minute  | 32 MB, 1.3 %      |
-| Fourteen modules, two of them on                   | 6.4 MB | 18 MB, 2 ms and 5 wakeups per minute  | 32 MB, 1.2 %      |
-| Fourteen modules, all on, readings in the menu bar | 6.4 MB | 40 MB, 0.6 to 0.9 s per minute; nothing while the displays sleep | 54 MB, 1.9 % |
+| Fourteen modules, two of them on                   | 6.6 MB | 18 MB, 2 ms and 5 wakeups per minute  | 32 MB, 1.2 %      |
+| Fourteen modules, all on, readings in the menu bar | 6.6 MB | 40 MB, 0.6 to 0.9 s per minute; nothing while the displays sleep | 54 MB, 1.9 % |
 
 ## What the Numbers Rest On
 
-| Rule                         | Effect                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------ |
-| A module that is off is a value | Three more modules cost nothing while idle                                              |
-| One clock, only while seen   | The only timer is the refresh of the list on screen, every two seconds                     |
-| Events instead of polling    | Blocked programs, display changes, sleep and audio changes are reported by macOS           |
-| Batches under load           | The block list watch takes process events at most ten times a second, however many start   |
-| The panel exists while open  | Its window and its views are given back when it closes                                     |
-| Nothing for dark displays    | The one clock rests while every display sleeps, also for an app started behind a dark screen |
-| The menu bar only for news   | Readings there change when something moved, a recording shows that it runs, not its seconds |
+| Rule                            | Effect                                                                                       |
+| ------------------------------- | -------------------------------------------------------------------------------------------- |
+| A module that is off is a value | Three more modules cost nothing while idle                                                   |
+| One clock, only while seen      | The only timer is the refresh of the list on screen, every two seconds                       |
+| Events instead of polling       | Blocked programs, display changes, sleep and audio changes are reported by macOS             |
+| Batches under load              | The block list watch takes process events at most ten times a second, however many start     |
+| The panel exists while open     | Its window and its views are given back when it closes                                       |
+| Nothing for dark displays       | The one clock rests while every display sleeps, also for an app started behind a dark screen |
+| The menu bar only for news      | Readings there change when something moved, a recording shows that it runs, not its seconds  |
+| A look is a look                | Radar knocks, asks and listens for the seconds of a look and keeps nothing open between two  |
