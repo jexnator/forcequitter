@@ -126,5 +126,5 @@ Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `
 | `telemetry.json`                                                         | The readings shown in the menu bar                                                                            |
 | `windows.json`                                                           | Window profiles, one picture per desk setup                                                                   |
 | `radar.json`, `radar-view.json`, `speed.json`                            | Names given to devices, which are shut out and what each was last known as, the view, past speed measurements |
-| `capture.json`, `storage.json`                                           | Whether a recording takes the Mac's sound; whether removing skips the Trash and a look counts cloud folders   |
+| `capture.json`, `storage.json`                                           | Recording sound, the folder last saved to; skipping the Trash, counting cloud folders                         |
 | `boost.json`, `fans.json`, `battery.json`, `lockdown.json`, `tools.json` | What each of these modules was asked to do                                                                    |
