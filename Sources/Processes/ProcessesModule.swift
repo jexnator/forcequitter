@@ -15,8 +15,10 @@ public enum ProcessesModule {
 extension ProcessesModel: ForcequitterModule {
     public var headline: Headline {
         let banner = banner
+        // Right after a force quit, the way back: with the services that went with the program.
+        let entry = banner.restart.flatMap { id in ended.first { $0.id == id } }
         return Headline(title: banner.title, detail: banner.detail, isAlert: banner.isWarning,
-                        offer: banner.reopen.map { url in Headline.Offer("Reopen") { [weak self] in self?.reopen(url) } })
+                        offer: entry.map { entry in Headline.Offer("Start again") { [weak self] in self?.startAgain(entry) } })
     }
 
     public var scopes: [Scope] {
@@ -28,7 +30,7 @@ extension ProcessesModel: ForcequitterModule {
         set { if let tab = Int(newValue).flatMap(Tab.init(rawValue:)) { self.tab = tab } }
     }
 
-    public var prompt: String { tab == .blocked ? "Search blocked" : "Search" }
+    public var prompt: String { tab == .blocked ? "Search blocked" : tab == .ended ? "Search ended" : "Search" }
 
     public var actions: [Action] {
         [
@@ -59,7 +61,7 @@ extension ProcessesModel: ForcequitterModule {
     /// the highlight: ending it stays a second, deliberate keystroke.
     public func commands(matching query: String) -> [Command] {
         let places = Tab.allCases.map { tab in
-            Command(id: "processes.show.\(tab.rawValue)", title: "Show \(["apps", "background programs", "system processes", "blocked programs"][tab.rawValue])",
+            Command(id: "processes.show.\(tab.rawValue)", title: "Show \(["apps", "background programs", "system processes", "blocked programs", "ended programs"][tab.rawValue])",
                     icon: .symbol(tab.symbol), opensModule: true) { [weak self] in
                 self?.query = ""
                 self?.tab = tab
@@ -68,15 +70,29 @@ extension ProcessesModel: ForcequitterModule {
         let block = Command(id: "processes.add", title: "Block a program that is not running…", icon: .symbol("plus"), opensModule: true) { [weak self] in
             self?.blockFromDisk()
         }
+        // What was force quit can be started again from here, services and all.
+        let again = ended.map { entry in
+            Command(id: "processes.restart.\(entry.id)", title: "Start \(entry.name) again", detail: Self.summary(of: entry), icon: .file(entry.id), opensModule: true) { [weak self] in
+                self?.query = ""
+                self?.tab = .ended
+                self?.startAgain(entry)
+            }
+        }
         let needle = query.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return places + [block] }
-        var found: [Command] = []
+        guard !needle.isEmpty else { return again + places + [block] }
+        var found = again.filter { $0.title.localizedCaseInsensitiveContains(needle) }
         for program in programs where program.name.localizedCaseInsensitiveContains(needle) && found.count < 6 {
             found.append(Command(id: "processes.focus.\(program.id)", title: program.name,
                                  detail: program.processes.count == 1 ? "1 process" : "\(program.processes.count) processes",
                                  icon: .file(program.id), opensModule: true) { [weak self] in self?.focus(program) })
         }
         return found + places + [block]
+    }
+
+    /// What went with a program, in a few words: "3 processes, 2 services".
+    static func summary(of entry: Ended) -> String {
+        let processes = entry.processes == 1 ? "1 process" : "\(entry.processes) processes"
+        return entry.jobs.isEmpty ? processes : processes + (entry.jobs.count == 1 ? ", 1 service" : ", \(entry.jobs.count) services")
     }
 }
 
@@ -85,6 +101,10 @@ struct ProcessesView: View {
     let model: ProcessesModel
 
     var body: some View {
-        if model.tab == .blocked { BlockedList(model: model) } else { ProgramList(model: model) }
+        switch model.tab {
+        case .blocked: BlockedList(model: model)
+        case .ended: EndedList(model: model)
+        default: ProgramList(model: model)
+        }
     }
 }

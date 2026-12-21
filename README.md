@@ -64,9 +64,10 @@ Forcequitter only acts on what you ask for. It never ends, blocks, moves or remo
 
 | **Task**                         | **Description**                                                                                                                                              |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Listing**                      | Shows every running program in four lists: Apps, Background, System, Blocked. Helper processes are grouped under the app they belong to.                      |
+| **Listing**                      | Shows every running program in its list: Apps, Background, System. Blocked and Ended hold what is kept out and what was quit. Helpers go with their app.      |
 | **Force Quit**                   | Sends `SIGKILL` to all processes of a program and to everything they started. Repeats until nothing is left, so watchdogs cannot revive each other.           |
 | **Stopping the Restart**         | Unloads the launchd jobs of a third-party program, so `KeepAlive` does not bring it back. It stays gone until the next login or until you start it.           |
+| **Starting Again**               | What was force quit waits under Ended. One press loads the jobs that went with it, services before its interface, and names any job that stays out.           |
 | **Blocking**                     | Disables those launchd jobs for good and watches the system for the program. Every later start is ended within a fraction of a second.                        |
 | **Root Access (optional)**       | Ends and blocks daemons that run as root through a small helper, after a one-time approval with Touch ID or password.                                         |
 | **Unblocking**                   | Removes the rule and re-enables the launchd jobs it disabled.                                                                                                 |
@@ -101,7 +102,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 
 | **Module**    | **What It Does**                                                                                                          | **Asks For**                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| **Processes** | Force quit, stop the restart, block for good                                                                              | Root access for daemons (optional)            |
+| **Processes** | Force quit, stop the restart, start again with its services, block for good                                               | Root access for daemons (optional)            |
 | **Telemetry** | Processor, memory, graphics, heat, fans, network; readings for the menu bar; open ports and who listens on them           | Nothing                                       |
 | **Displays**  | Brightness, contrast and volume of external displays, a dimmer for those without a channel, the Mac's keys for every display | Accessibility, for the keys                |
 | **Windows**   | Profiles that open your apps and put the windows of every desktop back, per desk setup; halves and thirds by key or click   | Accessibility                                 |
@@ -148,7 +149,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 **System Layer**
 
 - `sysctl`, `libproc` and `kqueue` for the process table and new processes, without polling
-- `launchctl` to unload, disable and restore launchd jobs
+- `launchctl` to unload, disable, restore and load launchd jobs
 - DDC over the display's own channel, the SMC for sensors and fans, each behind a protocol with a fallback
 - ScreenCaptureKit and AVFoundation for captures and recordings, Vision for text
 - The accessibility interface to move windows, Core Audio and Core Media I/O for devices
@@ -439,8 +440,9 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-displays`, `--check-sound`             | Every display and how it is reached; sound devices and cameras                |
 | `--check-fans`, `--check-radar`, `--check-speed` | Fans and sensors; the devices on the network; a real speed measurement       |
 | `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again                   |
-| `--check-windows`, `--check-windows-move`       | Displays and windows within reach; sends one window to a half and back        |
+| `--check-windows`, `--check-windows-move`       | Windows within reach on every desktop; sends two of them aside and back       |
 | `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what Storage reads, timed     |
+| `--check-restart`                               | What was force quit and waits to be started again; with a name, starts it     |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

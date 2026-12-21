@@ -133,8 +133,9 @@ struct ShellTests {
         // ⌃⇥ walks the scopes in both directions and wraps around.
         #expect(module.scope == "2")
         #expect(press(shell, Code.tab, "\t", .control) && module.scope == "3")
+        #expect(press(shell, Code.tab, "\t", .control) && module.scope == "4")
         #expect(press(shell, Code.tab, "\t", .control) && module.scope == "0")
-        #expect(press(shell, Code.tab, "\t", [.control, .shift]) && module.scope == "3")
+        #expect(press(shell, Code.tab, "\t", [.control, .shift]) && module.scope == "4")
         #expect(!press(shell, Code.tab, "\t"))
         module.scope = "0"
 

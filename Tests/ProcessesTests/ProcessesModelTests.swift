@@ -278,15 +278,82 @@ struct ProcessesModelTests {
         let waiting = model(root: .needsApproval)
         #expect(waiting.headline.detail?.contains("System Settings") == true)
         // The result of an action can offer the way back, and a failure is marked as one.
-        let gone = model(.init(notice: .init(title: "Foo is gone.", reopen: URL(fileURLWithPath: "/Applications/Foo.app"))))
-        #expect(gone.headline.offer?.title == "Reopen" && !gone.headline.isAlert)
+        let foo = Ended(target: Target(path: "/Applications/Foo.app"), name: "Foo", isApp: true, processes: 1, jobs: [])
+        let gone = model(.init(ended: [foo], notice: .init(title: "Foo is gone.", restart: foo.id)))
+        #expect(gone.headline.offer?.title == "Start again" && !gone.headline.isAlert)
+        // Nothing to start again with, no offer.
+        #expect(model(.init(notice: .init(title: "Foo is gone.", restart: foo.id))).headline.offer == nil)
         #expect(model(.init(notice: .init(title: "Foo resists.", isWarning: true))).headline.isAlert)
+    }
+
+    @Test func whatIsForceQuitIsNotedAndStartedAgainWithItsServices() throws {
+        let app = program("Tunnel", "/Applications/Tunnel.app/Contents/MacOS/Tunnel", .agent)
+        let tool = program("syncd", "/usr/local/bin/syncd", .process)
+        let model = model(.init(programs: [app, tool]))
+        func job(_ label: String, _ domain: String = "gui/501") -> Unloaded {
+            Unloaded(service: LaunchdService(domain: domain, label: label), file: nil, digest: nil, program: nil)
+        }
+        var outcome = Outcome()
+        outcome.killed = 3
+        outcome.unloaded = [job("com.tunnel.ui"), job("com.tunnel.daemon", "system")]
+        model.remember(app, outcome)
+        #expect(model.ended.map(\.name) == ["Tunnel"] && model.ended[0].jobs.count == 2 && model.ended[0].isApp && model.ended[0].processes == 3)
+        // A bare program without a job has nothing to be started again with. With one, it has.
+        var bare = Outcome()
+        bare.killed = 1
+        model.remember(tool, bare)
+        #expect(model.ended.count == 1)
+        bare.unloaded = [job("com.vendor.syncd")]
+        model.remember(tool, bare)
+        #expect(model.ended.map(\.name) == ["syncd", "Tunnel"] && !model.ended[0].isApp)
+        // Nothing went, nothing is noted, and what ships with macOS comes back by itself.
+        model.remember(program("Idle", "/Applications/Idle.app/Contents/MacOS/Idle", .app), Outcome())
+        model.remember(program("Finder", "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", .system), outcome)
+        #expect(model.ended.count == 2)
+        // Quit once more after it was opened by hand: it moves to the top and keeps what went before.
+        var second = Outcome()
+        second.killed = 1
+        model.remember(app, second)
+        #expect(model.ended.map(\.name) == ["Tunnel", "syncd"] && model.ended[0].jobs.count == 2)
+        // The list is kept for the next launch of the app.
+        #expect(Endings(file: directory.appending(path: "ended.json")).load().map(\.name) == ["Tunnel", "syncd"])
+
+        // It has a page of its own, a search, and a command in the palette for each.
+        model.tab = .ended
+        #expect(model.headline == Headline(title: "2 programs can be started again.", detail: "Each with the services that were unloaded with it, those first."))
+        #expect(model.scopes.map(\.title).last == "Ended" && model.prompt == "Search ended" && model.visible.isEmpty && !model.canAct)
+        #expect(model.commands(matching: "").map(\.title).prefix(2) == ["Start Tunnel again", "Start syncd again"])
+        #expect(model.commands(matching: "tunnel").first?.title == "Start Tunnel again" && model.commands(matching: "tunnel").first?.detail == "3 processes, 2 services")
+        model.query = "syn"
+        #expect(model.visibleEnded.map(\.name) == ["syncd"])
+        model.query = ""
+
+        // How a start went is said by the name of every job that stayed out, and the program stays on the list.
+        let tunnel = model.ended[0]
+        model.finish(tunnel, [Refusal(label: "com.tunnel.daemon", reason: .unknown)], isUp: true)
+        #expect(model.headline == Headline(title: "Tunnel is back without 1 service.", detail: "com.tunnel.daemon was not unloaded by Forcequitter since the Mac started.", isAlert: true))
+        #expect(model.ended.count == 2 && model.failures[tunnel.id] == [Refusal(label: "com.tunnel.daemon", reason: .unknown)])
+        model.finish(tunnel, [Refusal(label: "com.tunnel.daemon", reason: .privilege), Refusal(label: "com.tunnel.ui", reason: .changed)], isUp: false)
+        #expect(model.headline == Headline(title: "Tunnel is back without 2 services.", detail: "com.tunnel.daemon needs root access. So did 1 more.", isAlert: true))
+        // Its services are loaded and the app did not open: that is said, and it stays.
+        model.finish(tunnel, [], isUp: false)
+        #expect(model.headline == Headline(title: "Tunnel did not open.", detail: "Its services are loaded. Open it from the Finder.", isAlert: true) && model.ended.count == 2)
+        // All of it back: it leaves the list.
+        model.finish(tunnel, [], isUp: true)
+        #expect(model.headline == Headline(title: "Tunnel is back.", detail: "2 services were loaded first.") && model.ended.map(\.name) == ["syncd"] && model.failures.isEmpty)
+        // A program without an interface is back once its job is.
+        model.finish(model.ended[0], [], isUp: false)
+        #expect(model.headline == Headline(title: "syncd is back.", detail: "1 service was loaded first.") && model.ended.isEmpty)
+        #expect(model.headline.title == "syncd is back." && Endings(file: directory.appending(path: "ended.json")).load().isEmpty)
+        model.tab = .apps
+        model.tab = .ended
+        #expect(model.commands(matching: "").map(\.title).first == "Show apps")
     }
 
     @Test func theModuleSpeaksTheContractOfTheShell() throws {
         let apps = ["Alpha", "Bravo"].map { program($0, "/Applications/\($0).app/Contents/MacOS/\($0)", .app) }
         let model = model(.init(programs: apps))
-        #expect(model.scopes.map(\.title) == ["Apps", "Background", "System", "Blocked"])
+        #expect(model.scopes.map(\.title) == ["Apps", "Background", "System", "Blocked", "Ended"])
         #expect(model.scope == "0" && model.prompt == "Search")
 
         // Nothing chosen: the buttons that end things are dead, the one that adds a rule is not.
@@ -317,7 +384,7 @@ struct ProcessesModelTests {
 
         // Without a query the palette lists the ways in, not every running program.
         #expect(model.commands(matching: "").map(\.title) == ["Show apps", "Show background programs", "Show system processes",
-                                                              "Show blocked programs", "Block a program that is not running…"])
+                                                              "Show blocked programs", "Show ended programs", "Block a program that is not running…"])
         let found = model.commands(matching: "ech")
         #expect(found.prefix(3).map(\.title) == ["Echo", "Echo Agent", "echod"])
         #expect(found.allSatisfy { $0.opensModule })

@@ -69,6 +69,12 @@ public struct Outcome: Codable, Sendable {
     public var remaining = 0
     /// launchd jobs unloaded (and disabled when blocking).
     public var services: [LaunchdService] = []
+    /// The same jobs with what it takes to load each again. Nil from a helper that takes no notes yet.
+    public var unloaded: [Unloaded]?
+    /// Jobs that were loaded again, when that was what was asked for.
+    public var loaded: [LaunchdService]?
+    /// Jobs that were not loaded again, and why.
+    public var refused: [Refusal]?
     /// Why something is still running; nil if nothing is.
     public var obstacle: Obstacle?
     /// Who shields the program, if `obstacle` is `.shielded` and it could be worked out.
@@ -82,6 +88,7 @@ public struct Outcome: Codable, Sendable {
         denied = other.denied
         remaining = other.remaining
         services += other.services.filter { !services.contains($0) }
+        unloaded = (unloaded ?? []) + (other.unloaded ?? []).filter { unloaded?.contains($0) != true }
         // A helper from an older build does not classify. Whatever refused it, refused root.
         obstacle = other.obstacle ?? (other.remaining == 0 ? nil : other.denied.isEmpty ? .revived : .shielded)
     }
@@ -109,10 +116,13 @@ public enum Terminator {
             if verdict != .kill {
                 let jobs = Launchd.running()
                 for service in victims.compactMap({ jobs[$0.pid] }) where !outcome.services.contains(service) {
+                    // Taken down while launchd still has it: what it takes to load the job again.
+                    let note = Launchd.note(service, of: Location.isBundle(target.path) ? target.path : nil)
                     // Disable first, so nothing can load the job again between the two calls.
                     if verdict == .block { Launchd.disable(service) }
                     Launchd.unload(service)
                     outcome.services.append(service)
+                    outcome.unloaded = (outcome.unloaded ?? []) + [note]
                 }
             }
             for victim in victims {

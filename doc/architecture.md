@@ -41,7 +41,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 
 | Module    | Core builds on          | Calls to the helper                         | Runs while the panel is closed                     |
 | --------- | ----------------------- | ------------------------------------------- | -------------------------------------------------- |
-| Processes | sysctl, libproc, kqueue | Terminate, restore launchd jobs             | The block list watch, set off by process events    |
+| Processes | sysctl, libproc, kqueue | Terminate, restore and load launchd jobs    | The block list watch, set off by process events    |
 | Telemetry | `Hardware`              | None                                        | A look every 4 s, only for readings in the menu bar |
 | Displays  | `Hardware`              | None                                        | The key routing, set off by key presses            |
 | Windows   | Accessibility, `Hardware` | None                                        | Nothing; a profile waits three minutes for windows to come       |
@@ -120,6 +120,7 @@ Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `
 | `modules.json`                                                           | The modules switched on                                                                                       |
 | `palette.json`                                                           | How often each command was run, for ranking                                                                   |
 | `blocklist.json`                                                         | Blocked programs                                                                                              |
+| `ended.json`                                                             | What was force quit and is not back yet, with the jobs that were unloaded with it                             |
 | `displays.json`                                                          | Whether the Mac's keys are used, and shades per display                                                       |
 | `shortcuts.json`                                                         | Keys the user gave a shortcut, or took from it                                                                |
 | `telemetry.json`                                                         | The readings shown in the menu bar                                                                            |

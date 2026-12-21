@@ -36,6 +36,20 @@ Processes are grouped by where their executable lives. The group is what you tic
 
 `SIGKILL` cannot be caught or ignored. Unloading the launchd job is what stops `KeepAlive` from starting the program again ten seconds later.
 
+## Starting Again
+
+A program that was quit waits under _Ended_ with the jobs that were unloaded with it. _Start again_ loads them and opens the app.
+
+| **Rule**               | **Meaning**                                                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Noted at the quit      | Label, domain, the job's file and its SHA-256, taken down while launchd still has the job                                      |
+| Services first         | Jobs of the whole Mac, then services of the session, then what brings up the interface, then the app itself                    |
+| Only what was unloaded | The helper loads system jobs from its own notes in `/var/run`, never from a path the app sends                                 |
+| Only the same file     | In a folder launchd reads jobs from or in the program's bundle, a plain file only its owner writes, root's in `/Library`       |
+| Unchanged              | A file whose content or label differs from what was noted is not loaded                                                        |
+| Named when it fails    | Every job that stays out is said by its label, with the reason                                                                 |
+| Until it is back       | An entry goes once the program runs with all its jobs loaded, or with the next start of the Mac                                |
+
 ## Termination Sequence
 
 ```mermaid

@@ -60,6 +60,52 @@ struct BlockedList: View {
     }
 }
 
+/// Programs that were force quit and are not back yet, each with the way back.
+struct EndedList: View {
+    let model: ProcessesModel
+
+    var body: some View {
+        let entries = model.visibleEnded
+        if entries.isEmpty {
+            EmptyState(model.ended.isEmpty ? "" : "No match for “\(model.query)”.")
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(entries) { entry in
+                        EndedRow(entry: entry, refused: model.failures[entry.id] ?? [], isBusy: model.isBusy) { model.startAgain(entry) }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+}
+
+private struct EndedRow: View {
+    let entry: Ended
+    /// Jobs that did not load at the last try.
+    let refused: [Refusal]
+    let isBusy: Bool
+    let start: () -> Void
+
+    var body: some View {
+        ListRow(title: entry.name, detail: detail, detailTint: refused.isEmpty ? Theme.tertiary : Theme.accent, detailLines: refused.isEmpty ? 1 : 2) {
+            FileIcon(entry.id)
+        } trailing: {
+            PillButton("Start again", action: start).disabled(isBusy).accessibilityLabel("Start \(entry.name) again")
+        }
+        .help(entry.jobs.isEmpty ? "Opens it again" : "Loads " + entry.order.map(\.service.label).joined(separator: ", ") + ", then opens it")
+    }
+
+    private var detail: String {
+        if let first = refused.first {
+            return "\(first.label) \(first.explanation)" + (refused.count > 1 ? ", and \(refused.count - 1) more" : "")
+        }
+        return "Ended \(entry.at.formatted(date: .omitted, time: .shortened)) · " + ProcessesModel.summary(of: entry)
+    }
+}
+
 private struct ProgramRow: View {
     let program: Program
     let diagnosis: ProcessesModel.Diagnosis?

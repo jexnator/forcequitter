@@ -34,8 +34,8 @@ public enum ProcessesPreview {
             Scene("background", root: .on, .init(programs: running, tab: .background, selection: [vpn.id])),
             Scene("system", .init(programs: running, tab: .system)),
             Scene("search", .init(programs: running, tab: .background, query: "sync")),
-            Scene("gone", .init(programs: running.filter { $0.id != huddle.id },
-                                notice: .init(title: "Huddle is gone.", reopen: URL(fileURLWithPath: huddle.id)))),
+            Scene("gone", .init(programs: running.filter { $0.id != huddle.id }, ended: [gone(huddle)],
+                                notice: .init(title: "Huddle is gone.", restart: huddle.id))),
             Scene("resists", .init(programs: running, tab: .background,
                                    notice: .init(title: "Tunnel VPN resists.", detail: "It runs as root. Unlock root access at the top right.", isWarning: true))),
             Scene("protected", root: .on, .init(programs: running, diagnoses: [vpn.id: guarded], tab: .background,
@@ -47,8 +47,21 @@ public enum ProcessesPreview {
                                                                    detail: "Meridian Systems GmbH vetoes the kill. Only its own uninstaller can stop it.", isWarning: true))),
             Scene("blocked", root: .on, .init(programs: running.filter { $0.name != "huddle-updater" }, rules: rules, diagnoses: [vpn.id: guarded], tab: .blocked)),
             Scene("blocked-empty", .init(programs: running, tab: .blocked)),
+            Scene("ended", root: .on, .init(programs: running.filter { $0.id != huddle.id && $0.id != vpn.id }, ended: [gone(vpn, services: 3), gone(huddle)], tab: .ended)),
+            Scene("ended-empty", .init(programs: running, tab: .ended)),
         ]
     }()
+
+    /// A program as it stands on the list once it was force quit, with the jobs that went with it.
+    private static func gone(_ program: Program, services: Int = 0) -> Ended {
+        let jobs = (0..<services).map { index in
+            let isSystem = index == 0, label = "com.example.\(program.name.lowercased().split(separator: " ").first ?? "app").\(["daemon", "service", "agent"][index % 3])"
+            return Unloaded(service: LaunchdService(domain: isSystem ? "system" : "gui/501", label: label),
+                            file: "/Library/\(isSystem ? "LaunchDaemons" : "LaunchAgents")/\(label).plist", digest: "", program: nil)
+        }
+        return Ended(target: program.target, name: program.name, isApp: true, at: Date(timeIntervalSince1970: 1_797_775_260), boot: 0,
+                     processes: program.processes.count, jobs: jobs)
+    }
 
     /// The story the film tells, with the time each frame stays on screen: tick, quit, block.
     public static let film: [(scene: Scene, seconds: Double)] = {
@@ -61,7 +74,7 @@ public enum ProcessesPreview {
         return [
             (Scene("film", .init(programs: running)), 1.5),
             (Scene("film", .init(programs: running, selection: [huddle.id])), 1.0),
-            (Scene("film", .init(programs: afterQuit, notice: .init(title: "Huddle is gone.", reopen: URL(fileURLWithPath: huddle.id)))), 1.8),
+            (Scene("film", .init(programs: afterQuit, ended: [gone(huddle)], notice: .init(title: "Huddle is gone.", restart: huddle.id))), 1.8),
             (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, notice: greeting)), 1.0),
             (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, selection: Set(banned.map(\.id)), notice: greeting)), 1.1),
             (Scene("film", root: .on, .init(programs: afterBlock, tab: .background, notice: .init(title: "2 programs stay out."))), 1.8),

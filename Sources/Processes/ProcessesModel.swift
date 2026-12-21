@@ -10,11 +10,11 @@ import UniformTypeIdentifiers
 @Observable
 public final class ProcessesModel {
     enum Tab: Int, CaseIterable, Identifiable {
-        case apps, background, system, blocked
+        case apps, background, system, blocked, ended
 
         var id: Int { rawValue }
-        var title: String { ["Apps", "Background", "System", "Blocked"][rawValue] }
-        var symbol: String { ["square.grid.2x2", "menubar.rectangle", "gearshape", "nosign"][rawValue] }
+        var title: String { ["Apps", "Background", "System", "Blocked", "Ended"][rawValue] }
+        var symbol: String { ["square.grid.2x2", "menubar.rectangle", "gearshape", "nosign", "arrow.counterclockwise"][rawValue] }
     }
 
     struct Section: Identifiable {
@@ -28,8 +28,8 @@ public final class ProcessesModel {
         var title: String
         var detail: String?
         var isWarning = false
-        /// Offers to start an app again right after it was force quit.
-        var reopen: URL?
+        /// Offers to start a program again right after it was force quit, by the path it is noted under.
+        var restart: Program.ID?
     }
 
     /// What stands between a program and its end, once that is known to be final. Its row says so,
@@ -66,6 +66,7 @@ public final class ProcessesModel {
     struct Fixture: Sendable {
         var programs: [Program] = []
         var rules: [BlockRule] = []
+        var ended: [Ended] = []
         var diagnoses: [Program.ID: Diagnosis] = [:]
         var tab = Tab.apps
         var query = ""
@@ -76,6 +77,10 @@ public final class ProcessesModel {
 
     private(set) var programs: [Program] = []
     private(set) var rules: [BlockRule]
+    /// What was force quit since the Mac started and is not back yet, the latest first.
+    private(set) var ended: [Ended]
+    /// The jobs of such a program that did not load when it was started again, and why.
+    private(set) var failures: [Ended.ID: [Refusal]] = [:]
     private(set) var notice: Notice?
     private(set) var diagnoses: [Program.ID: Diagnosis] = [:]
     private(set) var isBusy = false
@@ -100,6 +105,7 @@ public final class ProcessesModel {
     @ObservationIgnored private let isLive: Bool
     @ObservationIgnored private let greeting: String
     @ObservationIgnored private let blocklist: Blocklist
+    @ObservationIgnored private let endings: Endings
     @ObservationIgnored private lazy var sentinel = Sentinel { [weak self] target in
         Task { @MainActor in self?.strike(target, rule: target.path) }
     }
@@ -125,6 +131,8 @@ public final class ProcessesModel {
         self.context = context
         isLive = fixture == nil
         blocklist = Blocklist(file: context.directory.appending(path: "blocklist.json"))
+        endings = Endings(file: context.directory.appending(path: "ended.json"))
+        ended = fixture?.ended ?? endings.load()
         let name = fixture?.userName ?? NSFullUserName().split(separator: " ").first.map(String.init)
         greeting = name.map { "Who has to go, \($0)?" } ?? "Who has to go?"
         rules = fixture?.rules ?? blocklist.load()
@@ -175,6 +183,7 @@ public final class ProcessesModel {
         if isOnScreen {
             // Synchronous on purpose (a few milliseconds): the first frame already shows the real list.
             if isLive { apply(Self.snapshot()) }
+            if isLive { settle() }
         } else {
             noticeExpiry?.release()
             query = ""
@@ -214,7 +223,7 @@ public final class ProcessesModel {
 
     /// Rows of the current tab. A search spans all tabs, so a name is found wherever it runs.
     var sections: [Section] {
-        guard tab != .blocked else { return [] }
+        guard tab != .blocked, tab != .ended else { return [] }
         let needle = query.trimmingCharacters(in: .whitespaces)
         func section(_ title: String?, _ kind: Program.Kind) -> Section {
             Section(title: title, programs: programs.filter {
@@ -240,6 +249,11 @@ public final class ProcessesModel {
         return rules.filter { needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle) }
     }
 
+    var visibleEnded: [Ended] {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        return ended.filter { needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle) }
+    }
+
     /// What an action applies to: the ticked rows, or the highlighted one while nothing is ticked.
     /// Always taken from what is on screen.
     var chosen: [Program] {
@@ -257,6 +271,13 @@ public final class ProcessesModel {
             }
             return Notice(title: rules.count == 1 ? "1 program stays out." : "\(rules.count) programs stay out.",
                           detail: host.launchesAtLogin ? nil : "Blocks hold while Forcequitter runs. Turn on Launch at Login.")
+        }
+        if tab == .ended {
+            guard !ended.isEmpty else {
+                return Notice(title: "Nothing waits to be started again.", detail: "What you force quit shows here until it runs again or the Mac restarts.")
+            }
+            return Notice(title: ended.count == 1 ? "1 program can be started again." : "\(ended.count) programs can be started again.",
+                          detail: "Each with the services that were unloaded with it, those first.")
         }
         if host.root == .needsApproval {
             return Notice(title: greeting, detail: "Root access waits for your approval in System Settings.")
@@ -388,9 +409,87 @@ public final class ProcessesModel {
         }
     }
 
-    func reopen(_ url: URL) {
+    /// Starts a program again that was force quit: loads the jobs that were unloaded with it,
+    /// services before its interface, and opens the app if no job of its own brings it up.
+    func startAgain(_ entry: Ended) {
+        guard !isBusy, ended.contains(where: { $0.id == entry.id }) else { return }
+        isBusy = true
         notice = nil
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        let escalate = hasRoot, bringsItselfUp = entry.order.last.map { $0.service.domain != Launchd.systemDomain && $0.program?.hasPrefix(entry.target.path + "/Contents/MacOS/") == true } ?? false
+        Task {
+            let refused = await Engine.run { Engine.reload(entry, escalate: escalate) }
+            var isUp = await Engine.run { Engine.isRunning(entry.target, waiting: bringsItselfUp) }
+            if !isUp, entry.isApp { isUp = await Self.open(entry.target.path) }
+            isBusy = false
+            finish(entry, refused, isUp: isUp)
+            await refresh()
+        }
+    }
+
+    /// Opens an app the way the Finder does. False if macOS could not start it.
+    private static func open(_ path: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration()) { app, _ in
+                continuation.resume(returning: app != nil)
+            }
+        }
+    }
+
+    /// Says how a start went, by the name of every job that stayed out, and takes the program
+    /// off the list once all of it is back.
+    func finish(_ entry: Ended, _ refused: [Refusal], isUp: Bool) {
+        let loaded = entry.jobs.count - refused.count
+        if refused.isEmpty, isUp || !entry.isApp {
+            forget(entry.id)
+            host.acknowledge()
+            let services = loaded == 0 ? nil : loaded == 1 ? "1 service was loaded first." : "\(loaded) services were loaded first."
+            return show(Notice(title: "\(entry.name) is back.", detail: services))
+        }
+        failures[entry.id] = refused
+        guard let first = refused.first else {
+            return show(Notice(title: "\(entry.name) did not open.", detail: loaded == 0 ? nil : "Its services are loaded. Open it from the Finder.", isWarning: true))
+        }
+        let more = refused.count == 1 ? "" : refused.count == 2 ? " So did 1 more." : " So did \(refused.count - 1) more."
+        show(Notice(title: refused.count == 1 ? "\(entry.name) is back without 1 service." : "\(entry.name) is back without \(refused.count) services.",
+                    detail: "\(first.label) \(first.explanation)." + more, isWarning: true))
+    }
+
+    /// Notes a program that was force quit, with the jobs that were unloaded on the way.
+    func remember(_ program: Program, _ outcome: Outcome) {
+        let jobs = outcome.unloaded ?? outcome.services.map { Unloaded(service: $0, file: nil, digest: nil, program: nil) }
+        let isApp = Location.isBundle(program.id) && (program.kind == .app || program.kind == .agent)
+        // Worth a note is what can be brought back: an app that can be opened, or anything that had a job.
+        guard outcome.killed > 0 || !jobs.isEmpty, !program.isSystem, isApp || !jobs.isEmpty else { return }
+        let entry = Ended(target: program.target, name: program.name, isApp: isApp, processes: outcome.killed, jobs: jobs)
+        if let index = ended.firstIndex(where: { $0.id == entry.id }) {
+            // Quit a second time, after it was opened by hand: what went the first time is still out.
+            var merged = ended.remove(at: index)
+            merged.merge(entry)
+            ended.insert(merged, at: 0)
+        } else {
+            ended.insert(entry, at: 0)
+        }
+        failures[entry.id] = nil
+        saveEnded()
+    }
+
+    private func forget(_ id: Ended.ID) {
+        ended.removeAll { $0.id == id }
+        failures[id] = nil
+        saveEnded()
+    }
+
+    /// Takes off the list what runs again with all its jobs loaded, however it came back.
+    private func settle() {
+        let running = ended.filter { entry in programs.contains { $0.id == entry.id } || !entry.isApp }
+        guard !running.isEmpty else { return }
+        Task {
+            for entry in running where await Engine.run({ Engine.isBack(entry) }) { forget(entry.id) }
+        }
+    }
+
+    private func saveEnded() {
+        try? endings.save(ended)
     }
 
     // MARK: Internals
@@ -407,6 +506,7 @@ public final class ProcessesModel {
                 let outcome = await Engine.run { Engine.terminate(target, verdict, escalate: escalate) }
                 results.append(Report(program: program, outcome: outcome))
                 record(outcome, for: program.id)
+                if verdict == .quit { remember(program, outcome) }
                 guard verdict == .block else { continue }
                 if let index = rules.firstIndex(where: { $0.id == program.id }) {
                     rules[index].services += outcome.services.filter { !rules[index].services.contains($0) }
@@ -546,7 +646,7 @@ public final class ProcessesModel {
             if program.isSystem {
                 return Notice(title: "\(program.name) was force quit.", detail: "macOS restarts it if it is needed.")
             }
-            return Notice(title: "\(program.name) is gone.", reopen: program.kind == .app ? URL(fileURLWithPath: program.id) : nil)
+            return Notice(title: "\(program.name) is gone.", restart: program.id)
         }
         guard stubborn.count == 1 else {
             return Notice(title: "\(stubborn.count) programs resist.", detail: reason(first.outcome, root: root, plural: false), isWarning: true)

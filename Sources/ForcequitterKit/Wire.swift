@@ -77,7 +77,7 @@ public struct Router: Sendable {
 /// namespace and the call as JSON. The helper never receives code, commands or keys to write,
 /// only typed values that it validates itself.
 public enum Wire {
-    public static let version: Int64 = 2
+    public static let version: Int64 = 3
     /// Upper bound for a request or a reply. Far above anything legitimate.
     static let limit = 256 * 1024
 

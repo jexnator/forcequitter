@@ -8,6 +8,7 @@ import SoundCore
 import StorageCore
 import ForcequitterKit
 import ModuleKit
+import Processes
 import ScreenCaptureKit
 import Windows
 
@@ -85,6 +86,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 print(report)
             }
+            exit(EXIT_SUCCESS)
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-restart"), CommandLine.arguments.indices.contains(flag + 1) {
+            let name = CommandLine.arguments.indices.contains(flag + 2) ? CommandLine.arguments[flag + 2] : nil
+            try? ProcessesCheck.restart(name).write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
             exit(EXIT_SUCCESS)
         }
         if CommandLine.arguments.contains("--check-sound") {
