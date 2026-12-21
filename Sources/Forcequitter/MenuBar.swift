@@ -17,6 +17,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var closedAt = Date.distantPast
     /// What the status item shows right now, to redraw only when it changes.
     private var shown: (indicators: [Indicator], isDark: Bool) = ([], true)
+    /// The readings as they were last drawn, and how the mark stands: the two parts of the
+    /// item's one picture.
+    private var strip: NSImage?
+    private var mark: (lit: Bool, scale: CGFloat) = (false, 1)
     private var animation: Timer?
 
     init(shell: ShellModel) {
@@ -32,12 +36,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             if panel != nil, shell.overlay == .palette { close() } else { follow(.palette) }
         }
         shell.adoptOldShortcut()
-        // Nobody reads the menu bar while every display is off.
+        // Nobody reads the menu bar while every display is off. macOS says when they go to sleep
+        // and wake; an app that is started while they sleep has to ask.
         for (name, isResting) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.shell.rest(isResting) }
             }
         }
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { shell.rest(true) }
         showIndicators()
         // A panel that was opened by starting the app again made the app active. It has to go when
         // the app stops being active, even if no other window takes the key status from it.
@@ -45,7 +51,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated { self?.close() }
         }
         guard let button = item.button else { return }
-        button.image = Mark.statusImage(lit: false)
+        button.imagePosition = .imageOnly
+        // Drawn as it is: a picture that has to be scaled is sampled anew for every menu bar.
+        button.imageScaling = .scaleNone
+        draw()
         button.toolTip = "Forcequitter"
         button.target = self
         button.action = #selector(clicked)
@@ -65,21 +74,23 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .vibrantDark, .aqua, .vibrantLight]).map { $0 == .darkAqua || $0 == .vibrantDark } ?? true
         guard indicators != shown.indicators || isDark != shown.isDark else { return }
         shown = (indicators, isDark)
-        guard let strip = StatusStrip.image(indicators, isDark: isDark, scale: button.window?.backingScaleFactor ?? 2) else {
+        strip = StatusStrip.image(indicators, isDark: isDark, scale: button.window?.backingScaleFactor ?? 2)
+        draw()
+        button.setAccessibilityValue(indicators.isEmpty ? nil : indicators.map(\.text).joined(separator: ", "))
+    }
+
+    /// Draws the item. With readings, they and the mark are one picture. AppKit draws a status
+    /// item again for the menu bar of every display each time it changes, text and layout
+    /// included; a single picture at the sharpness of the screen is the cheapest thing to hand it.
+    private func draw() {
+        guard let button = item.button else { return }
+        let symbol = Mark.statusImage(lit: mark.lit, scale: mark.scale)
+        guard let strip else {
             item.length = NSStatusItem.squareLength
-            button.imagePosition = .imageOnly
-            button.attributedTitle = NSAttributedString()
-            return button.setAccessibilityValue(nil)
+            return button.image = symbol
         }
-        // The strip travels as the button's title, so AppKit lays it out next to the mark itself.
-        let attachment = NSTextAttachment()
-        attachment.image = strip
-        // Centred on the line of the menu bar instead of standing on the baseline.
-        attachment.bounds = CGRect(x: 0, y: -5, width: strip.size.width, height: strip.size.height)
         item.length = NSStatusItem.variableLength
-        button.imagePosition = .imageRight
-        button.attributedTitle = NSAttributedString(attachment: attachment)
-        button.setAccessibilityValue(indicators.map(\.text).joined(separator: ", "))
+        button.image = StatusStrip.joined(strip, with: symbol, isDark: shown.isDark, scale: button.window?.backingScaleFactor ?? 2)
     }
 
     @objc private func clicked() {
@@ -101,8 +112,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private func press(lit: Bool) {
         animation?.invalidate()
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            item.button?.image = Mark.statusImage(lit: lit)
-            return
+            mark = (lit, 1)
+            return draw()
         }
         let start = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
@@ -112,7 +123,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
                 let isDone = time >= 0.32
                 // A damped spring from 78 % back to full size.
                 let scale = isDone ? 1 : 1 - 0.22 * exp(-10 * time) * cos(30 * time)
-                self.item.button?.image = Mark.statusImage(lit: lit, scale: scale)
+                self.mark = (lit, scale)
+                self.draw()
                 if isDone { self.animation?.invalidate() }
             }
         }
@@ -127,7 +139,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         press(lit: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
             guard let self, self.panel == nil else { return }
-            self.item.button?.image = Mark.statusImage(lit: false)
+            self.mark = (false, 1)
+            self.draw()
         }
     }
 
@@ -161,7 +174,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         // Closing, not just hiding, gives the window back to the window server.
         panel.close()
         animation?.invalidate()
-        item.button?.image = Mark.statusImage(lit: false)
+        mark = (false, 1)
+        draw()
         closedAt = Date()
         shell.panelDidClose()
         Icons.clear()

@@ -36,6 +36,28 @@ public struct Snapshot: Equatable, Sendable {
     }
 }
 
+public extension Snapshot {
+    /// Whether this look differs from the one the menu bar shows by more than a glance would
+    /// notice. Every change of a menu bar item is drawn again by macOS for the menu bar of every
+    /// display, which costs far more than the look itself: a reading that merely trembles is
+    /// not worth that, one that moves is.
+    func isNews(after shown: Snapshot) -> Bool {
+        func moved(_ rate: Double, _ before: Double) -> Bool {
+            // Traffic counts once it is more than a trickle and half as much again, up or down.
+            let high = max(rate, before), low = min(rate, before)
+            return high >= 20_000 && high >= low * 1.5
+        }
+        func crossed(_ value: Double, _ before: Double, _ line: Double) -> Bool {
+            (value >= line) != (before >= line)
+        }
+        let heat = temperatures.processor, heatBefore = shown.temperatures.processor
+        return abs(load - shown.load) >= 0.04 || crossed(load, shown.load, 0.9)
+            || abs(Double(memoryUsed) - Double(shown.memoryUsed)) >= 150 * 1_048_576 || pressure != shown.pressure
+            || (heat == nil) != (heatBefore == nil) || abs((heat ?? 0) - (heatBefore ?? 0)) >= 2 || crossed(heat ?? 0, heatBefore ?? 0, 90)
+            || thermalState != shown.thermalState || moved(received, shown.received)
+    }
+}
+
 /// Calms the readings for the eye.
 ///
 /// A load is a difference between two looks, so each value is true for its stretch of time and

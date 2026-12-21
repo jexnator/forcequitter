@@ -116,6 +116,38 @@ struct StatusStrip: View {
     }
 }
 
+extension StatusStrip {
+    /// The readings and the mark side by side as one picture, at the sharpness of the screen.
+    /// - Parameter isDark: Whether the menu bar is a dark one: an idle mark is a shape to be
+    ///   filled with the ink of the menu bar, the way macOS fills one that stands alone.
+    @MainActor
+    static func joined(_ strip: NSImage, with mark: NSImage, isDark: Bool, scale: CGFloat) -> NSImage {
+        let gap: CGFloat = 6, height: CGFloat = 18
+        let size = CGSize(width: ceil(strip.size.width) + gap + mark.size.width, height: height)
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
+                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return mark }
+        // Its size in points first: the context takes its scale from it.
+        bitmap.size = size
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return mark }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        // On whole pixels, so that nothing is blurred on the way.
+        let snap = { (value: CGFloat) in (value * scale).rounded() / scale }
+        strip.draw(in: CGRect(x: 0, y: snap((height - strip.size.height) / 2), width: strip.size.width, height: strip.size.height))
+        let frame = CGRect(x: size.width - mark.size.width, y: snap((height - mark.size.height) / 2), width: mark.size.width, height: mark.size.height)
+        mark.draw(in: frame)
+        if mark.isTemplate {
+            (isDark ? NSColor.white : NSColor.black).set()
+            frame.fill(using: .sourceAtop)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: size)
+        image.addRepresentation(bitmap)
+        image.accessibilityDescription = "Forcequitter"
+        return image
+    }
+}
+
 /// A line through values between 0 and 1, oldest on the left; closed down to the floor for filling.
 private struct Trace: Shape {
     let values: [Double]

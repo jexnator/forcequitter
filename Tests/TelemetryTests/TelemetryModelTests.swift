@@ -110,7 +110,14 @@ struct TelemetryModelTests {
 
         // A reading goes into the menu bar: now the clock runs with the panel closed, and says why.
         model.setShown(.processor, true)
-        #expect(pulse.isRunning && context.notes == ["Reads the machine every 2 s for the menu bar"])
+        #expect(pulse.isRunning && pulse.period == 4 && context.notes == ["Reads the machine every 4 s for the menu bar"], "the menu bar alone is looked after at a slower pace")
+        // With the readings on screen as well it is the pace of the screen, and back again after.
+        context.watch(true)
+        model.attention(true)
+        #expect(pulse.period == 2 && context.notes == ["Reads the machine every 2 s for the menu bar"])
+        context.watch(false)
+        model.attention(false)
+        #expect(pulse.period == 4 && context.notes == ["Reads the machine every 4 s for the menu bar"])
         machine.snapshot = reading(load: 0.07)
         pulse.beat()
         pulse.beat()
@@ -129,6 +136,40 @@ struct TelemetryModelTests {
         context.revoke()
         #expect(context.isClear)
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    @Test func theMenuBarFollowsWhatMovesAndLetsATrembleBe() {
+        let model = model(FakeMachine(), shown: [.processor, .memory, .heat, .network])
+        func look(load: Double, megabytes: Int = 9_000, heat: Double = 48, received: Double = 3_000) {
+            model.take(reading(load: load) { $0.memoryUsed = UInt64(megabytes) << 20; $0.temperatures = Temperatures(processor: heat); $0.received = received })
+        }
+        look(load: 0.10)
+        look(load: 0.10)
+        let first = model.indicators
+        #expect(first.map(\.text) == ["10%", "\u{2007}8.8G", "48°", "↓\u{2007}\u{2007}3K"])
+        // A point of load, a few megabytes, a degree, a trickle: the menu bar is not drawn again for that.
+        look(load: 0.11, megabytes: 9_040, heat: 49, received: 9_000)
+        #expect(model.indicators == first && model.now.load == 0.11, "the readings themselves are always the latest")
+        look(load: 0.12, megabytes: 9_080, heat: 48.5, received: 4_000)
+        #expect(model.indicators == first)
+        // After a few looks it follows all the same, so that what it shows is never old.
+        look(load: 0.12, megabytes: 9_080, heat: 48.5, received: 4_000)
+        #expect(model.indicators.map(\.text) == ["12%", "\u{2007}8.9G", "49°", "↓\u{2007}\u{2007}4K"])
+        // What moves is shown at once: load, memory, heat, traffic, each by itself.
+        let steps: [(Double, Int, Double, Double, String)] = [(0.17, 9_080, 48.5, 4_000, "17%"), (0.17, 9_300, 48.5, 4_000, "\u{2007}9.1G"), (0.17, 9_300, 51, 4_000, "51°"),
+                                                               (0.17, 9_300, 51, 600_000, "↓586K")]
+        for (index, step) in steps.enumerated() {
+            look(load: step.0, megabytes: step.1, heat: step.2, received: step.3)
+            #expect(model.indicators[index].text == step.4)
+        }
+        // Whatever crosses a line that changes its colour is shown too, however small the step.
+        look(load: 0.88, megabytes: 9_300, heat: 51, received: 600_000)
+        look(load: 0.91, megabytes: 9_300, heat: 51, received: 600_000)
+        #expect(model.indicators[0].isAlert && model.indicators[0].text == "91%")
+        // While the readings are on screen the menu bar follows them look by look.
+        model.attention(true)
+        look(load: 0.92, megabytes: 9_300, heat: 51, received: 600_000)
+        #expect(model.indicators[0].text == "92%")
     }
 
     @Test func readingsForTheMenuBarKeepTheirWidth() {

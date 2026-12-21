@@ -38,6 +38,9 @@ public final class TelemetryModel {
     }
 
     private(set) var now = Snapshot()
+    /// What the menu bar shows: the look that was last worth drawing there, and the traffic up to it.
+    private(set) var bar = Snapshot()
+    private(set) var barTraffic: [Double] = []
     private(set) var load = History()
     private(set) var graphics = History()
     private(set) var traffic = History()
@@ -61,6 +64,14 @@ public final class TelemetryModel {
     @ObservationIgnored private var calm = Calm()
     @ObservationIgnored private var isOnScreen = false
     @ObservationIgnored private var looks = 0
+    /// How many looks the menu bar has not followed, and whether it shows one at all.
+    @ObservationIgnored private var held = 0
+    @ObservationIgnored private var hasBar = false
+
+    /// Seconds between two looks: while the readings are on screen, and for the menu bar alone.
+    static let pace: (onScreen: TimeInterval, menuBar: TimeInterval) = (2, 4)
+    /// The menu bar follows after this many looks at the latest, however little moved.
+    static let patience = 3
 
     public convenience init(context: ModuleContext) {
         self.init(context: context, world: .real(), isLive: true)
@@ -83,6 +94,8 @@ public final class TelemetryModel {
 
     public func attention(_ isOnScreen: Bool) {
         self.isOnScreen = isOnScreen
+        // The menu bar alone is looked after at a slower pace than the readings on screen.
+        if !shown.isEmpty { wind() }
         if isOnScreen {
             look()
         } else {
@@ -96,8 +109,8 @@ public final class TelemetryModel {
     /// that only if the user put one of them into the menu bar.
     private func wind() {
         clock?.release()
-        let always = !shown.isEmpty
-        clock = context.sample(every: 2, always ? "Reads the machine every 2 s for the menu bar" : "Reads the machine every 2 s", always: always) { [weak self] in
+        let always = !shown.isEmpty, seconds = isOnScreen || !always ? Self.pace.onScreen : Self.pace.menuBar
+        clock = context.sample(every: seconds, "Reads the machine every \(Int(seconds)) s" + (always ? " for the menu bar" : ""), always: always) { [weak self] in
             self?.look()
         }
     }
@@ -120,6 +133,11 @@ public final class TelemetryModel {
         load.add(now.load)
         graphics.add(now.graphics ?? 0)
         traffic.add(now.received)
+        // The menu bar follows what is on screen look by look. On its own it follows what
+        // moved, and what merely trembled only after a while.
+        held += 1
+        guard isOnScreen || !hasBar || held >= Self.patience || now.isNews(after: bar) else { return }
+        (bar, barTraffic, held, hasBar) = (now, Array(traffic.scaled().suffix(16)), 0, true)
     }
 
     // MARK: Menu bar

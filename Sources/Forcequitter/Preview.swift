@@ -156,6 +156,12 @@ enum Preview {
         if wanted("specimen"), let specimen = CapturePreview.specimen() {
             write(NSBitmapImageRep(cgImage: specimen), to: directory.appending(path: "specimen.png"))
         }
+        if wanted("strip") {
+            for isDark in [true, false] {
+                write(render(StripSample(isDark: isDark), size: CGSize(width: 560, height: 24), appearance: isDark ? .darkAqua : .aqua),
+                      to: directory.appending(path: "strip-\(isDark ? "dark" : "light").png"))
+            }
+        }
         guard only == nil else { return true }
         // The same panel as a short film for the README.
         writeGIF(ProcessesPreview.film.map { frame in
@@ -163,10 +169,6 @@ enum Preview {
         }, to: directory.appending(path: "demo.gif"))
         write(render(AppIcon(), size: CGSize(width: 512, height: 512), appearance: .darkAqua), to: directory.appending(path: "icon.png"))
         write(render(MenuBarSample(), size: CGSize(width: 120, height: 24), appearance: .aqua), to: directory.appending(path: "menubar.png"))
-        for isDark in [true, false] {
-            write(render(StripSample(isDark: isDark), size: CGSize(width: 330, height: 24), appearance: isDark ? .darkAqua : .aqua),
-                  to: directory.appending(path: "strip-\(isDark ? "dark" : "light").png"))
-        }
         return true
     }
 
@@ -363,11 +365,14 @@ private struct StripSample: View {
     ]
 
     var body: some View {
-        HStack(spacing: 0) {
-            StatusStrip(indicators: Self.indicators, isDark: isDark, scale: 2)
-            Image(nsImage: Mark.statusImage(lit: false)).renderingMode(.template).foregroundStyle(isDark ? .white : .black)
+        // The very picture the status item is given: the readings and the mark as one.
+        HStack(spacing: 14) {
+            if let strip = StatusStrip.image(Self.indicators, isDark: isDark, scale: 2) {
+                Image(nsImage: StatusStrip.joined(strip, with: Mark.statusImage(lit: false), isDark: isDark, scale: 2))
+                Image(nsImage: StatusStrip.joined(strip, with: Mark.statusImage(lit: true), isDark: isDark, scale: 2))
+            }
         }
-        .frame(width: 330, height: 24)
+        .frame(width: 560, height: 24)
         .background(isDark ? Color(white: 0.16) : Color(white: 0.92))
     }
 }
