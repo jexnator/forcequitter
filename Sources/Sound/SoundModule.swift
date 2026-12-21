@@ -91,10 +91,11 @@ struct SoundView: View {
                     privacy("Which apps may listen", "macOS keeps that list", .input)
                 case .camera:
                     ForEach(model.cameras) { camera in
-                        ListRow(title: camera.name, detail: camera.isInUse ? "On: an app is using it" : "Off", detailTint: camera.isInUse ? Theme.accent : Theme.tertiary) {
+                        ListRow(title: camera.name, detail: camera.isInUse ? "In use by an app" : "Off", detailTint: camera.isInUse ? Theme.accent : Theme.tertiary) {
                             SymbolIcon("web.camera")
                         } trailing: {
-                            if camera.isInUse { Tag("ON") }
+                            // The dot macOS lights next to the camera, in the signal colour.
+                            if camera.isInUse { Circle().fill(Theme.signal).frame(width: 8, height: 8).padding(.trailing, 6).accessibilityLabel("In use") }
                         }
                     }
                     if model.cameras.isEmpty { EmptyState("No camera is connected.").padding(.vertical, 30) }
@@ -128,7 +129,7 @@ struct SoundView: View {
                     }
                     if let volume = device.volume {
                         Fader(symbol: direction == .output ? "speaker.wave.2" : "mic", title: direction == .output ? "Volume" : "Input level",
-                              text: device.isMuted == true ? "Muted" : "\(Int((volume * 100).rounded()))",
+                              text: device.isMuted == true ? "Muted" : "\(Int((volume * 100).rounded())) %",
                               value: Binding(get: { volume }, set: { model.setVolume($0, of: device, direction) }))
                     } else {
                         // A display's own volume is reached over its control channel, which is the Displays module's.

@@ -25,7 +25,7 @@ extension DisplaysModel: ForcequitterModule {
         }
         let channel = monitors.filter { $0.reach == .channel }, shaded = monitors.filter { $0.reach == .shade }
         let detail = switch (channel.count, shaded.count) {
-        case (0, 0): "macOS sets this display itself. Extra dim goes below its minimum."
+        case (0, 0): "Extra dim goes below what macOS allows."
         case (1, 0): "\(name(of: channel[0])) answers on its control channel."
         case (_, 0): "\(channel.count) displays answer on their control channel."
         case (0, 1): "\(name(of: shaded[0])) has no control channel. A shade dims it."
@@ -141,7 +141,7 @@ private struct DisplayCard: View {
             if monitor.reach == .channel {
                 ForEach(Control.allCases.filter { monitor.readings[$0] != nil }, id: \.self) { control in
                     let fraction = model.fraction(control, of: monitor)
-                    Fader(symbol: control.symbol, title: control.title, text: "\(Int((fraction * 100).rounded()))",
+                    Fader(symbol: control.symbol, title: control.title, text: "\(Int((fraction * 100).rounded())) %",
                           value: Binding(get: { fraction }, set: { model.set(control, of: monitor, to: $0) }))
                 }
             }

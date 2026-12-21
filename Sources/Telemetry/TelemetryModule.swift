@@ -170,7 +170,8 @@ private struct Overview: View {
                     }
                     Readout(title: "Graphics", value: now.graphics.map(Format.percent) ?? "–") {
                         line(model.graphics.scaled(to: 1)).frame(height: 12)
-                        caption(now.graphics == nil ? "This Mac does not say" : "Load of the graphics processor")
+                        // The title says what it is; the line below it, how high it went.
+                        caption(now.graphics == nil ? "This Mac does not say" : "Peak on the line: \(Format.percent(model.graphics.values.max() ?? 0))")
                     }
                 }
                 HStack(spacing: 8) {

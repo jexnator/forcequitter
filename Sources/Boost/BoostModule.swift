@@ -59,7 +59,9 @@ struct BoostView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                ListRow(title: "Boost", detail: "The app in front gets the machine") { SymbolIcon("bolt") } trailing: {
+                // The headline says what Boost does; the row says what it does right now.
+                ListRow(title: "Boost", detail: model.isOn ? model.front.map { "\($0.name) runs free" } ?? "On" : "Off, everything runs as usual",
+                        detailTint: model.isOn ? Theme.accent : Theme.tertiary) { SymbolIcon("bolt") } trailing: {
                     Toggle("Boost", isOn: Binding(get: { model.isOn }, set: { model.setOn($0) })).toggleStyle(SwitchStyle())
                 }
                 if model.world.energy.hasHigh {

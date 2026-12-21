@@ -52,7 +52,7 @@ extension BatteryModel: ForcequitterModule {
         if world.canDrain {
             commands.append(isDraining
                 ? Command(id: "battery.stop", title: "Back to the power adapter", icon: .symbol("powerplug")) { [weak self] in self?.stop() }
-                : Command(id: "battery.drain", title: "Use the battery down to \(target) %", detail: "Although plugged in", icon: .symbol("battery.50percent")) { [weak self] in
+                : Command(id: "battery.drain", title: "Use the battery down to \(target) %", detail: "Even while plugged in", icon: .symbol("battery.50percent")) { [weak self] in
                     self?.drain()
                 })
         }
@@ -97,7 +97,7 @@ struct BatteryView: View {
                                 Fader(symbol: "battery.50percent", title: "Use the battery down to", text: "\(model.target) %",
                                       value: Binding(get: { model.targetShare }, set: { model.targetShare = $0 })) { model.setTarget() }
                                 HStack {
-                                    caption(model.isDraining ? "The adapter is ignored until then" : "Although plugged in. Never below 20 %.")
+                                    caption(model.isDraining ? "The adapter is ignored until then" : "Even while plugged in. Never below 20 %.")
                                     Spacer()
                                     PillButton(model.isDraining ? "Stop" : "Start") { model.isDraining ? model.stop() : model.drain() }
                                         .disabled(model.isBusy)
@@ -128,7 +128,8 @@ struct BatteryView: View {
 
     private func power(_ reading: BatteryReading) -> String {
         var parts = ["What the Mac draws right now"]
-        if let flow = reading.flow, abs(flow) >= 0.1 { parts = [String(format: flow > 0 ? "%.1f W into the battery" : "%.1f W from the battery", abs(flow))] }
+        // Taken from the battery, the flow is the figure above: said in words, not twice in numbers.
+        if let flow = reading.flow, abs(flow) >= 0.1 { parts = [flow > 0 ? String(format: "%.1f W into the battery", flow) : "All of it from the battery"] }
         if let watts = reading.adapterWatts { parts.append("\(watts) W adapter") }
         return parts.joined(separator: " · ")
     }

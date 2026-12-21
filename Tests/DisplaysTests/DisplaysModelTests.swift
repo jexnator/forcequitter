@@ -52,7 +52,7 @@ struct DisplaysModelTests {
     }
 
     @Test func theHeadlineSaysHowEachDisplayIsReached() {
-        #expect(model([builtin]).headline.detail == "macOS sets this display itself. Extra dim goes below its minimum.")
+        #expect(model([builtin]).headline.detail == "Extra dim goes below what macOS allows.")
         #expect(model([wide(), builtin]).headline == Headline(title: "How bright, Ada?", detail: "Wide answers on its control channel."))
         #expect(model([old, builtin]).headline.detail == "Old has no control channel. A shade dims it.")
         #expect(model([wide(), old, builtin]).headline.detail == "1 of 2 external displays answer on their control channel.")
