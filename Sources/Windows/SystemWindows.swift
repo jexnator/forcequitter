@@ -11,6 +11,12 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
     private var table: [Int: AXUIElement] = [:]
     private var next = 1
 
+    init() {
+        // For everything this process asks over the interface, windows included: an app that
+        // hangs must not hold up the look at all the others, or a key press.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.3)
+    }
+
     var isAllowed: Bool { Permission.accessibility.isGranted }
 
     func askForAccess() {
@@ -159,10 +165,7 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
     }
 
     private static func element(of app: NSRunningApplication) -> AXUIElement {
-        let element = AXUIElementCreateApplication(app.processIdentifier)
-        // An app that hangs must not hold up the look at all the others.
-        AXUIElementSetMessagingTimeout(element, 0.3)
-        return element
+        AXUIElementCreateApplication(app.processIdentifier)
     }
 
     /// What a window says about itself. Nil for what is not an ordinary window (a sheet, a
