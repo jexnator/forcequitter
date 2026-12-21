@@ -285,11 +285,7 @@ private struct LatestRow<Icon: View, Primary: View>: View {
                 } trailing: {
                     HStack(spacing: 8) {
                         primary
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Theme.tertiary)
-                            .rotationEffect(.degrees(isPicked ? 180 : 0))
-                            .frame(width: 12)
+                        UnfoldMark(isOpen: isPicked)
                     }
                 }
                 .contentShape(Rectangle())

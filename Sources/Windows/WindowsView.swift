@@ -103,6 +103,7 @@ private struct ProfileRow: View {
                     Spacer(minLength: 8)
                     PillButton(isBusy ? "Stop" : "Arrange") { isBusy ? model.stopArranging() : model.arrange(profile) }
                         .help(isBusy ? "Stops waiting for its windows" : "Opens its apps and sends every window to its place")
+                    UnfoldMark(isOpen: isPicked).padding(.leading, 2)
                 }
                 .padding(.horizontal, 10)
                 .frame(minHeight: 54)

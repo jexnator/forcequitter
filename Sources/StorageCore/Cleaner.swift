@@ -61,22 +61,22 @@ public enum Cleaner {
     private static let systemCaches: Set<String> = ["cloudkit", "familycircle", "familycircled", "gamekit", "geoservices", "passkit"]
 
     public static let sources: [Source] = [
-        Source(id: "xcode", title: "Xcode build data", detail: "Every project builds again what it needs", symbol: "hammer", isSuggested: true, isShownOnly: false,
+        Source(id: "xcode", title: "Xcode build data", detail: "Each project builds it again", symbol: "hammer", isSuggested: true, isShownOnly: false,
                places: [.contents("Library/Developer/Xcode/DerivedData")]),
-        Source(id: "packages", title: "Package downloads", detail: "Homebrew, npm, Yarn, pip and more: fetched again", symbol: "shippingbox", isSuggested: true,
+        Source(id: "packages", title: "Package downloads", detail: "Fetched again when needed", symbol: "shippingbox", isSuggested: true,
                isShownOnly: false,
                places: packageCaches.map { .whole("Library/Caches/\($0)") } + [.whole(".npm/_cacache"), .whole(".bun/install/cache"), .whole(".cache/uv"), .whole(".cache/pip")]),
-        Source(id: "caches", title: "App caches", detail: "Of apps that are closed. They fill them again", symbol: "square.stack.3d.up", isSuggested: true,
+        Source(id: "caches", title: "App caches", detail: "Closed apps fill them again", symbol: "square.stack.3d.up", isSuggested: true,
                isShownOnly: false,
                places: [.contents("Library/Caches")]),
-        Source(id: "logs", title: "Old logs", detail: "Nothing wrote to them for two weeks", symbol: "doc.text", isSuggested: true, isShownOnly: false,
+        Source(id: "logs", title: "Old logs", detail: "Untouched for two weeks", symbol: "doc.text", isSuggested: true, isShownOnly: false,
                places: [.stale("Library/Logs", days: 14)]),
-        Source(id: "simulators", title: "Simulator and device data", detail: "Caches and device support files; downloaded again", symbol: "iphone",
+        Source(id: "simulators", title: "Simulator and device data", detail: "Xcode downloads it again", symbol: "iphone",
                isSuggested: false, isShownOnly: false,
                places: [.contents("Library/Developer/CoreSimulator/Caches"), .contents("Library/Developer/Xcode/iOS DeviceSupport")]),
-        Source(id: "builds", title: "Gradle and Maven", detail: "Downloaded libraries; the next build fetches them", symbol: "cube", isSuggested: false, isShownOnly: false,
+        Source(id: "builds", title: "Gradle and Maven", detail: "The next build fetches them again", symbol: "cube", isSuggested: false, isShownOnly: false,
                places: [.whole(".gradle/caches"), .whole(".m2/repository")]),
-        Source(id: "docker", title: "Docker's disk", detail: "Holds every image and volume. Docker itself shrinks it", symbol: "externaldrive", isSuggested: false,
+        Source(id: "docker", title: "Docker's disk", detail: "Only Docker itself can shrink it", symbol: "externaldrive", isSuggested: false,
                isShownOnly: true, places: [.whole("Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw")]),
     ]
 

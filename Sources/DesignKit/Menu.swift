@@ -81,3 +81,22 @@ public struct OptionMenu: View {
         }
     }
 }
+
+/// The sign at the end of a row that a click unfolds a menu under: down while it is folded,
+/// up while it is open.
+public struct UnfoldMark: View {
+    private let isOpen: Bool
+
+    public init(isOpen: Bool) {
+        self.isOpen = isOpen
+    }
+
+    public var body: some View {
+        Image(systemName: "chevron.down")
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(Theme.tertiary)
+            .rotationEffect(.degrees(isOpen ? 180 : 0))
+            .frame(width: 12)
+            .accessibilityHidden(true)
+    }
+}
