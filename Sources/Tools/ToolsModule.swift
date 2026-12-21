@@ -137,7 +137,7 @@ struct ToolsView: View {
                     toggle("Quiet sleep", model.isQuiet) { model.setQuiet($0) }
                 }
                 row("antenna.radiowaves.left.and.right", "Bluetooth off while asleep",
-                    model.world.bluetooth.isAvailable ? "No mouse or keyboard wakes the Mac" : "This macOS does not let Bluetooth be switched") {
+                    model.world.bluetooth.isAvailable ? "No mouse or keyboard wakes the Mac" : "macOS keeps Bluetooth to itself here") {
                     toggle("Bluetooth off while asleep", model.guardsBluetooth) { model.setGuardsBluetooth($0) }
                         .disabled(!model.world.bluetooth.isAvailable)
                 }
