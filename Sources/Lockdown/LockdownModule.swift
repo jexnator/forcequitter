@@ -26,7 +26,7 @@ extension LockdownModel: ForcequitterModule {
     public var headline: Headline {
         if let notice { return notice }
         if isSealed { return Headline(title: "This Mac is sealed off.", detail: "Lifting it takes Touch ID or your password.") }
-        return Headline(title: "For the moment it counts.", detail: "One move locks, mutes and clears. Sealing off cuts every network too.")
+        return Headline(title: "For the moment it counts.", detail: "Each takes one press, also from the palette.")
     }
 
     public var isSearchable: Bool { false }
@@ -64,16 +64,20 @@ struct LockdownView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                ListRow(title: "Lock down", detail: "Lock, mute and clear") { SymbolIcon("lock") } trailing: {
-                    PillButton("Now") { model.lock() }
+                // The two moves are what the module is for: large, side by side, one press each.
+                HStack(spacing: 8) {
+                    ActionTile(symbol: "lock", title: "Lock down", detail: "Lock, mute and clear", isProminent: true) { model.lock() }
+                    ActionTile(symbol: model.isSealed ? "lock.open" : "lock.shield", title: model.isSealed ? "Lift" : "Seal off",
+                               detail: model.isSealed ? "In force until you lift it" : "Cuts the network too", isLit: model.isSealed) {
+                        model.isSealed ? model.lift() : model.seal()
+                    }
+                    .disabled(model.isBusy)
                 }
-                ListRow(title: "Seal off", detail: model.isSealed ? "In force until you lift it" : "Cuts every network as well",
-                        detailTint: model.isSealed ? Theme.accent : Theme.tertiary) { SymbolIcon("lock.shield") } trailing: {
-                    PillButton(model.isSealed ? "Lift" : "Now") { model.isSealed ? model.lift() : model.seal() }.disabled(model.isBusy)
-                }
-                SectionTitle("A lockdown")
+                .padding(.horizontal, 4)
+                .padding(.bottom, 6)
+                SectionTitle("Lock down")
                 ForEach(LockdownModel.Step.allCases.filter { !$0.isHard }, id: \.self) { step in row(step) }
-                SectionTitle("Sealing off also")
+                SectionTitle("Seal off also")
                 ForEach(LockdownModel.Step.allCases.filter(\.isHard), id: \.self) { step in row(step) }
                 if !model.apps.isEmpty {
                     SectionTitle("And quits")
@@ -107,5 +111,46 @@ struct LockdownView: View {
         case .switchesBluetoothOff: "antenna.radiowaves.left.and.right.slash"
         case .ejects: "eject"
         }
+    }
+}
+
+/// One of the two moves: a sign, its name and what it does, the whole tile a button.
+private struct ActionTile: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    /// The move for the moment it counts: its sign stands out like the one primary button.
+    var isProminent = false
+    /// The move is in force.
+    var isLit = false
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(isProminent ? Theme.onInverse : isLit ? Theme.onSignal : Theme.primary)
+                    .frame(width: 36, height: 36)
+                    .background(isProminent ? Theme.inverse : isLit ? Theme.signal : Theme.control, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.primary)
+                    Text(detail).font(.system(size: 11.5)).foregroundStyle(isLit ? Theme.accent : Theme.tertiary).lineLimit(1)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isHovered ? Theme.highlight : Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(isLit ? Theme.accent : Theme.hairline, lineWidth: isLit ? 1.5 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.5)
+        }
+        .buttonStyle(Pressable())
+        .onHover { isHovered = $0 }
+        .keyTarget(.rounded(16), activate: action)
+        .accessibilityLabel("\(title). \(detail)")
     }
 }
