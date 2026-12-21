@@ -23,6 +23,14 @@ struct DevicesView: View {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(devices) { DeviceRow(model: model, device: $0).id($0.id) }
+                            // With the details shown, the whole list can be taken along.
+                            if model.settings.showsDetails, !devices.isEmpty {
+                                PillButton("Copy the list") { model.copyList() }
+                                    .help("Every device with its addresses, maker and answer time, as a table to paste")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.leading, 10)
+                                    .padding(.top, 8)
+                            }
                         }
                         .padding(.horizontal, 8)
                         .padding(.top, 6)

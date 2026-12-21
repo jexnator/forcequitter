@@ -294,3 +294,18 @@ public enum Radar {
         })
     }
 }
+
+public extension Array where Element == Device {
+    /// The devices as lines of text with tabs between the columns, a headline first: what a
+    /// table, a note or a ticket takes as it is.
+    var table: String {
+        // A tab or a line break inside a name would move everything after it to the wrong column.
+        func cell(_ text: String) -> String {
+            text.split(whereSeparator: { $0 == "\t" || $0.isNewline }).joined(separator: " ")
+        }
+        let rows = map { device in
+            [device.title, device.kind.title, device.ip, device.mac, device.vendor ?? "", device.latency.map { String(format: "%.1f ms", $0 * 1000) } ?? "silent"]
+        }
+        return ([["Name", "Kind", "Address", "Hardware address", "Maker", "Answers in"]] + rows).map { $0.map(cell).joined(separator: "\t") }.joined(separator: "\n")
+    }
+}

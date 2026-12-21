@@ -113,8 +113,10 @@ enum Preview {
         for (name, shell) in scenes where wanted(name) {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 let suffix = appearance == .darkAqua ? "dark" : "light"
-                // A list that is longer than the panel is drawn on a taller one, to be read in one piece.
-                let size = name == "check-roster-off" ? CGSize(width: Theme.panelSize.width, height: 1_240) : Theme.panelSize
+                // A list that is longer than the panel is drawn on a taller one, to be read in one
+                // piece: the list of modules always, any other scene if a height is asked for.
+                let asked = ProcessInfo.processInfo.environment["FORCEQUITTER_RENDER_HEIGHT"].flatMap(Double.init)
+                let size = CGSize(width: Theme.panelSize.width, height: asked ?? (name == "check-roster-off" ? 1_240 : Theme.panelSize.height))
                 write(render(PanelView(shell: shell), size: size, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
             }
         }

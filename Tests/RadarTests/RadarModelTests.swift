@@ -183,6 +183,16 @@ struct RadarModelTests {
         #expect(model.area == .devices)
         model.copy(Bench.speaker.ip, as: "Address")
         #expect(bench.clipboard == ["10.0.0.56"] && model.headline == Headline(title: "Address copied.", detail: "10.0.0.56"))
+        // The whole list goes along as a table: a line for each device that is listed, a headline first.
+        model.copyList()
+        let table = try #require(bench.clipboard.last).split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false) }
+        #expect(table.count == 5 && table[0] == ["Name", "Kind", "Address", "Hardware address", "Maker", "Answers in"] && table.allSatisfy { $0.count == 6 })
+        #expect(table.dropFirst().map { String($0[2]) } == model.devices.map(\.ip) && model.headline == Headline(title: "List copied.", detail: "4 devices, as a table to paste."))
+        model.query = "kitchen"
+        model.copyList()
+        #expect(bench.clipboard.last?.split(separator: "\n").count == 2 && model.headline.detail == "1 device, as a table to paste.", "what is searched for is what is copied")
+        model.query = ""
+        #expect(model.commands(matching: "").contains { $0.title == "Copy the list of devices" })
         try #require(model.commands(matching: "").first).run()
         #expect(model.isLooking)
     }

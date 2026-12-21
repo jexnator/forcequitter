@@ -540,6 +540,14 @@ public final class RadarModel {
         show(Headline(title: "\(what) copied.", detail: text))
     }
 
+    /// Copies the devices that are listed, with everything known about each, as a table.
+    func copyList() {
+        let devices = self.devices
+        guard !devices.isEmpty else { return }
+        world.copy(devices.table)
+        show(Headline(title: "List copied.", detail: devices.count == 1 ? "1 device, as a table to paste." : "\(devices.count) devices, as a table to paste."))
+    }
+
     func openSettings() {
         world.openSettings()
     }

@@ -147,6 +147,9 @@ extension RadarModel: ForcequitterModule {
             self?.area = .devices
             self?.scan()
         }]
+        if total > 0 {
+            commands.append(Command(id: "radar.copy", title: "Copy the list of devices", detail: "As a table to paste", icon: .symbol("doc.on.doc")) { [weak self] in self?.copyList() })
+        }
         if canMeasure {
             commands.append(Command(id: "radar.speed", title: "Measure the internet speed", detail: "Down, up and how it answers under load", icon: .symbol("speedometer"), opensModule: true) { [weak self] in
                 self?.area = .speed

@@ -26,6 +26,18 @@ struct NeighborTests {
     nonsense
     """
 
+    @Test func aListOfDevicesBecomesATableThatKeepsItsColumns() {
+        var named = Device(mac: "aa:bb:cc:00:00:01", ip: "10.0.0.5", name: "attic\tnas\nbox", vendor: "Northwind", kind: .unknown, latency: 0.00062)
+        named.label = "Attic NAS"
+        let silent = Device(mac: "aa:bb:cc:00:00:02", ip: "10.0.0.6", name: "odd\tname")
+        let lines = [named, silent].table.split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+        #expect(lines.count == 3 && lines[0] == ["Name", "Kind", "Address", "Hardware address", "Maker", "Answers in"])
+        #expect(lines[1] == ["Attic NAS", named.kind.title, "10.0.0.5", "aa:bb:cc:00:00:01", "Northwind", "0.6 ms"])
+        // A tab inside a name does not move what follows it into the wrong column, and silence is said.
+        #expect(lines[2] == ["odd name", silent.kind.title, "10.0.0.6", "aa:bb:cc:00:00:02", "", "silent"])
+        #expect([Device]().table == "Name\tKind\tAddress\tHardware address\tMaker\tAnswers in")
+    }
+
     @Test func theNewerAddressesOfADeviceAreReadTheSameWay() {
         let neighbors = Neighbors.parseOthers(others)
         #expect(neighbors.map(\.ip) == ["fe80::1c2d:3eff:fe4f:5a6b", "2a02:1210:1234:5600:8c2:1ff:fe00:9", "fe80::aede:48ff:fe00:1122"])
