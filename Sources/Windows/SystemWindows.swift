@@ -13,8 +13,10 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
 
     init() {
         // For everything this process asks over the interface, windows included: an app that
-        // hangs must not hold up the look at all the others, or a key press.
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.3)
+        // hangs must not hold up the look at all the others, or a key press, for the six
+        // seconds that are the default. A second is room enough for an app that builds its
+        // answer only when first asked.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
     }
 
     var isAllowed: Bool { Permission.accessibility.isGranted }

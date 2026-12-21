@@ -506,6 +506,25 @@ struct RecorderTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    @Test(arguments: [[3440, 1440], [3024, 1964], [4096, 2304], [1512, 982]])
+    func thisMacWritesAMovieOfTheSizeOfARealDisplay(size: [Int]) async throws {
+        // An ultrawide, the built-in display of a MacBook Pro at its own sharpness, the largest
+        // a movie may be, and a display at one pixel per point: the encoder has to take them all.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "display-\(size[0])x\(size[1]).mp4"), tape = try ScreenTape(url: url, width: size[0], height: size[1], hasSound: false, onEnd: {})
+        try tape.open()
+        let start = CMClockGetTime(CMClockGetHostTimeClock()) - CMTime(value: 1, timescale: 2)
+        for index in 0..<4 {
+            tape.take(try frame(size[0], size[1], at: start + CMTime(value: Int64(index), timescale: 10), shade: index * 8), of: .screen)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let seconds = try #require(await tape.stop(), "the encoder did not take \(size[0]) by \(size[1])")
+        let asset = AVURLAsset(url: url), video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let written = try await video.load(.naturalSize)
+        #expect(written == CGSize(width: size[0], height: size[1]) && seconds > 0.4)
+        try? FileManager.default.removeItem(at: url)
+    }
+
     @Test func aMovieIsNoLargerThanEveryMacCanWrite() {
         #expect(Movie.size(for: CGSize(width: 3440, height: 1440)) == (3440, 1440) && Movie.size(for: CGSize(width: 3024, height: 1964)) == (3024, 1964))
         // A display with more pixels than the encoder takes is recorded smaller, in its own proportions.
