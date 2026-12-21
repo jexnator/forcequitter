@@ -488,4 +488,12 @@ struct StatusStripTests {
         let image = StatusStrip.image([Indicator(id: "a", text: "34%", gauge: .ring(0.5))], isDark: false, scale: 2)
         #expect((image?.size.height ?? 0) == 18 && (image?.size.width ?? 0) > 30)
     }
+
+    @Test func theRailHoldsEveryModuleTheAppShips() {
+        // At its ease while they all fit, a little less each when there are many, and it scrolls
+        // rather than cramp a name.
+        #expect(Rail.height(for: 1) == 46 && Rail.height(for: 12) == 46 && Rail.height(for: 13) == 43 && Rail.height(for: 14) == 40 && Rail.height(for: 30) == 38)
+        let onRail = Roster.modules.count { $0.placement == .dock }, each = Rail.height(for: onRail)
+        #expect(each * CGFloat(onRail) + 3 * CGFloat(onRail - 1) + 36 <= Theme.panelSize.height, "\(onRail) modules at \(each) points do not fit the panel")
+    }
 }

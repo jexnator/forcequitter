@@ -222,8 +222,17 @@ enum Preview {
         sheet.toggleModules()
         let nothing = shell([processes])
         nothing.setEnabled(processes.id, false)
+        // Every module the app ships, by its real name, symbol and summary, with nothing behind it:
+        // how the dock and the list of modules hold all of them.
+        let everything = Roster.modules.map { real in
+            ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary, placement: real.placement) { _ in StandIn(title: real.title, chips: []) }
+        }
+        let roster = shell(everything)
+        roster.open("displays")
+        let rosterList = shell(everything)
+        rosterList.toggleModules()
         return [("modules", modules), ("palette", palette), ("palette-all", paletteEmpty), ("palette-sum", sum), ("palette-complete", completing),
-                ("check-dock", dock), ("check-dock-full", full),
+                ("check-dock", dock), ("check-dock-full", full), ("check-roster", roster), ("check-roster-modules", rosterList),
                 ("check-chips", chips), ("check-chips-many", manyChips), ("check-modules", sheet), ("check-nothing-on", nothing)]
     }
 

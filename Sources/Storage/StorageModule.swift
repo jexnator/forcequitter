@@ -92,12 +92,14 @@ extension StorageModel: ForcequitterModule {
     public var actions: [Action] {
         switch area {
         case .space:
-            return [isScanning
-                ? Action(id: "storage.stop", symbol: "stop.fill", label: "Stop looking", role: .primary) { [weak self] in self?.stopLooking() }
-                : Action(id: "storage.look", symbol: "magnifyingglass", label: map == nil ? "Look at your home folder" : "Look again", role: .primary) { [weak self] in
-                    guard let self else { return }
-                    look(at: map?.location ?? homeFolder)
-                }]
+            if isScanning { return [Action(id: "storage.stop", symbol: "stop.fill", label: "Stop looking", role: .primary) { [weak self] in self?.stopLooking() }] }
+            // With a line picked, Return goes into it and ⌘Return shows it in the Finder; looking again moves aside.
+            guard let node = pickedNode else { return [lookAction(.primary)] }
+            return [lookAction(.leading),
+                    Action(id: "storage.reveal", symbol: "folder", label: "Show \(node.name) in the Finder", role: .secondary) { [weak self] in self?.reveal(node) },
+                    Action(id: "storage.enter", symbol: "arrow.down.right", label: "Open \(node.name)", role: .primary, isEnabled: node.isFolder && !node.children.isEmpty) { [weak self] in
+                        self?.enter(node)
+                    }]
         case .clean:
             guard piles != nil else {
                 return [Action(id: "storage.survey", symbol: "magnifyingglass", label: "Add up what could go", role: .primary, isEnabled: !isSurveying) { [weak self] in self?.lookForJunk() }]
@@ -112,12 +114,21 @@ extension StorageModel: ForcequitterModule {
         }
     }
 
+    private func lookAction(_ role: Action.Role) -> Action {
+        Action(id: "storage.look", symbol: "magnifyingglass", label: map == nil ? "Look at your home folder" : "Look again", role: role) { [weak self] in
+            guard let self else { return }
+            look(at: map?.location ?? homeFolder)
+        }
+    }
+
     public func handle(_ key: Key) -> Bool {
         switch (area, key) {
         case (.space, .escape):
-            // One folder up at a time, like the way in.
-            guard trail.count > 1 else { return false }
-            leave(to: trail.count - 2)
+            // First the pick, then one folder up at a time, like the way in.
+            if picked != nil { pick(nil) } else if trail.count > 1 { leave(to: trail.count - 2) } else { return false }
+        case (.space, .down), (.space, .up):
+            guard shown?.children.isEmpty == false, !isScanning else { return false }
+            pick(key == .down(extending: false) || key == .down(extending: true) ? 1 : -1)
         case (.apps, .escape):
             guard chosen != nil else { return false }
             choose(nil)

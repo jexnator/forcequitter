@@ -112,6 +112,13 @@ struct StorageModelTests {
         #expect(model.headline == Headline(title: "home takes 25.1 MB.", detail: "200 GB free of 500 GB.") && model.shown?.children.map(\.name) == ["Movies", "Projects"])
         #expect(model.location()?.path == desk.home.path && model.actions.map(\.label) == ["Look again"])
 
+        // The arrow keys walk the list; Return goes into what is picked, ⌘Return shows it in the Finder.
+        #expect(model.handle(.down(extending: false)) && model.pickedNode?.name == "Movies" && model.handle(.down(extending: false)) && model.handle(.down(extending: false)))
+        #expect(model.pickedNode?.name == "Projects" && model.actions.map(\.label) == ["Look again", "Show Projects in the Finder", "Open Projects"])
+        try #require(model.actions.last).run()
+        #expect(model.trail.map(\.name) == ["home", "Projects"] && model.picked == nil, "a new folder starts without a pick")
+        #expect(model.handle(.up(extending: false)) && model.pickedNode?.name == "site" && model.handle(.escape) && model.picked == nil && model.handle(.escape) && model.trail.count == 1)
+
         // Into a folder, and back up with Esc, one folder at a time.
         let projects = try #require(model.shown?.children.last)
         model.enter(projects)

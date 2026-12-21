@@ -71,7 +71,11 @@ public final class StorageModel {
     private(set) var volume: (total: Int64, free: Int64)?
     private(set) var map: SpaceMap?
     /// The way from the folder that was looked at to the one that is shown.
-    private(set) var trail: [Node] = []
+    private(set) var trail: [Node] = [] {
+        didSet { picked = nil }
+    }
+    /// The line the arrow keys are on, in the folder that is shown.
+    private(set) var picked: Int?
     private(set) var isScanning = false
     /// How far the look is: how many files and folders, and where.
     private(set) var progress: (entries: Int, place: String) = (0, "")
@@ -187,6 +191,17 @@ public final class StorageModel {
         self.scan = nil
         scan.hold.release()
         isScanning = false
+    }
+
+    /// What the arrow keys picked.
+    var pickedNode: Node? {
+        picked.flatMap { index in shown.flatMap { $0.children.indices.contains(index) ? $0.children[index] : nil } }
+    }
+
+    /// Moves the pick up or down the list, and lets go of it with nil.
+    func pick(_ step: Int?) {
+        guard let step, let count = shown?.children.count, count > 0 else { return picked = nil }
+        picked = min(max((picked ?? (step > 0 ? -1 : count)) + step, 0), count - 1)
     }
 
     /// Goes into a folder of the one that is shown.

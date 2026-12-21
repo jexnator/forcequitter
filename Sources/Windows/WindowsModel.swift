@@ -118,8 +118,8 @@ public final class WindowsModel {
         for (tile, keys) in Self.keys {
             context.shortcut("windows.\(tile.rawValue)", "Window: \(tile.title.lowercased())", fallback: keys) { [weak self] in self?.tileFront(tile) }
         }
-        context.shortcut("windows.next", "Window: to the next display", fallback: .controlOption(124, "→", command: true)) { [weak self] in self?.hopFront(1) }
-        context.shortcut("windows.previous", "Window: to the previous display", fallback: .controlOption(123, "←", command: true)) { [weak self] in self?.hopFront(-1) }
+        context.shortcut("windows.next", "Window: next display", fallback: .controlOption(124, "→", command: true)) { [weak self] in self?.hopFront(1) }
+        context.shortcut("windows.previous", "Window: previous display", fallback: .controlOption(123, "←", command: true)) { [weak self] in self?.hopFront(-1) }
         offerProfiles()
     }
 

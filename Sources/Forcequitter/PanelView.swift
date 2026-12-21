@@ -216,14 +216,26 @@ private struct AreaBar: View {
 /// One entry per switched-on module, down the left side of the frame. The module on screen is a
 /// tab of the page's colour that grows out of the page, marked in the signal colour; a dot says
 /// that a module is changing something on the Mac right now.
-private struct Rail: View {
+struct Rail: View {
     let shell: ShellModel
 
     static let width: CGFloat = 68
+    private static let spacing: CGFloat = 3
+    private static let padding: (top: CGFloat, bottom: CGFloat) = (22, 14)
+
+    /// How tall an entry is: as tall as it likes to be while all of them fit, a little less
+    /// when there are many, and never so little that its name gets cramped. Beyond that the
+    /// rail scrolls.
+    static func height(for count: Int, in room: CGFloat = Theme.panelSize.height) -> CGFloat {
+        guard count > 0 else { return 46 }
+        let each = (room - padding.top - padding.bottom - spacing * CGFloat(count - 1)) / CGFloat(count)
+        return max(38, min(46, each.rounded(.down)))
+    }
 
     var body: some View {
+        let height = Self.height(for: shell.registry.dock.count)
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 3) {
+            VStack(spacing: Self.spacing) {
                 ForEach(Array(shell.registry.dock.enumerated()), id: \.element.id) { index, manifest in
                     let isOn = shell.registry.active == manifest.id && shell.overlay != .modules && shell.overlay != .shortcuts
                     Button { shell.open(manifest.id) } label: {
@@ -235,7 +247,7 @@ private struct Rail: View {
                         .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
                         .padding(.leading, 7)
                         .padding(.trailing, 3)
-                        .frame(width: Self.width - 5, height: 46)
+                        .frame(width: Self.width - 5, height: height)
                         .background(isOn ? Theme.canvas : .clear, in: Tab(grows: .trailing))
                         .overlay(alignment: .leading) {
                             Capsule().fill(Theme.signal).frame(width: 3, height: 18).padding(.leading, 3).opacity(isOn ? 1 : 0)
@@ -253,8 +265,8 @@ private struct Rail: View {
                     .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
                 }
             }
-            .padding(.top, 22)
-            .padding(.bottom, 14)
+            .padding(.top, Self.padding.top)
+            .padding(.bottom, Self.padding.bottom)
             .animation(.easeOut(duration: 0.18), value: shell.registry.active)
         }
         .frame(width: Self.width)

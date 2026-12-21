@@ -36,7 +36,9 @@ struct StorageView: View {
         } else if let folder = model.shown, let map = model.map {
             Trail(model: model)
             if folder.bytes > 0 { TreemapView(model: model, folder: folder) }
-            ForEach(folder.children) { node in NodeRow(model: model, node: node, whole: folder.bytes) }
+            ForEach(Array(folder.children.enumerated()), id: \.element.id) { index, node in
+                NodeRow(model: model, node: node, whole: folder.bytes, isPicked: model.picked == index)
+            }
             if folder.rest > 0, !folder.children.isEmpty {
                 ListRow(title: "Smaller things", detail: "Files under 16 MB, folders under 1 MB") {
                     SymbolIcon("ellipsis")
@@ -186,11 +188,12 @@ private struct NodeRow: View {
     let model: StorageModel
     let node: Node
     let whole: Int64
+    let isPicked: Bool
 
     var body: some View {
         let canEnter = node.isFolder && !node.children.isEmpty
         Button { model.enter(node) } label: {
-            ListRow(title: node.name, detail: node.isShut ? "macOS keeps it shut" : StorageModel.percent(node.bytes, of: whole)) {
+            ListRow(title: node.name, detail: node.isShut ? "macOS keeps it shut" : StorageModel.percent(node.bytes, of: whole), isLit: isPicked) {
                 SymbolIcon(node.isShut ? "lock" : node.isFolder ? "folder" : "doc")
             } trailing: {
                 HStack(spacing: 8) {
@@ -201,6 +204,7 @@ private struct NodeRow: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
         .contextMenu {
             Button("Show in Finder") { model.reveal(node) }
             Button("Move to Trash") { model.trash(node) }

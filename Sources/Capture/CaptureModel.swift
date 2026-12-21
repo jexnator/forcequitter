@@ -150,7 +150,7 @@ public final class CaptureModel {
             context.shortcut(shortcut.id, shortcut.title, fallback: shortcut.fallback) { [weak self] in self?.shoot(shortcut.mode) }
         }
         // The same key with every modifier: one press starts a recording, the next one ends it.
-        context.shortcut(Self.recordShortcut, "Record this display, or end the recording", fallback: .shiftCommand(0, "A", control: true, option: true)) { [weak self] in
+        context.shortcut(Self.recordShortcut, "Start or stop recording", fallback: .shiftCommand(0, "A", control: true, option: true)) { [weak self] in
             self?.toggleRecording()
         }
     }

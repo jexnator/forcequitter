@@ -95,7 +95,7 @@ struct SoundModelTests {
         model.start()
         #expect(!studio.isWatched && model.outputs.isEmpty, "nothing is listened to before anybody looks")
         // The two shortcuts are on offer from the start, without keys of their own.
-        #expect(context.host.shortcuts.entries.map(\.title) == ["Mute or unmute the sound", "Mute or unmute the microphone"])
+        #expect(context.host.shortcuts.entries.map(\.title) == ["Sound on or off", "Microphone on or off"])
         #expect(context.host.shortcuts.entries.allSatisfy { $0.group == "Sound" && $0.shortcut == nil })
 
         model.attention(true)

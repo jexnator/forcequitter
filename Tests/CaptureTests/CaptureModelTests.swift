@@ -736,7 +736,7 @@ struct RecordingTests {
         let bench = Bench(), (model, context) = model(bench)
         model.start()
         let entry = try #require(context.host.shortcuts.entries.last)
-        #expect(entry.title == "Record this display, or end the recording" && entry.shortcut?.label == "⌃⌥⇧⌘A" && model.recordKeys == "⌃⌥⇧⌘A")
+        #expect(entry.title == "Start or stop recording" && entry.shortcut?.label == "⌃⌥⇧⌘A" && model.recordKeys == "⌃⌥⇧⌘A")
         model.scope = "video"
         #expect(model.scopes.map(\.title) == ["Picture", "Video"] && model.headline.title == "What should be in the movie?")
 
