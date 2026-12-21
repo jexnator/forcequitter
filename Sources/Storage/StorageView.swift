@@ -121,7 +121,7 @@ struct StorageView: View {
     }
 
     private var skipsTrash: some View {
-        ListRow(title: "Skip the Trash", detail: "Frees the room at once. Nothing can be brought back") {
+        ListRow(title: "Skip the Trash", detail: "Frees the room at once, for good") {
             SymbolIcon("trash.slash")
         } trailing: {
             Toggle("Skip the Trash", isOn: Binding(get: { model.settings.skipsTrash }, set: { model.setSkipsTrash($0) })).toggleStyle(SwitchStyle())
