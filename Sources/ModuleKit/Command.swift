@@ -6,6 +6,9 @@ public struct Command: Identifiable {
         case symbol(String)
         /// The Finder icon of a file or bundle.
         case file(String)
+        /// A display in small with a part of it filled in, in shares of its width and height:
+        /// where a window goes.
+        case share(CGRect)
     }
 
     public let id: String

@@ -7,7 +7,7 @@ import Observation
 public enum LauncherModule {
     public static let manifest = ModuleManifest(
         id: "launcher", title: "Launcher", symbol: "magnifyingglass",
-        summary: "Opens apps and files and calculates, in the palette (⌘K)", placement: .palette
+        summary: "Opens apps and files, calculates (⌘K)", placement: .palette
     ) { LauncherModel(context: $0) }
 }
 

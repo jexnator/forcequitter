@@ -8,7 +8,7 @@ import SwiftUI
 public enum DisplaysModule {
     public static let manifest = ModuleManifest(
         id: "displays", title: "Displays", symbol: "sun.max",
-        summary: "Sets brightness and volume of external displays",
+        summary: "Brightness and volume of every display",
         probe: {
             // Without a way to the control channel every display still gets the shade.
             DisplayBuses.isAvailable ? .ready : .limited("No control channel on this Mac, displays are dimmed with a shade")

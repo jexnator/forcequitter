@@ -62,8 +62,8 @@ public final class SoundModel {
     /// Offers the two shortcuts. They cost nothing until one is pressed, and need no listening:
     /// a press asks the device how it stands and changes that.
     public func start() {
-        context.shortcut("sound.mute", "Sound on or off") { [weak self] in self?.toggleMute(.output) }
-        context.shortcut("sound.microphone", "Microphone on or off") { [weak self] in self?.toggleMute(.input) }
+        context.shortcut("sound.mute", "Sound on or off", icon: .symbol("speaker.wave.2")) { [weak self] in self?.toggleMute(.output) }
+        context.shortcut("sound.microphone", "Microphone on or off", icon: .symbol("mic")) { [weak self] in self?.toggleMute(.input) }
     }
 
     /// Follows the devices only while they can be seen. Core Audio says when something changes;

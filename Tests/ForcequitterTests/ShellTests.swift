@@ -299,6 +299,17 @@ struct ShellTests {
         #expect(crowded.entries.map { $0.shortcut?.label } == [nil, "⇧⌘S", nil, nil] && crowded.entries.map { $0.missed?.label } == ["⇧⌘A", nil, nil, "⇧⌘S"])
         #expect(crowded.entries.allSatisfy { !$0.isChanged })
         #expect(crowded.reset("one") == .foreign && crowded.reset("three") == .own("Second"))
+
+        // What a shortcut does can be drawn: a sign of its own, or the part of a display a window takes.
+        crowded.offer("five", "Left half", group: "Windows", icon: .share(CGRect(x: 0, y: 0, width: 0.5, height: 1))) {}
+        #expect(crowded.entries.first { $0.id == "five" }?.icon == .share(CGRect(x: 0, y: 0, width: 0.5, height: 1)))
+        #expect(crowded.entries.first { $0.id == "four" }?.icon == nil, "without one the module's sign stands for it")
+    }
+
+    @Test func aNumberNeverLeavesItsUnitAtTheEndOfALine() {
+        let held = "moved 220 MB · over Wi-Fi 6, 5 GHz, 80 MHz · 3 processes at 62 %".holdingUnits
+        #expect(held == "moved 220\u{00A0}MB · over Wi-Fi 6, 5\u{00A0}GHz, 80\u{00A0}MHz · 3\u{00A0}processes at 62\u{00A0}%")
+        #expect("No number here.".holdingUnits == "No number here." && "Wi-Fi 6, done".holdingUnits == "Wi-Fi 6, done")
     }
 
     @Test func theArrowKeysWalkThroughTheControlsAndReturnPressesTheOneTheyAreOn() throws {

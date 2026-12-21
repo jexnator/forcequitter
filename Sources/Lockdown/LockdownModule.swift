@@ -9,7 +9,7 @@ import SwiftUI
 public enum LockdownModule {
     public static let manifest = ModuleManifest(
         id: "lockdown", title: "Lockdown", symbol: "lock.shield",
-        summary: "Lock, mute and clear in one move, or cut every network",
+        summary: "Lock, mute and clear in one move",
         reset: {
             // The way back that needs no app: `Forcequitter --reset` lifts a network block.
             _ = try? RootAccess.send(LockdownCall.unblock).get()

@@ -8,7 +8,7 @@ import SwiftUI
 public enum FansModule {
     public static let manifest = ModuleManifest(
         id: "fans", title: "Fans", symbol: "fanblades",
-        summary: "Cool, full or a speed of your own, guarded at 95°",
+        summary: "Cool, full or your own speed, guarded",
         probe: {
             guard let bus = SystemSensors() else { return .unavailable("This Mac's controller cannot be read.") }
             guard (bus.read("FNum")?.number ?? 0) > 0 else { return .unavailable("This Mac is cooled without fans.") }

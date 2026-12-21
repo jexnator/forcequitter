@@ -98,11 +98,13 @@ public final class ModuleContext {
     /// - Parameters:
     ///   - id: Stable name, under which the user's choice is remembered.
     ///   - title: What it does, in the words of a command.
+    ///   - icon: What it does, drawn; without one the module's sign stands for it.
     ///   - fallback: The keys it has until the user chooses others.
     @discardableResult
-    public func shortcut(_ id: String, _ title: String, fallback: Shortcut? = nil, action: @escaping @MainActor () -> Void) -> Hold {
+    public func shortcut(_ id: String, _ title: String, icon: Command.Icon? = nil, fallback: Shortcut? = nil,
+                         action: @escaping @MainActor () -> Void) -> Hold {
         guard !isRevoked else { return Hold {} }
-        host.shortcuts.offer(id, title, group: name, fallback: fallback, action: action)
+        host.shortcuts.offer(id, title, group: name, icon: icon, fallback: fallback, action: action)
         return enter(nil) { [host] in host.shortcuts.withdraw(id) }
     }
 

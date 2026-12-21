@@ -8,7 +8,7 @@ import SwiftUI
 public enum StorageModule {
     public static let manifest = ModuleManifest(
         id: "storage", title: "Storage", symbol: "internaldrive",
-        summary: "Disk space, a cleaner, and apps with their leftovers"
+        summary: "Disk space, a cleaner and app leftovers"
     ) { StorageModel(context: $0) }
 }
 

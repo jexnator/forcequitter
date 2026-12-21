@@ -111,7 +111,7 @@ private struct Header: View {
                 if states.isEmpty {
                     HStack(spacing: 6) {
                         if let detail = headline.detail {
-                            Text(detail).foregroundStyle(Theme.tertiary).lineLimit(2).multilineTextAlignment(.center)
+                            Text(detail.holdingUnits).foregroundStyle(Theme.tertiary).lineLimit(2).multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         if let offer = headline.offer {
@@ -165,15 +165,16 @@ private struct StateChips: View {
     private func chip(_ state: ActiveState) -> some View {
         Button(action: state.end) {
             HStack(spacing: 5) {
-                Image(systemName: state.symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
+                // Set as text: drawn as an image, some signs lost their colour in the header and came out white.
+                Text(Image(systemName: state.symbol)).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
                 Text(state.title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.secondary)
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.tertiary)
             }
             .padding(.horizontal, 9)
             .frame(height: 24)
-            .background(Theme.highlight, in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
-            .contentShape(Capsule())
+            .background(Theme.highlight, in: Capsule(style: .circular))
+            .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
+            .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(Pressable())
         .help("End “\(state.title)”")
@@ -254,7 +255,7 @@ struct Rail: View {
                         .frame(width: Self.width - 5, height: height)
                         .background(isOn ? Theme.canvas : .clear, in: Tab(grows: .trailing))
                         .overlay(alignment: .leading) {
-                            Capsule().fill(Theme.signal).frame(width: 3, height: 18).padding(.leading, 3).opacity(isOn ? 1 : 0)
+                            Capsule(style: .circular).fill(Theme.signal).frame(width: 3, height: 18).padding(.leading, 3).opacity(isOn ? 1 : 0)
                         }
                         .overlay(alignment: .topTrailing) {
                             if shell.registry.isBusy(manifest.id) { Circle().fill(Theme.accent).frame(width: 6, height: 6).padding(.top, 6).padding(.trailing, 10) }

@@ -15,6 +15,8 @@ public final class ShortcutBook {
         public let title: String
         /// Who offers it: the name of a module, or of the app itself.
         public let group: String
+        /// What it does, drawn; nil leaves it to the sign of whoever offers it.
+        public let icon: Command.Icon?
         /// The keys it has until the user chooses others; nil if it comes without any.
         public let fallback: Shortcut?
         /// The keys it has right now; nil if it has none.
@@ -56,11 +58,12 @@ public final class ShortcutBook {
     }
 
     /// Puts a shortcut on offer and registers it with what the user chose, or else with `fallback`.
-    public func offer(_ id: String, _ title: String, group: String, fallback: Shortcut? = nil, action: @escaping @MainActor () -> Void) {
+    public func offer(_ id: String, _ title: String, group: String, icon: Command.Icon? = nil, fallback: Shortcut? = nil,
+                      action: @escaping @MainActor () -> Void) {
         withdraw(id)
         let hotkey = Hotkey(action: action)
         hotkeys[id] = hotkey
-        var entry = Entry(id: id, title: title, group: group, fallback: fallback, shortcut: chosen[id] ?? fallback)
+        var entry = Entry(id: id, title: title, group: group, icon: icon, fallback: fallback, shortcut: chosen[id] ?? fallback)
         // Keys that are already spoken for are not taken a second time, by this app or any other.
         if let keys = entry.shortcut, entries.contains(where: { $0.shortcut == keys }) || !register(hotkey, keys) {
             entry.shortcut = nil

@@ -9,7 +9,7 @@ import TelemetryCore
 public enum TelemetryModule {
     public static let manifest = ModuleManifest(
         id: "telemetry", title: "Telemetry", symbol: "waveform.path.ecg",
-        summary: "Shows load, memory, heat, fans, network and open ports"
+        summary: "Load, memory, heat, network and ports"
     ) { TelemetryModel(context: $0) }
 }
 
@@ -148,7 +148,7 @@ private struct Overview: View {
                         HStack(alignment: .bottom, spacing: 3) {
                             ForEach(Array(now.cores.enumerated()), id: \.offset) { index, load in
                                 // Efficiency cores stand apart from the performance cores by their colour.
-                                Capsule().fill(now.isEfficiency.indices.contains(index) && now.isEfficiency[index] ? Theme.tertiary : Theme.signal)
+                                Capsule(style: .circular).fill(now.isEfficiency.indices.contains(index) && now.isEfficiency[index] ? Theme.tertiary : Theme.signal)
                                     .frame(width: 6, height: 6 + 22 * load)
                             }
                         }
@@ -159,9 +159,9 @@ private struct Overview: View {
                 HStack(spacing: 8) {
                     Readout(title: "Memory", value: Format.size(Double(now.memoryUsed))) {
                         GeometryReader { box in
-                            Capsule().fill(Theme.highlight)
+                            Capsule(style: .circular).fill(Theme.highlight)
                                 .overlay(alignment: .leading) {
-                                    Capsule().fill(now.pressure == .normal ? Theme.signal : Theme.accent)
+                                    Capsule(style: .circular).fill(now.pressure == .normal ? Theme.signal : Theme.accent)
                                         .frame(width: box.size.width * Double(now.memoryUsed) / Double(max(now.memoryTotal, 1)))
                                 }
                         }
@@ -198,8 +198,8 @@ private struct Overview: View {
                                         .foregroundStyle(isOn ? Theme.onSignal : Theme.secondary)
                                         .padding(.horizontal, 11)
                                         .frame(height: 26)
-                                        .background(isOn ? Theme.signal : Theme.control, in: Capsule())
-                                        .contentShape(Capsule())
+                                        .background(isOn ? Theme.signal : Theme.control, in: Capsule(style: .circular))
+                                        .contentShape(Capsule(style: .circular))
                                 }
                                 .buttonStyle(Pressable())
                                 .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)

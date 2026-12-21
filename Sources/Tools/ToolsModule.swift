@@ -8,7 +8,7 @@ import ToolsCore
 public enum ToolsModule {
     public static let manifest = ModuleManifest(
         id: "tools", title: "Tools", symbol: "wrench.and.screwdriver",
-        summary: "Keep awake, mic lock, clean mode, eject all, quiet sleep"
+        summary: "Keep awake, mic lock, eject, quiet sleep"
     ) { ToolsModel(context: $0) }
 }
 

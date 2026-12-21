@@ -7,8 +7,8 @@ import SwiftUI
 /// down to a level for a battery that sits full on the adapter.
 public enum BatteryModule {
     public static let manifest = ModuleManifest(
-        id: "battery", title: "Battery", symbol: "battery.75percent",
-        summary: "Charge, health and heat, and a discharge to a level",
+        id: "battery", title: "Battery", symbol: "battery.25percent",
+        summary: "Charge, health, heat and a discharge",
         probe: { Battery.reading() == nil ? .unavailable("This Mac has no battery.") : .ready }
     ) { BatteryModel(context: $0) }
 }

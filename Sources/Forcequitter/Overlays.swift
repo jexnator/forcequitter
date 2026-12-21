@@ -98,7 +98,12 @@ struct ShortcutsSheet: View {
     private func row(_ entry: ShortcutBook.Entry, in book: ShortcutBook) -> some View {
         let isWaiting = book.recording == entry.id, note = note(entry, isWaiting: isWaiting)
         return ListRow(title: entry.title, detail: note.text, detailTint: note.tint) {
-            SymbolIcon(shell.registry.manifests.first { $0.title == entry.group }?.symbol ?? "command")
+            switch entry.icon {
+            case .share(let share): ShareIcon(share)
+            case .file(let path): FileIcon(path)
+            case .symbol(let name): SymbolIcon(name)
+            case nil: SymbolIcon(shell.registry.manifests.first { $0.title == entry.group }?.symbol ?? "command")
+            }
         } trailing: {
             HStack(spacing: 6) {
                 if entry.isChanged, let fallback = entry.fallback, !isWaiting {
@@ -124,7 +129,7 @@ struct ShortcutsSheet: View {
     private func note(_ entry: ShortcutBook.Entry, isWaiting: Bool) -> (text: String, tint: Color) {
         if isWaiting { return ("Press the keys now, Esc leaves it", Theme.accent) }
         if let missed = entry.missed { return ("\(missed.label) is held by something else", Theme.accent) }
-        if entry.shortcut == nil { return (entry.fallback.map { "No keys, it came with \($0.label)" } ?? "No keys", Theme.tertiary) }
+        if entry.shortcut == nil { return (entry.fallback.map { "No keys, was \($0.label)" } ?? "No keys", Theme.tertiary) }
         return ("", Theme.tertiary)
     }
 
@@ -155,16 +160,15 @@ private struct ModuleRow: View {
         .help(status.text)
     }
 
-    /// Off: what switching it on gets you. On: what it holds at this moment. Either way the
-    /// reason first, if this Mac cannot give the module everything it wants.
+    /// What the module does, until it holds something: then what it holds at this moment, which
+    /// is what it costs. Either way the reason first, if this Mac cannot give it everything it wants.
     private func status(isOn: Bool, _ availability: Availability) -> (text: String, tint: Color) {
         switch availability {
         case .unavailable(let reason): return (reason, Theme.tertiary)
         case .limited(let reason): return (reason, Theme.accent)
         case .ready:
-            guard isOn else { return (manifest.summary, Theme.tertiary) }
-            let holdings = shell.registry.holdings(of: manifest.id)
-            return (holdings.isEmpty ? "Idle, nothing running" : holdings.joined(separator: " · "), Theme.secondary)
+            let holdings = isOn ? shell.registry.holdings(of: manifest.id) : []
+            return holdings.isEmpty ? (manifest.summary, Theme.tertiary) : (holdings.joined(separator: " · "), Theme.secondary)
         }
     }
 }
@@ -194,6 +198,7 @@ struct PaletteList: View {
                                     switch command.icon {
                                     case .symbol(let name): SymbolIcon(name)
                                     case .file(let path): FileIcon(path)
+                                    case .share(let share): ShareIcon(share)
                                     }
                                 } trailing: {
                                     if isOn { KeyCap("↩") }
