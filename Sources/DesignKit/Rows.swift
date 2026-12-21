@@ -265,21 +265,31 @@ public struct Readout<Content: View>: View {
     }
 }
 
-/// A bar that is filled to a share between 0 and 1.
+/// A bar that is filled to a share between 0 and 1, and after it, if asked, to a second share
+/// in a quieter tone.
 public struct Meter: View {
     private let share: Double
     private let tint: Color
+    private let rest: Double
 
-    public init(_ share: Double, tint: Color = Theme.signal) {
+    /// - Parameter rest: A second share that follows the first, such as what others take of a disk.
+    public init(_ share: Double, tint: Color = Theme.signal, then rest: Double = 0) {
         self.share = share
         self.tint = tint
+        self.rest = rest
     }
 
     public var body: some View {
         GeometryReader { box in
+            let first = min(max(share, 0), 1), second = min(max(rest, 0), 1 - first)
             Capsule(style: .circular).fill(Theme.control)
                 .overlay(alignment: .leading) {
-                    Capsule(style: .circular).fill(tint).frame(width: max(box.size.width * min(max(share, 0), 1), share > 0 ? 4 : 0))
+                    if second > 0 {
+                        Capsule(style: .circular).fill(Theme.tertiary.opacity(0.45)).frame(width: max(box.size.width * (first + second), 4))
+                    }
+                }
+                .overlay(alignment: .leading) {
+                    Capsule(style: .circular).fill(tint).frame(width: max(box.size.width * first, first > 0 ? 4 : 0))
                 }
         }
         .frame(height: 4)

@@ -23,11 +23,18 @@ struct StorageView: View {
         }
     }
 
-    /// How full the disk is: the one thing macOS tells any app.
+    /// How full the disk is, the one thing macOS tells any app; after a look, how much of that
+    /// is the folder looked at and how much lies elsewhere.
     @ViewBuilder private var fill: some View {
         if let volume = model.volume, volume.total > 0 {
+            let used = max(volume.total - volume.free, 0), looked = min(model.map?.root.bytes ?? 0, used)
             Readout(title: "This Mac's disk", value: "\(Bytes.text(volume.free)) free") {
-                Meter(Double(volume.total - volume.free) / Double(volume.total), tint: Theme.accent)
+                Meter(Double(looked > 0 ? looked : used) / Double(volume.total), tint: Theme.accent,
+                      then: looked > 0 ? Double(used - looked) / Double(volume.total) : 0)
+                if let root = model.map?.root, looked > 0 {
+                    Text("\(Bytes.text(looked)) in \(root.name) · \(Bytes.text(used - looked)) elsewhere".holdingUnits)
+                        .font(.system(size: 11.5)).foregroundStyle(Theme.tertiary).lineLimit(1)
+                }
             }
         }
     }
