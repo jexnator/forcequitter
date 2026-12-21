@@ -98,9 +98,9 @@ public enum CapturePreview {
     }
 
     public static let scenes: [Scene] = [
-        scene("capture", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "MERIDIAN 34W")]),
+        scene("capture", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "Meridian 34 Ultrawide")]),
         scene("capture-empty", folder: nil),
-        scene("capture-video", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "MERIDIAN 34W")]) { $0.area = .video },
+        scene("capture-video", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "Meridian 34 Ultrawide")]) { $0.area = .video },
         // The newest capture with what can be done with it unfolded.
         scene("capture-latest", folder: folder()) { model in
             model.unfolded = Export.recent(in: model.world.folder, limit: 1).first
