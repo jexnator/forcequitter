@@ -330,7 +330,7 @@ private struct DeviceRow: View {
                 Button("Copy hardware address") { model.copy(device.mac, as: "Hardware address") }
             }
             .accessibilityAddTraits(isPicked ? .isSelected : [])
-            if isPicked { strip.padding(.leading, 51).padding(.trailing, 10).padding(.top, 2).padding(.bottom, 10) }
+            if isPicked { strip.padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 10) }
         }
     }
 
@@ -348,28 +348,50 @@ private struct DeviceRow: View {
         return [device.ip, device.mac].joined(separator: " · ") + "\n" + [kind, device.model ?? maker, known].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// What can be done with the device, as buttons that wrap.
+    /// What can be done with the device, unfolded under it as a menu.
     private var strip: some View {
-        Flow(spacing: 6) {
-            if device.kind != .thisMac {
-                if let pinging = model.pinging, pinging.device == device.id {
-                    Echoes(answers: pinging.answers, isRunning: pinging.isRunning)
-                }
-                PillButton(model.pinging?.device == device.id && model.pinging?.isRunning == true ? "Asking…" : "Ping") { model.ping(device) }
-                    .help("Asks it five times how long it takes to answer")
-                PillButton(model.lookingCloser.contains(device.id) ? "Looking…" : "Look closer") { model.lookCloser(at: device) }
-                    .help("Finds out what it offers: a web page, file sharing, printing")
+        VStack(alignment: .leading, spacing: 8) {
+            // The scope above leaves the list little room: the lines stand side by side.
+            OptionMenu(choices, columns: 2)
+            // The answers come in under the menu, which stays where it is while they do.
+            if let pinging = model.pinging, pinging.device == device.id {
+                Echoes(answers: pinging.answers, isRunning: pinging.isRunning).padding(.leading, 13)
             }
-            ForEach(model.doors(of: device), id: \.port) { service in
-                PillButton("Open \(service.title.lowercased())") { model.open(service, on: device) }
-                    .help(service.address(on: device.ip)?.absoluteString ?? "")
-            }
-            if device.canBeBarred {
-                PillButton(device.isBarred ? "Let in" : "Shut out") { model.bar(device, !device.isBarred) }
-                    .help(device.isBarred ? "It can reach this Mac again" : "It can start nothing with this Mac any more. This Mac can still reach it.")
-            }
-            PillButton(device.label == nil ? "Name it" : "Rename") { model.startRenaming(device) }
-            PillButton("Copy address") { model.copy(device.ip, as: "Address") }
+        }
+    }
+
+    private var choices: [Option] {
+        var choices: [Option] = []
+        if device.kind != .thisMac {
+            let isAsking = model.pinging?.device == device.id && model.pinging?.isRunning == true
+            choices.append(Option("Ping", symbol: "dot.radiowaves.left.and.right", note: isAsking ? "Asking…" : nil, help: "Asks it five times how long it takes to answer") {
+                model.ping(device)
+            })
+            choices.append(Option("Look closer", symbol: "scope", note: model.lookingCloser.contains(device.id) ? "Looking…" : nil,
+                                  help: "Finds out what it offers: a web page, file sharing, printing") { model.lookCloser(at: device) })
+        }
+        for service in model.doors(of: device) {
+            choices.append(Option("Open \(service.title.lowercased())", symbol: Self.symbol(of: service), note: service.address(on: device.ip)?.absoluteString) {
+                model.open(service, on: device)
+            })
+        }
+        if device.canBeBarred {
+            choices.append(Option(device.isBarred ? "Let in" : "Shut out", symbol: device.isBarred ? "checkmark.circle" : "nosign", isGrave: !device.isBarred) {
+                model.bar(device, !device.isBarred)
+            })
+        }
+        choices.append(Option(device.label == nil ? "Name it" : "Rename", symbol: "pencil") { model.startRenaming(device) })
+        choices.append(Option("Copy address", symbol: "doc.on.doc", note: device.ip) { model.copy(device.ip, as: "Address") })
+        return choices
+    }
+
+    /// A picture for what a service opens.
+    private static func symbol(of service: Service) -> String {
+        switch service.scheme {
+        case "ssh": "terminal"
+        case "smb", "afp": "folder"
+        case "vnc": "rectangle.on.rectangle"
+        default: "globe"
         }
     }
 }

@@ -111,14 +111,11 @@ struct ToolsView: View {
             LazyVStack(alignment: .leading, spacing: 2) {
                 row("cup.and.saucer", "Keep awake", awake) { toggle("Keep awake", model.isAwake) { model.stayAwake($0) } }
                 if model.isAwake {
-                    HStack(spacing: 6) {
-                        ForEach([("30 min", 30), ("1 h", 60), ("2 h", 120)], id: \.1) { title, minutes in
-                            PillButton(title) { model.stayAwake(true, minutes: minutes) }
-                        }
-                        PillButton("No end") { model.stayAwake(true) }
-                    }
-                    .padding(.leading, 51)
-                    .padding(.bottom, 6)
+                    // How long: unfolded under the switch as a menu.
+                    OptionMenu([("For 30 minutes", 30), ("For 1 hour", 60), ("For 2 hours", 120)].map { title, minutes in
+                        Option(title, symbol: "timer") { model.stayAwake(true, minutes: minutes) }
+                    } + [Option("Without an end", symbol: "infinity") { model.stayAwake(true) }], columns: 2)
+                        .padding(.horizontal, 10).padding(.bottom, 8)
                 }
                 row("display", "Keep the display on too", "For presentations and long reads") {
                     toggle("Keep the display on too", model.keepsDisplay) { model.setKeepsDisplay($0) }

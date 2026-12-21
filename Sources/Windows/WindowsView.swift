@@ -70,6 +70,21 @@ private struct ProfileRow: View {
 
     @State private var isHovered = false
 
+    /// What can be done with the profile, unfolded under it as a menu.
+    private var choices: [Option] {
+        var choices = [Option("Save again", symbol: "arrow.triangle.2.circlepath", note: model.reachesEveryDesktop ? "Every desktop" : "This desktop",
+                              help: "Takes the windows as they are now as its picture for this desk") { model.keep(as: profile.name) }]
+        // Only where macOS hands out one desktop at a time is a profile built up desktop by desktop.
+        if !model.reachesEveryDesktop {
+            choices.append(Option("Add this desktop", symbol: "plus.rectangle.on.rectangle", help: "Adds the windows of the desktop in front to what it already holds") {
+                model.add(to: profile)
+            })
+        }
+        choices.append(Option("Rename", symbol: "pencil") { model.startRenaming(profile) })
+        choices.append(Option("Delete", symbol: "trash", isGrave: true) { model.remove(profile) })
+        return choices
+    }
+
     var body: some View {
         let picture = model.picture(of: profile), isPicked = model.picked == profile.id, isBusy = model.arranging == profile.id
         VStack(alignment: .leading, spacing: 0) {
@@ -96,19 +111,7 @@ private struct ProfileRow: View {
             .onHover { isHovered = $0 }
             .accessibilityAddTraits(isPicked ? .isSelected : [])
             if isPicked {
-                Flow(spacing: 6) {
-                    PillButton("Save again") { model.keep(as: profile.name) }
-                        .help(model.reachesEveryDesktop ? "Takes the windows of every desktop as they are now as its picture for this desk"
-                            : "Takes the windows as they are now as its picture for this desk")
-                    // Only where macOS hands out one desktop at a time is a profile built up desktop by desktop.
-                    if !model.reachesEveryDesktop {
-                        PillButton("Add this desktop") { model.add(to: profile) }
-                            .help("Adds the windows of the desktop in front to what it already holds")
-                    }
-                    PillButton("Rename") { model.startRenaming(profile) }
-                    PillButton("Delete") { model.remove(profile) }
-                }
-                .padding(.leading, 81).padding(.trailing, 10).padding(.top, 2).padding(.bottom, 10)
+                OptionMenu(choices).padding(.leading, 81).padding(.trailing, 10).padding(.top, 2).padding(.bottom, 10)
             }
         }
     }
