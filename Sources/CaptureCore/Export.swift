@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// more than small previews in memory.
 public enum Export {
     private static let prefix = "Capture "
+    private static let reel = "Recording "
 
     /// The folder captures go to. Inside Pictures, which an app may write to without asking.
     public static var folder: URL {
@@ -15,12 +16,25 @@ public enum Export {
     }
 
     /// "Capture 2026-12-20 at 17.50.12": sorts by time in any file list and needs no escaping.
-    static func name(at date: Date, in zone: TimeZone = .current) -> String {
+    static func name(at date: Date, in zone: TimeZone = .current, prefix: String = prefix) -> String {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = zone
         format.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         return prefix + format.string(from: date)
+    }
+
+    /// Where the next recording goes: "Recording 2026-12-20 at 17.50.12.mp4", with a number
+    /// if that second is taken, as it is when several displays are recorded at once.
+    /// - Parameter taken: Names given out in this very moment whose files do not exist yet.
+    public static func movie(in folder: URL = folder, at date: Date = Date(), besides taken: [URL] = []) throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = name(at: date, prefix: reel)
+        for copy in 1...99 {
+            let url = folder.appending(path: copy == 1 ? "\(name).mp4" : "\(name) \(copy).mp4")
+            if !taken.contains(url), !FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        throw CocoaError(.fileWriteFileExists)
     }
 
     /// The picture as PNG, marked with its density so that it opens at the size it had on screen.
@@ -52,12 +66,21 @@ public enum Export {
 
     /// The newest captures in the folder, newest first.
     public static func recent(in folder: URL = folder, limit: Int = 12) -> [URL] {
+        newest(in: folder, prefix: prefix, kind: "png", limit: limit)
+    }
+
+    /// The newest recordings in the folder, newest first.
+    public static func recordings(in folder: URL = folder, limit: Int = 12) -> [URL] {
+        newest(in: folder, prefix: reel, kind: "mp4", limit: limit)
+    }
+
+    private static func newest(in folder: URL, prefix: String, kind: String, limit: Int) -> [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         // The name carries the time, so sorting by name is sorting by age. Captures of the same
         // second are told apart by the number after it.
         let stamped = files.compactMap { url -> (url: URL, moment: String, copy: Int)? in
             let stem = url.deletingPathExtension().lastPathComponent, length = prefix.count + 22
-            guard url.pathExtension == "png", stem.hasPrefix(prefix), stem.count >= length else { return nil }
+            guard url.pathExtension == kind, stem.hasPrefix(prefix), stem.count >= length else { return nil }
             let rest = stem.dropFirst(length).trimmingCharacters(in: .whitespaces)
             guard rest.isEmpty || Int(rest) != nil else { return nil }
             return (url, String(stem.prefix(length)), Int(rest) ?? 1)

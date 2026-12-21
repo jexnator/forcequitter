@@ -1,10 +1,13 @@
+import AVFoundation
 import AppKit
+import CaptureCore
 import DisplaysCore
 import FansCore
 import RadarCore
 import SoundCore
 import ForcequitterKit
 import ModuleKit
+import ScreenCaptureKit
 import Windows
 
 /// Menu bar app: no Dock icon, no main window, just the status item and its panel.
@@ -40,6 +43,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--check-fence") {
             let report = checkFence()
+            if CommandLine.arguments.indices.contains(flag + 1) {
+                try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
+            } else {
+                print(report)
+            }
+            exit(EXIT_SUCCESS)
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-record") {
+            let report = checkRecord()
             if CommandLine.arguments.indices.contains(flag + 1) {
                 try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
             } else {
@@ -146,6 +158,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Measures the connection once, the short way, and says everything the measurement says:
+    /// Records the main display with its sound for three seconds into a file of its own, reads
+    /// the movie back and removes it: `Forcequitter --check-record`.
+    private func checkRecord() -> String {
+        final class Result: @unchecked Sendable { var lines: [String] = [] }
+        let result = Result(), done = DispatchSemaphore(value: 0)
+        Task.detached {
+            defer { done.signal() }
+            result.lines.append("Screen recording allowed: \(CGPreflightScreenCaptureAccess() ? "yes" : "no")")
+            let url = FileManager.default.temporaryDirectory.appending(path: "forcequitter-check-\(UUID().uuidString).mp4")
+            defer { try? FileManager.default.removeItem(at: url) }
+            // What ScreenCaptureKit offers to record: behind the lock screen, with the displays asleep, nothing.
+            let offered = (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true))?.displays.count
+            result.lines.append("Displays macOS offers to record: \(offered.map(String.init) ?? "none, it did not answer")")
+            if (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true { result.lines.append("The screen is locked.") }
+            let tape: any Tape
+            do {
+                tape = try await ScreenRecorder().start(Take(.display(CGMainDisplayID()), hasSound: true), to: url, onEnd: {})
+            } catch {
+                return result.lines.append("The recording did not start: \(error.localizedDescription) (\((error as NSError).domain) \((error as NSError).code))")
+            }
+            try? await Task.sleep(for: .seconds(3))
+            guard let seconds = await tape.stop() else { return result.lines.append("Not one picture came in three seconds: there is no movie, and no file is left.") }
+            let asset = AVURLAsset(url: url), bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            let video = try? await asset.loadTracks(withMediaType: .video).first, sound = try? await asset.loadTracks(withMediaType: .audio).first
+            let size = (try? await video?.load(.naturalSize)) ?? .zero, length = (try? await asset.load(.duration).seconds) ?? 0
+            var frames = 0
+            if let video, let reader = try? AVAssetReader(asset: asset) {
+                let output = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+                reader.add(output)
+                reader.startReading()
+                while output.copyNextSampleBuffer() != nil { frames += 1 }
+            }
+            result.lines.append("The recorder says \(String(format: "%.1f", seconds)) s. The file holds \(String(format: "%.1f", length)) s, \(Int(size.width))x\(Int(size.height)), \(frames) pictures, \(bytes / 1024) KB, \(sound == nil ? "no sound track" : "a sound track").")
+        }
+        done.wait()
+        return result.lines.joined(separator: "\n")
+    }
+
     /// `Forcequitter --check-speed`. Moves about a hundred megabytes.
     private func checkSpeed() -> String {
         guard SpeedTest.isAvailable else { return "This macOS has no tool to measure with." }

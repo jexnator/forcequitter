@@ -1,6 +1,8 @@
+import AVFoundation
 import CoreGraphics
 import CoreText
 import Foundation
+import ScreenCaptureKit
 import Testing
 @testable import CaptureCore
 
@@ -424,5 +426,92 @@ struct ExportTests {
 
     @Test func capturesGoToAFolderOfTheirOwn() {
         #expect(Export.folder.lastPathComponent == "Forcequitter" && Export.folder.path.contains("/Pictures/"))
+    }
+}
+
+@Suite(.serialized)
+struct RecorderTests {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
+    private let noon = Date(timeIntervalSince1970: 1_797_768_612)
+
+    /// A picture as a display sends it: stamped on the clock of this Mac, and marked as whole or not.
+    private func frame(_ width: Int, _ height: Int, at time: CMTime, shade: Int = 0, status: SCFrameStatus = .complete) throws -> CMSampleBuffer {
+        var pixels: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()] as CFDictionary, &pixels)
+        let buffer = try #require(pixels)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        memset(CVPixelBufferGetBaseAddress(buffer), Int32(40 + shade * 6), CVPixelBufferGetDataSize(buffer))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 60), presentationTimeStamp: time, decodeTimeStamp: .invalid), sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: try #require(format), sampleTiming: &timing, sampleBufferOut: &sample)
+        let result = try #require(sample), attachments = try #require(CMSampleBufferGetSampleAttachmentsArray(result, createIfNecessary: true))
+        let entry = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+        CFDictionarySetValue(entry, Unmanaged.passUnretained(SCStreamFrameInfo.status.rawValue as CFString).toOpaque(), Unmanaged.passUnretained(NSNumber(value: status.rawValue)).toOpaque())
+        return result
+    }
+
+    @Test func aMovieIsNoLargerThanEveryMacCanWrite() {
+        #expect(Movie.size(for: CGSize(width: 3440, height: 1440)) == (3440, 1440) && Movie.size(for: CGSize(width: 3024, height: 1964)) == (3024, 1964))
+        // A display with more pixels than the encoder takes is recorded smaller, in its own proportions.
+        #expect(Movie.size(for: CGSize(width: 5120, height: 2880)) == (4096, 2304) && Movie.size(for: CGSize(width: 1000, height: 3000)) == (768, 2304))
+        // The format wants even sides.
+        #expect(Movie.size(for: CGSize(width: 1281, height: 721)) == (1280, 720) && Movie.size(for: .zero) == (2, 2))
+        #expect(Movie.bitRate(width: 3440, height: 1440) == 14_860_800 && Movie.bitRate(width: 320, height: 200) == 2_000_000)
+        #expect(Movie.clock(0) == "0:00" && Movie.clock(42.9) == "0:42" && Movie.clock(725) == "12:05" && Movie.clock(3729) == "1:02:09" && Movie.clock(-3) == "0:00")
+    }
+
+    @Test func recordingsAreNamedByTheirMomentAndNeverShareAName() throws {
+        let first = try Export.movie(in: folder, at: noon)
+        #expect(first.lastPathComponent.hasPrefix("Recording 2026-12-20 at ") && first.pathExtension == "mp4")
+        // Two displays recorded in the same second: the first name is spoken for before its file exists.
+        let second = try Export.movie(in: folder, at: noon, besides: [first])
+        #expect(second.lastPathComponent == first.deletingPathExtension().lastPathComponent + " 2.mp4")
+        try Data().write(to: first)
+        #expect(try Export.movie(in: folder, at: noon).lastPathComponent == second.lastPathComponent)
+        try Data().write(to: second)
+        let later = try Export.movie(in: folder, at: noon.addingTimeInterval(90))
+        try Data().write(to: later)
+        #expect(Export.recordings(in: folder).map(\.lastPathComponent) == [later, second, first].map(\.lastPathComponent))
+        // Pictures and movies share the folder and stay apart in their lists.
+        #expect(Export.recent(in: folder).isEmpty && Export.recordings(in: folder, limit: 1).count == 1)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    @Test func picturesBecomeAMovieThatPlays() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "movie.mp4")
+        let tape = try ScreenTape(url: url, width: 1280, height: 720, hasSound: false, onEnd: {})
+        try tape.open()
+        // Thirty pictures from the half second that just passed, one sixtieth apart.
+        let start = CMClockGetTime(CMClockGetHostTimeClock()) - CMTime(value: 30, timescale: 60)
+        for index in 0..<30 {
+            tape.take(try frame(1280, 720, at: start + CMTime(value: Int64(index), timescale: 60), shade: index), of: .screen)
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        // A screen that stands still sends frames without a picture: they are not written.
+        tape.take(try frame(1280, 720, at: start + CMTime(value: 31, timescale: 60), status: .idle), of: .screen)
+        let seconds = try #require(await tape.stop())
+        #expect(seconds >= 0.49 && seconds < 5, "the last picture lasts until the stop")
+
+        let asset = AVURLAsset(url: url), video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let size = try await video.load(.naturalSize), length = try await asset.load(.duration).seconds
+        #expect(size == CGSize(width: 1280, height: 720) && abs(length - seconds) < 0.1)
+        #expect(try await asset.loadTracks(withMediaType: .audio).isEmpty)
+        let reader = try AVAssetReader(asset: asset), output = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        reader.add(output)
+        reader.startReading()
+        // Counted by what the buffers hold: a reader also hands out markers that hold nothing.
+        var pictures = 0
+        while let sample = output.copyNextSampleBuffer() { pictures += CMSampleBufferGetNumSamples(sample) }
+        #expect(pictures == 30)
+        #expect(await tape.stop() == nil, "a recording ends once")
+
+        // Not one picture: there is no movie, and no file is left behind.
+        let nothing = folder.appending(path: "nothing.mp4"), empty = try ScreenTape(url: nothing, width: 640, height: 360, hasSound: true, onEnd: {})
+        try empty.open()
+        #expect(await empty.stop() == nil && !FileManager.default.fileExists(atPath: nothing.path))
+        try? FileManager.default.removeItem(at: folder)
     }
 }

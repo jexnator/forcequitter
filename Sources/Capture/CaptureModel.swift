@@ -40,17 +40,42 @@ public final class CaptureModel {
         case text
     }
 
+    enum Area: String, CaseIterable {
+        case picture, video
+
+        var title: String {
+            self == .picture ? "Picture" : "Video"
+        }
+    }
+
+    /// What a recording is of.
+    enum Reel: Equatable, Sendable {
+        /// The display under the pointer.
+        case screen
+        case display(CGDirectDisplayID)
+        /// Every display, each into a file of its own, started together.
+        case everything
+        /// A frame the user draws.
+        case area
+    }
+
+    struct Settings: Codable, Equatable {
+        /// What the Mac plays goes into a recording.
+        var recordsSound = false
+    }
+
     /// Everything the module touches outside of the app. Replaced in previews and tests.
     struct World {
         var shooter: any Shooting = ScreenShooter()
+        var recorder: any Recording = ScreenRecorder()
+        var play: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
         var folder = Export.folder
         var now: @MainActor () -> Date = { Date() }
         var displays: @MainActor () -> [DisplayChoice] = { NSScreen.screens.map { DisplayChoice(id: $0.displayID, name: $0.localizedName) } }
         var displayUnderPointer: @MainActor () -> CGDirectDisplayID = { Stage.displayUnderPointer() }
         /// Shows the frozen displays and lets the user choose and draw. Nil if they backed out.
-        /// - Parameter isQuick: The choice is the answer; there is nothing to draw.
-        var stage: @MainActor (_ frozen: [Frozen], _ start: Stage.Start, _ windows: [WindowInfo], _ isQuick: Bool) async -> Stage.Outcome? = {
-            await Stage.run($0, start: $1, windows: $2, isQuick: $3)
+        var stage: @MainActor (_ frozen: [Frozen], _ start: Stage.Start, _ windows: [WindowInfo], _ use: Stage.Use) async -> Stage.Outcome? = {
+            await Stage.run($0, start: $1, windows: $2, use: $3)
         }
         /// Opens the editor on a capture that is already a file.
         var edit: @MainActor (URL) async -> Stage.Outcome? = { await Editor.edit($0) }
@@ -69,7 +94,15 @@ public final class CaptureModel {
         var pin: @MainActor (URL, _ onClose: @escaping @MainActor () -> Void) -> (@MainActor () -> Void)? = { Pin.show($0, onClose: $1) }
     }
 
+    var area = Area.picture
     private(set) var recent: [CaptureItem] = []
+    /// The newest recordings.
+    private(set) var movies: [URL] = []
+    private(set) var settings: Settings
+    /// Since when the screen is being recorded; nil while it is not.
+    private(set) var recordingSince: Date?
+    /// How long the recording runs, counted once a second.
+    private(set) var elapsed: TimeInterval = 0
     private(set) var displays: [DisplayChoice] = []
     private(set) var isBusy = false
     /// How many captures are pinned on screen.
@@ -83,6 +116,10 @@ public final class CaptureModel {
     @ObservationIgnored private var noticeEnd: Hold?
     @ObservationIgnored private var pins: [URL: (hold: Hold, close: @MainActor () -> Void)] = [:]
     @ObservationIgnored private var countdown: Hold?
+    @ObservationIgnored private let preferences: Store<Settings>
+    @ObservationIgnored private var tapes: [(tape: any Tape, url: URL)] = []
+    @ObservationIgnored private var reelHold: Hold?
+    @ObservationIgnored private var reelClock: Hold?
 
     /// The shortcuts that start a capture from any app, without a detour through the panel. One
     /// key for all of them, the A, and one more modifier for each other kind: easy to keep in the
@@ -101,6 +138,8 @@ public final class CaptureModel {
         self.context = context
         self.world = world
         self.isLive = isLive
+        preferences = Store(file: context.directory.appending(path: "capture.json"))
+        settings = preferences.load() ?? Settings()
     }
 
     // MARK: Lifecycle
@@ -110,6 +149,17 @@ public final class CaptureModel {
         for shortcut in Self.shortcuts {
             context.shortcut(shortcut.id, shortcut.title, fallback: shortcut.fallback) { [weak self] in self?.shoot(shortcut.mode) }
         }
+        // The same key with every modifier: one press starts a recording, the next one ends it.
+        context.shortcut(Self.recordShortcut, "Record this display, or end the recording", fallback: .shiftCommand(0, "A", control: true, option: true)) { [weak self] in
+            self?.toggleRecording()
+        }
+    }
+
+    static let recordShortcut = "capture.record"
+
+    /// The keys that start and end a recording right now, as they are written.
+    var recordKeys: String? {
+        context.host.shortcuts.label(Self.recordShortcut)
     }
 
     /// Brings up the list of all shortcuts.
@@ -167,11 +217,11 @@ public final class CaptureModel {
             case .everything:
                 frozen.forEach { keep($0.shot) }
             case .pick, .text:
-                await take(world.stage(frozen, .pick, await world.shooter.windows(), mode == .text))
+                await take(world.stage(frozen, .pick, await world.shooter.windows(), mode == .text ? .read : .edit))
             case .screen:
-                await take(world.stage(frozen, .display(world.displayUnderPointer()), [], false))
+                await take(world.stage(frozen, .display(world.displayUnderPointer()), [], .edit))
             case .display(let id):
-                await take(world.stage(frozen, .display(id), [], false))
+                await take(world.stage(frozen, .display(id), [], .edit))
             }
         }
     }
@@ -191,7 +241,8 @@ public final class CaptureModel {
     /// Does what the user decided on the stage or in the editor.
     private func take(_ outcome: Stage.Outcome?) async {
         switch outcome {
-        case nil:
+        // A frame alone is asked for by a recording, which takes it from the stage itself.
+        case nil, .area:
             break
         case .copy(let shot):
             guard let data = Export.png(shot.image, scale: shot.scale) else { return }
@@ -232,6 +283,126 @@ public final class CaptureModel {
         world.copyText(lines.joined(separator: "\n"))
         context.host.flash()
         announce(Headline(title: lines.count == 1 ? "1 line copied." : "\(lines.count) lines copied.", detail: lines[0]))
+    }
+
+    // MARK: Recording
+
+    var isRecording: Bool { recordingSince != nil }
+
+    func toggleRecording() {
+        if isRecording { stopRecording() } else { record(.screen) }
+    }
+
+    func setRecordsSound(_ isOn: Bool) {
+        settings.recordsSound = isOn
+        try? preferences.save(settings)
+    }
+
+    /// Starts a recording. The panel gets out of the way first; for an area the user draws the
+    /// frame on the frozen displays, and the recording begins once it is accepted.
+    func record(_ reel: Reel) {
+        guard !isBusy, !isRecording else { return }
+        guard world.shooter.isAllowed else {
+            world.shooter.askForAccess()
+            return show(Headline(title: "Recording needs Screen Recording.", detail: "Allow Forcequitter under Privacy & Security, then start it again.", isAlert: true))
+        }
+        context.host.dismiss()
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            let targets: [Target]
+            switch reel {
+            case .screen: targets = [.display(world.displayUnderPointer())]
+            case .display(let id): targets = [.display(id)]
+            case .everything: targets = world.displays().map { .display($0.id) }
+            case .area:
+                let frozen = await freeze()
+                guard !frozen.isEmpty else {
+                    return announce(Headline(title: "macOS did not hand over the picture.", detail: "Check Screen Recording under Privacy & Security.", isAlert: true))
+                }
+                guard case .area(let frame, let display)? = await world.stage(frozen, .pick, await world.shooter.windows(), .frame) else { return }
+                targets = [.area(frame, on: display)]
+            }
+            var started: [(tape: any Tape, url: URL)] = [], reason = "Check Screen Recording under Privacy & Security."
+            let moment = world.now(), onEnd = whenItEndsByItself
+            for target in targets {
+                // What the Mac plays goes into the first file: the same sound twice helps nobody.
+                let take = Take(target, hasSound: settings.recordsSound && started.isEmpty)
+                do {
+                    let url = try Export.movie(in: world.folder, at: moment, besides: started.map(\.url))
+                    started.append((try await world.recorder.start(take, to: url, onEnd: onEnd), url))
+                } catch {
+                    reason = error.localizedDescription
+                }
+            }
+            // A display that did not start does not keep the others from being recorded.
+            guard !started.isEmpty else { return announce(Headline(title: "The recording did not start.", detail: reason, isAlert: true)) }
+            began(started)
+        }
+    }
+
+    /// A display that is unplugged, or the user ending it from the menu bar of macOS: the file
+    /// is finished like after any other stop.
+    private var whenItEndsByItself: @Sendable () -> Void {
+        { [weak self] in Task { @MainActor in self?.stopRecording() } }
+    }
+
+    func began(_ started: [(tape: any Tape, url: URL)]) {
+        tapes = started
+        recordingSince = world.now()
+        tick()
+        // Switching the module off ends the recording and still finishes its file.
+        reelHold = context.hold(started.count == 1 ? "Records the screen" : "Records \(started.count) displays") { [weak self] in self?.stopRecording() }
+        // Shown in the menu bar, so it counts on while the panel is closed.
+        reelClock = context.sample(every: 1, "Counts the seconds of the recording", always: true) { [weak self] in self?.tick() }
+        context.host.flash()
+    }
+
+    private func tick() {
+        guard let recordingSince else { return }
+        elapsed = world.now().timeIntervalSince(recordingSince)
+    }
+
+    /// Ends the recording and finishes its files.
+    func stopRecording() {
+        guard isRecording else { return }
+        let tapes = self.tapes, hold = reelHold, reveal = world.reveal
+        (self.tapes, recordingSince, reelHold) = ([], nil, nil)
+        reelClock?.release()
+        reelClock = nil
+        hold?.release()
+        Task {
+            var kept: [(url: URL, seconds: TimeInterval)] = []
+            for (tape, url) in tapes {
+                if let seconds = await tape.stop() { kept.append((url, seconds)) }
+            }
+            look()
+            guard let first = kept.first else {
+                return announce(Headline(title: "Nothing was recorded.", detail: "macOS handed over no picture.", isAlert: true))
+            }
+            announce(Headline(title: kept.count == 1 ? "Recording saved." : "\(kept.count) recordings saved.", detail: "\(Movie.clock(first.seconds)) · \(first.url.lastPathComponent)",
+                              offer: .init("Show") { reveal(first.url) }))
+            context.host.acknowledge()
+        }
+    }
+
+    func play(_ movie: URL) {
+        guard FileManager.default.fileExists(atPath: movie.path) else { return missing() }
+        world.play(movie)
+    }
+
+    func reveal(_ movie: URL) {
+        world.reveal(movie)
+    }
+
+    func trash(_ movie: URL) {
+        guard world.trash(movie) else { return missing() }
+        look()
+    }
+
+    private func missing() {
+        show(Headline(title: "That recording is gone.", detail: "The file was moved or deleted.", isAlert: true))
+        look()
     }
 
     // MARK: Recent captures
@@ -291,10 +462,11 @@ public final class CaptureModel {
     private func look() {
         let folder = world.folder
         Task { [weak self] in
-            let items = await background {
-                Export.recent(in: folder, limit: 8).map { Loaded(url: $0, preview: Export.thumbnail(of: $0, side: 120)) }
+            let (items, movies) = await background {
+                (Export.recent(in: folder, limit: 8).map { Loaded(url: $0, preview: Export.thumbnail(of: $0, side: 120)) }, Export.recordings(in: folder, limit: 8))
             }
             self?.recent = items.map { CaptureItem(url: $0.url, preview: $0.preview) }
+            if self?.movies != movies { self?.movies = movies }
         }
     }
 

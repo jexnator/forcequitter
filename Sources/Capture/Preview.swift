@@ -52,7 +52,16 @@ public enum CapturePreview {
         for minute in [50, 41, 12] {
             _ = try? Export.save(image, scale: 2, to: folder, at: Date(timeIntervalSince1970: 1_797_775_200 + Double(minute * 60 + 12)))
         }
+        // Two recordings, as far as the list is concerned: names with nothing in them.
+        for minute in [47, 9] {
+            if let movie = try? Export.movie(in: folder, at: Date(timeIntervalSince1970: 1_797_775_200 + Double(minute * 60 + 30))) { try? Data().write(to: movie) }
+        }
         return folder
+    }
+
+    /// A recording that records nothing.
+    private struct NoTape: Tape {
+        func stop() async -> TimeInterval? { nil }
     }
 
     private static func scene(_ name: String, folder: URL?, displays: [DisplayChoice] = [DisplayChoice(id: 1, name: "Built-in Retina Display")],
@@ -63,6 +72,13 @@ public enum CapturePreview {
             world.folder = folder ?? FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-none")
             world.displays = { displays }
             world.pin = { _, _ in {} }
+            // The clock stands at the start for the first look and forty-two seconds later from then on.
+            final class Clock { var looks = 0 }
+            let clock = Clock()
+            world.now = {
+                clock.looks += 1
+                return Date(timeIntervalSince1970: 1_797_775_200 + (clock.looks > 1 ? 42 : 0))
+            }
             let model = CaptureModel(context: context, world: world)
             setup(model)
             return model
@@ -72,6 +88,11 @@ public enum CapturePreview {
     public static let scenes: [Scene] = [
         scene("capture", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "MERIDIAN 34W")]),
         scene("capture-empty", folder: nil),
+        scene("capture-video", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "MERIDIAN 34W")]) { $0.area = .video },
+        scene("capture-recording", folder: folder()) { model in
+            model.area = .video
+            model.began([(NoTape(), URL(fileURLWithPath: "/dev/null"))])
+        },
     ]
 
     /// The editor with a few things drawn and one of them selected, as a view to render.

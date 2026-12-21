@@ -22,6 +22,16 @@ enum Stage {
         case display(CGDirectDisplayID)
     }
 
+    /// What the stage is opened for.
+    enum Use: Equatable, Sendable {
+        /// The chosen part becomes a canvas to draw on.
+        case edit
+        /// The choice is the answer, the moment it is drawn: it comes back to be read.
+        case read
+        /// Where the frame stands is the answer, once it is put right and accepted: for a recording.
+        case frame
+    }
+
     /// What the user decided to do with what they captured.
     enum Outcome: @unchecked Sendable {
         case copy(Shot)
@@ -29,6 +39,8 @@ enum Stage {
         case pin(Shot)
         /// Read the text in it; the picture comes without anything drawn on it.
         case read(Shot)
+        /// The frame itself, in the global coordinates of the displays.
+        case area(CGRect, on: CGDirectDisplayID)
     }
 
     private static var session: Session?
@@ -36,12 +48,10 @@ enum Stage {
     static var isOpen: Bool { session != nil }
 
     /// Nil if the user backed out.
-    /// - Parameter isQuick: The choice is the answer: what was chosen comes back to be read,
-    ///   with nothing to draw on it.
-    static func run(_ frozen: [Frozen], start: Start, windows: [WindowInfo], isQuick: Bool = false) async -> Outcome? {
+    static func run(_ frozen: [Frozen], start: Start, windows: [WindowInfo], use: Use = .edit) async -> Outcome? {
         session?.finish(nil)
         return await withCheckedContinuation { continuation in
-            session = Session(frozen, start: start, windows: windows, isQuick: isQuick) { outcome in
+            session = Session(frozen, start: start, windows: windows, use: use) { outcome in
                 session = nil
                 continuation.resume(returning: outcome)
             }
@@ -96,14 +106,14 @@ private final class Session {
     private var bar: (origin: CGPoint, opensUpward: Bool)?
     private var canvas: (model: CanvasModel, view: CanvasView)?
     private let onDone: @MainActor (Stage.Outcome?) -> Void
-    private let isQuick: Bool
+    private let use: Stage.Use
     /// Escape, taken from every app for as long as the stage is up. The stage covers every
     /// display, so the way out must work whoever has the keyboard at that moment.
     private lazy var escape = Hotkey { [weak self] in self?.backOut() }
 
-    init(_ frozen: [Frozen], start: Stage.Start, windows: [WindowInfo], isQuick: Bool, onDone: @escaping @MainActor (Stage.Outcome?) -> Void) {
+    init(_ frozen: [Frozen], start: Stage.Start, windows: [WindowInfo], use: Stage.Use, onDone: @escaping @MainActor (Stage.Outcome?) -> Void) {
         self.onDone = onDone
-        self.isQuick = isQuick
+        self.use = use
         for screen in NSScreen.screens {
             guard let shot = frozen.first(where: { $0.display == screen.displayID })?.shot else { continue }
             let panel = StagePanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -115,7 +125,7 @@ private final class Session {
             panel.isReleasedWhenClosed = false
             panel.animationBehavior = .none
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            let view = StageView(shot: shot, display: screen.displayID, windows: windows, isDirect: isQuick) { [weak self] view, hole in
+            let view = StageView(shot: shot, display: screen.displayID, windows: windows, isDirect: use == .read) { [weak self] view, hole in
                 // No part chosen means: a right click, which is another way out.
                 if let hole { self?.edit(hole, on: view) } else { self?.finish(nil) }
             }
@@ -146,7 +156,12 @@ private final class Session {
     /// The part that was chosen becomes the canvas, and the tools appear next to it.
     private func edit(_ hole: CGRect, on view: StageView) {
         guard canvas == nil, let piece = view.piece(in: hole) else { return }
-        if isQuick { return finish(.read(piece)) }
+        switch use {
+        case .read: return finish(.read(piece))
+        // The view covers its display, and both count from the top left corner.
+        case .frame: return finish(.area(hole.offsetBy(dx: CGDisplayBounds(view.display).minX, dy: CGDisplayBounds(view.display).minY), on: view.display))
+        case .edit: break
+        }
         guard let model = CanvasModel(shot: piece) else { return }
         let canvasView = CanvasView(model: model)
         canvasView.frame = hole

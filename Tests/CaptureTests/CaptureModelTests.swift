@@ -36,15 +36,62 @@ private final class Studio: Shooting, @unchecked Sendable {
     }
 }
 
+/// A recorder that exists only here: it writes down what it was asked to record.
+private final class Deck: Recording, @unchecked Sendable {
+    private let lock = NSLock()
+    private var started: [(take: Take, url: URL)] = []
+    private var ends: [@Sendable () -> Void] = []
+    private var stopped = 0
+    /// Why it does not start, if it does not.
+    var refusal: String?
+    /// How long its recordings are; nil for one that got no picture.
+    var seconds: TimeInterval? = 42
+
+    var takes: [Take] { lock.withLock { started.map(\.take) } }
+    var urls: [URL] { lock.withLock { started.map(\.url) } }
+    var stops: Int { lock.withLock { stopped } }
+
+    /// The display is unplugged, or the user ends the recording from the menu bar of macOS.
+    func endByItself() { lock.withLock { ends }.forEach { $0() } }
+
+    func start(_ take: Take, to url: URL, onEnd: @escaping @Sendable () -> Void) async throws -> any Tape {
+        if let refusal { throw RecordingFailure(refusal) }
+        lock.withLock {
+            started.append((take, url))
+            ends.append(onEnd)
+        }
+        return Reel(deck: self, url: url)
+    }
+
+    struct Reel: Tape {
+        let deck: Deck
+        let url: URL
+
+        func stop() async -> TimeInterval? {
+            deck.lock.withLock { deck.stopped += 1 }
+            guard let seconds = deck.seconds else { return nil }
+            try? Data("movie".utf8).write(to: url)
+            return seconds
+        }
+    }
+}
+
 /// Everything else Capture would touch, written down instead of done.
 @MainActor
 private final class Bench {
     let studio = Studio()
+    let deck = Deck()
+    let pulse = Pulse()
+    var clock = Date(timeIntervalSince1970: 1_797_768_612)
+    var played: [URL] = []
+    var uses: [Stage.Use] = []
     let folder = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
     var displays = [DisplayChoice(id: 1, name: "Built-in"), DisplayChoice(id: 2, name: "Wide")]
     /// What the user does on the stage, given what they captured.
     var decision: (Shot) -> Stage.Outcome? = { .save($0) }
     var stages: [(frozen: [CGDirectDisplayID], start: Stage.Start, windows: [CGWindowID], isQuick: Bool)] = []
+    /// The frame the user draws for a recording; nil if they back out.
+    var frame: CGRect? = CGRect(x: 100, y: 200, width: 640, height: 360)
     var lines = ["First line", "Second line"]
     var images: [Data] = []
     var texts: [String] = []
@@ -58,12 +105,16 @@ private final class Bench {
     var world: CaptureModel.World {
         var world = CaptureModel.World(shooter: studio)
         world.folder = folder
-        world.now = { Date(timeIntervalSince1970: 1_797_768_612) }
+        world.now = { self.clock }
+        world.recorder = deck
+        world.play = { self.played.append($0) }
         world.displays = { self.displays }
         world.displayUnderPointer = { 2 }
-        world.stage = { frozen, start, windows, isQuick in
+        world.stage = { frozen, start, windows, use in
             self.order.append("stage")
-            self.stages.append((frozen.map(\.display).sorted(), start, windows.map(\.id), isQuick))
+            self.stages.append((frozen.map(\.display).sorted(), start, windows.map(\.id), use == .read))
+            self.uses.append(use)
+            if use == .frame { return self.frame.map { .area($0, on: 2) } }
             return frozen.first.flatMap { self.decision($0.shot) }
         }
         world.edit = { url in
@@ -91,7 +142,7 @@ struct CaptureModelTests {
         let host = ModuleHost(root: .off)
         host.onDismiss = { bench.order.append("dismiss") }
         host.onFlash = { bench.order.append("flash") }
-        let context = ModuleContext(host: host, directory: bench.folder, pulse: Pulse())
+        let context = ModuleContext(host: host, directory: bench.folder, pulse: bench.pulse)
         return (CaptureModel(context: context, world: bench.world), context)
     }
 
@@ -241,7 +292,7 @@ struct CaptureModelTests {
         #expect(model.keys(for: .pick) == nil, "nothing is taken before the module starts")
         model.start()
         let book = context.host.shortcuts
-        #expect(book.entries.map(\.id) == ["capture.pick", "capture.screen", "capture.text"])
+        #expect(book.entries.map(\.id) == ["capture.pick", "capture.screen", "capture.text", "capture.record"])
         #expect(model.keys(for: .pick) == "⇧⌘A" && model.keys(for: .screen) == "⌃⇧⌘A" && model.keys(for: .text) == "⌥⇧⌘A" && model.keys(for: .everything) == nil)
         #expect(model.headline.detail == "⇧⌘A starts a capture from any app.")
         // The user's own keys show up where the default ones did.
@@ -254,12 +305,13 @@ struct CaptureModelTests {
 
     @Test func thePaletteNamesEveryDisplayWhenThereIsMoreThanOne() async throws {
         let bench = Bench(), (model, _) = model(bench)
-        #expect(model.commands(matching: "").map(\.id) == ["capture.pick", "capture.screen", "capture.screen.5", "capture.text", "capture.display.1", "capture.display.2", "capture.everything"])
+        #expect(model.commands(matching: "").map(\.id) == ["capture.pick", "capture.screen", "capture.screen.5", "capture.text", "capture.display.1", "capture.display.2", "capture.everything",
+                                                           "capture.record", "capture.record.area", "capture.record.1", "capture.record.2", "capture.record.everything"])
         try #require(model.commands(matching: "").first { $0.title == "Capture Wide" }).run()
         await settle { bench.stages.count == 1 }
         #expect(bench.stages[0].start == .display(2))
         bench.displays = [DisplayChoice(id: 1, name: "Built-in")]
-        #expect(model.commands(matching: "").map(\.id) == ["capture.pick", "capture.screen", "capture.screen.5", "capture.text"] && !model.isSearchable)
+        #expect(model.commands(matching: "").map(\.id) == ["capture.pick", "capture.screen", "capture.screen.5", "capture.text", "capture.record", "capture.record.area"] && !model.isSearchable)
         model.attention(true)
         #expect(model.displays.count == 1)
         try? FileManager.default.removeItem(at: bench.folder)
@@ -661,5 +713,146 @@ struct CanvasModelTests {
         // Set on a background, the saved picture grows by the room around it.
         model.isDressed = true
         #expect(try #require(model.rendered()).width == 5120 + 224)
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct RecordingTests {
+    private func model(_ bench: Bench) -> (CaptureModel, ModuleContext) {
+        let host = ModuleHost(root: .off)
+        host.onDismiss = { bench.order.append("dismiss") }
+        host.onFlash = { bench.order.append("flash") }
+        let context = ModuleContext(host: host, directory: bench.folder, pulse: bench.pulse)
+        return (CaptureModel(context: context, world: bench.world), context)
+    }
+
+    private func settle(_ condition: () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+
+    @Test func oneKeyStartsARecordingOfTheDisplayAtThePointerAndEndsIt() async throws {
+        let bench = Bench(), (model, context) = model(bench)
+        model.start()
+        let entry = try #require(context.host.shortcuts.entries.last)
+        #expect(entry.title == "Record this display, or end the recording" && entry.shortcut?.label == "⌃⌥⇧⌘A" && model.recordKeys == "⌃⌥⇧⌘A")
+        model.scope = "video"
+        #expect(model.scopes.map(\.title) == ["Picture", "Video"] && model.headline.title == "What should be in the movie?")
+
+        model.toggleRecording()
+        await settle { model.isRecording }
+        // The panel went away first, and the display under the pointer is recorded without sound.
+        #expect(bench.order.first == "dismiss" && bench.deck.takes == [Take(.display(2))])
+        #expect(bench.deck.urls.map(\.lastPathComponent) == ["Recording 2026-12-20 at \(Self.hour).10.12.mp4"])
+        #expect(context.notes == ["Records the screen", "Counts the seconds of the recording"])
+        #expect(model.headline == Headline(title: "Recording.", detail: "0:00 so far. ⌃⌥⇧⌘A ends it from any app.", isAlert: true, offer: .init("Stop") {}))
+        // The seconds are counted for the menu bar, where a recording shows for as long as it runs.
+        bench.clock.addTimeInterval(75)
+        bench.pulse.beat()
+        #expect(model.states.map(\.title) == ["Recording 1:15"] && model.indicators == [Indicator(id: "capture.recording", text: "1:15", gauge: .ring(1), isAlert: true)])
+        #expect(model.commands(matching: "").first?.title == "End the recording")
+        // A second recording does not start on top of the first.
+        model.record(.everything)
+        #expect(bench.deck.takes.count == 1)
+
+        model.toggleRecording()
+        #expect(!model.isRecording && context.notes.isEmpty && model.indicators.isEmpty && model.states.isEmpty)
+        await settle { model.headline.title == "Recording saved." }
+        #expect(model.headline.detail == "0:42 · Recording 2026-12-20 at \(Self.hour).10.12.mp4" && bench.deck.stops == 1)
+        model.headline.offer?.run()
+        #expect(bench.revealed.map(\.lastPathComponent) == bench.deck.urls.map(\.lastPathComponent))
+        // It is in the list, where it can be played and thrown away.
+        await settle { model.movies.count == 1 }
+        model.play(model.movies[0])
+        #expect(bench.played.count == 1)
+        model.trash(model.movies[0])
+        await settle { model.movies.isEmpty }
+        model.play(bench.deck.urls[0])
+        #expect(bench.played.count == 1 && model.headline == Headline(title: "That recording is gone.", detail: "The file was moved or deleted.", isAlert: true))
+    }
+
+    /// The hour of the test's moment where the tests run: file names carry local time.
+    private static let hour: String = {
+        let format = DateFormatter()
+        format.dateFormat = "HH"
+        return format.string(from: Date(timeIntervalSince1970: 1_797_768_612))
+    }()
+
+    @Test func everyDisplayGetsAFileOfItsOwnAndTheSoundGoesIntoTheFirst() async throws {
+        let bench = Bench(), (model, context) = model(bench)
+        model.start()
+        #expect(!model.settings.recordsSound, "what the Mac plays is recorded only when asked for")
+        model.setRecordsSound(true)
+        #expect(self.model(bench).0.settings.recordsSound, "and that is remembered")
+        try #require(model.commands(matching: "").first { $0.title == "Record all displays" }).run()
+        await settle { model.isRecording }
+        #expect(bench.deck.takes == [Take(.display(1), hasSound: true), Take(.display(2))])
+        #expect(Set(bench.deck.urls.map(\.lastPathComponent)).count == 2 && bench.deck.urls[1].lastPathComponent.hasSuffix(" 2.mp4"))
+        #expect(context.notes.first == "Records 2 displays")
+        model.stopRecording()
+        await settle { model.headline.title == "2 recordings saved." }
+        #expect(bench.deck.stops == 2)
+        // One display by its name.
+        try #require(model.commands(matching: "").first { $0.title == "Record Built-in" }).run()
+        await settle { model.isRecording }
+        #expect(bench.deck.takes.last == Take(.display(1), hasSound: true))
+    }
+
+    @Test func anAreaIsDrawnAndPutRightBeforeItIsRecorded() async throws {
+        let bench = Bench(), (model, _) = model(bench)
+        model.start()
+        model.record(.area)
+        await settle { model.isRecording }
+        // Every display was frozen for the choice, and the stage was asked for a frame, not a picture.
+        #expect(bench.uses == [.frame] && bench.stages[0].frozen == [1, 2] && bench.stages[0].start == .pick)
+        #expect(bench.deck.takes == [Take(.area(CGRect(x: 100, y: 200, width: 640, height: 360), on: 2))])
+        model.stopRecording()
+        await settle { !model.isBusy && model.headline.title == "Recording saved." }
+        // Backing out of the stage records nothing.
+        bench.frame = nil
+        model.record(.area)
+        await settle { bench.uses.count == 2 && !model.isBusy }
+        #expect(!model.isRecording && bench.deck.takes.count == 1)
+    }
+
+    @Test func aRecordingThatDoesNotStartOrEndsByItselfIsSaid() async throws {
+        let bench = Bench(), (model, context) = model(bench)
+        model.start()
+        bench.deck.refusal = "That display is no longer connected."
+        model.record(.screen)
+        await settle { model.headline.isAlert }
+        #expect(model.headline == Headline(title: "The recording did not start.", detail: "That display is no longer connected.", isAlert: true) && !model.isRecording)
+        // Without the permission nothing is even tried, and macOS is asked.
+        bench.deck.refusal = nil
+        bench.studio.allowed = false
+        model.record(.screen)
+        #expect(bench.studio.requests == 1 && model.headline.title == "Recording needs Screen Recording." && bench.deck.takes.isEmpty)
+        bench.studio.allowed = true
+
+        // The display is unplugged in the middle of it: the file is finished all the same.
+        model.record(.screen)
+        await settle { model.isRecording }
+        bench.deck.endByItself()
+        await settle { model.headline.title == "Recording saved." }
+        #expect(!model.isRecording && bench.deck.stops == 1 && context.notes.isEmpty)
+        // A recording that never got a picture leaves nothing, and says so.
+        bench.deck.seconds = nil
+        model.record(.screen)
+        await settle { model.isRecording }
+        model.stopRecording()
+        await settle { model.headline.title == "Nothing was recorded." }
+        #expect(model.headline == Headline(title: "Nothing was recorded.", detail: "macOS handed over no picture.", isAlert: true))
+    }
+
+    @Test func switchingTheModuleOffEndsTheRecordingAndFinishesItsFile() async throws {
+        let bench = Bench(), (model, context) = model(bench)
+        model.start()
+        model.record(.screen)
+        await settle { model.isRecording }
+        context.revoke()
+        #expect(!model.isRecording && context.isClear)
+        await settle { bench.deck.stops == 1 }
+        #expect(FileManager.default.fileExists(atPath: bench.deck.urls[0].path))
     }
 }
