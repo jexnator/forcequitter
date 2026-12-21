@@ -295,7 +295,7 @@ public final class RadarModel {
         let needle = search.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return devices }
         return devices.filter { device in
-            [device.title, device.name ?? "", device.kind.title, device.ip, device.mac, device.vendor ?? "", device.announcement ?? ""]
+            ([device.title, device.name ?? "", device.kind.title, device.ip, device.mac, device.vendor ?? "", device.announcement ?? "", device.model ?? ""] + device.offers)
                 .contains { $0.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }
     }

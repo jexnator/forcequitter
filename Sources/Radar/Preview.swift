@@ -16,13 +16,17 @@ public enum RadarPreview {
     /// Addresses from the ranges set aside for documentation, and makers that do not exist.
     static let devices = [
         Device(mac: "02:00:5e:10:00:01", ip: "192.0.2.1", vendor: "Northwind Networks", kind: .router, interface: "en0", latency: 0.0018),
-        Device(mac: "02:00:5e:10:00:14", ip: "192.0.2.20", name: "jexnators-MacBook-Pro", kind: .thisMac, interface: "en0", latency: 0),
-        Device(mac: "02:00:5e:10:00:17", ip: "192.0.2.23", name: "living-room", announcement: "Linux UPnP/1.0 Sonos/80.1", kind: .speaker, interface: "en0", latency: 0.0042),
-        Device(mac: "02:00:5e:10:00:1f", ip: "192.0.2.31", name: "office-printer", vendor: "Contoso Imaging", kind: .printer, interface: "en0", latency: 0.0127),
+        Device(mac: "02:00:5e:10:00:14", ip: "192.0.2.20", name: "jexnators-MacBook-Pro", kind: .thisMac, interface: "en0", latency: 0, model: "Mac15,6", offers: ["AirPlay"]),
+        Device(mac: "02:00:5e:10:00:17", ip: "192.0.2.23", name: "living-room", announcement: "Linux UPnP/1.0 Sonos/80.1", kind: .speaker, interface: "en0", latency: 0.0042,
+               offers: ["AirPlay", "Spotify Connect"]),
+        Device(mac: "02:00:5e:10:00:1f", ip: "192.0.2.31", name: "office-printer", vendor: "Contoso Imaging", kind: .printer, interface: "en0", latency: 0.0127,
+               model: "Contoso Laser 400", offers: ["Printing", "Scanning"]),
         Device(mac: "02:00:5e:10:00:28", ip: "192.0.2.40", kind: .hidden, interface: "en0"),
         Device(mac: "02:00:5e:10:00:29", ip: "192.0.2.41", name: "annas-watch", kind: .watch, interface: "en0"),
-        Device(mac: "02:00:5e:10:00:2c", ip: "192.0.2.44", name: "attic-nas", vendor: "Fabrikam Storage", kind: .storage, interface: "en0", latency: 0.0006),
-        Device(mac: "02:00:5e:10:00:33", ip: "192.0.2.51", name: "den-tv", vendor: "Adatum Displays", kind: .tv, interface: "en0", latency: 0.0061),
+        Device(mac: "02:00:5e:10:00:2c", ip: "192.0.2.44", name: "attic-nas", vendor: "Fabrikam Storage", kind: .storage, interface: "en0", latency: 0.0006,
+               offers: ["File sharing", "Time Machine"]),
+        Device(mac: "02:00:5e:10:00:33", ip: "192.0.2.51", name: "den-tv", vendor: "Adatum Displays", kind: .tv, interface: "en0", latency: 0.0061, model: "Adatum Vision 55",
+               offers: ["AirPlay", "Google Cast"]),
         Device(mac: "02:00:5e:10:00:36", ip: "192.0.2.54", name: "hallway-lamp", kind: .home, interface: "en0", latency: 0.0715),
         Device(mac: "02:00:5e:10:00:39", ip: "192.0.2.57", vendor: "Tailspin Devices", kind: .unknown, isNew: true, interface: "en0", latency: 0.038),
     ]

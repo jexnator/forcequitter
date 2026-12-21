@@ -17,11 +17,9 @@ extension RadarModel: ForcequitterModule {
         if let notice { return notice }
         if area == .speed { return speedHeadline }
         if let device = selection {
-            // What is picked takes the headline: what it is, how quick, and how long it is known.
-            let facts = [device.title == device.kind.title ? nil : device.kind.title,
-                         device.kind == .thisMac ? nil : device.latency.map { "answers in \(Latency.text($0))" } ?? "keeps silent",
-                         device.isBarred ? (isFenced ? "shut out" : "shut out once root access is on") : nil].compactMap { $0 }
-            return Headline(title: renaming == device.id ? "What do you call it?" : device.title, detail: renaming == device.id ? "↩ keeps the name, Esc leaves it." : facts.joined(separator: " · "))
+            // What is picked takes the headline.
+            return Headline(title: renaming == device.id ? "What do you call it?" : device.title,
+                            detail: renaming == device.id ? "↩ keeps the name, Esc leaves it." : Self.facts(about: device, isFenced: isFenced))
         }
         if isLooking, look == nil { return Headline(title: "Looking around.", detail: "Takes two or three seconds.") }
         switch look {
@@ -40,6 +38,17 @@ extension RadarModel: ForcequitterModule {
             return Headline(title: devices.count == 1 ? "1 device on this network." : "\(devices.count) devices on this network.",
                             detail: fresh == 0 ? "None of them is new." : fresh == 1 ? "1 was not here the last time." : "\(fresh) were not here the last time.")
         }
+    }
+
+    /// What there is to say about a device in two lines: what it is, how quick, and whether it
+    /// is shut out; under that what it announces, unless the first line needs the room of both.
+    static func facts(about device: Device, isFenced: Bool) -> String {
+        let waits = device.isBarred && !isFenced
+        let facts = [device.title == device.kind.title ? nil : device.kind.title,
+                     device.kind == .thisMac ? nil : device.latency.map { "answers in \(Latency.text($0))" } ?? "keeps silent",
+                     device.isBarred ? (waits ? "shut out once root access is on" : "shut out") : nil].compactMap { $0 }.joined(separator: " · ")
+        let announces = device.offers.isEmpty || waits ? nil : "Announces " + device.offers.prefix(3).joined(separator: ", ")
+        return [facts, announces].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     private var speedHeadline: Headline {

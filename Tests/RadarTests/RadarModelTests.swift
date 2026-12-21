@@ -186,7 +186,7 @@ struct RadarModelTests {
         // The whole list goes along as a table: a line for each device that is listed, a headline first.
         model.copyList()
         let table = try #require(bench.clipboard.last).split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false) }
-        #expect(table.count == 5 && table[0] == ["Name", "Kind", "Address", "Hardware address", "Maker", "Answers in"] && table.allSatisfy { $0.count == 6 })
+        #expect(table.count == 5 && table[0] == ["Name", "Kind", "Address", "Hardware address", "Maker", "Model", "Announces", "Answers in"] && table.allSatisfy { $0.count == 8 })
         #expect(table.dropFirst().map { String($0[2]) } == model.devices.map(\.ip) && model.headline == Headline(title: "List copied.", detail: "4 devices, as a table to paste."))
         model.query = "kitchen"
         model.copyList()
@@ -201,13 +201,31 @@ struct RadarModelTests {
         let bench = Bench(), (model, _) = model(bench)
         var speaker = Bench.speaker
         speaker.latency = 0.0042
+        speaker.model = "Sonos One SL"
+        speaker.offers = ["AirPlay", "Sonos"]
         bench.set(.devices([Bench.router, Bench.mac, speaker, Bench.guest]))
         model.scan()
         await settle { model.total == 4 }
 
         // What is picked takes the headline. Picking it again lets go of it.
         model.select(speaker.id)
-        #expect(model.selection?.ip == "10.0.0.56" && model.headline == Headline(title: "kitchen", detail: "Speaker · answers in 4.2 ms"))
+        #expect(model.selection?.ip == "10.0.0.56" && model.headline == Headline(title: "kitchen", detail: "Speaker · answers in 4.2 ms\nAnnounces AirPlay, Sonos"))
+        // What it announces and the model it says it is can be searched for like its name.
+        for (query, hits) in [("airplay", ["10.0.0.56"]), ("one sl", ["10.0.0.56"]), ("printing", [])] {
+            model.query = query
+            #expect(model.devices.map(\.ip) == hits, "\(query)")
+        }
+        model.query = ""
+        // Shut out, it says so on the first line. While that waits for root access, the line is
+        // long and stands alone. No more than three things are listed.
+        var barred = speaker
+        barred.isBarred = true
+        barred.offers = ["AirPlay", "Sonos", "Spotify Connect", "HomeKit"]
+        #expect(RadarModel.facts(about: barred, isFenced: true) == "Speaker · answers in 4.2 ms · shut out\nAnnounces AirPlay, Sonos, Spotify Connect")
+        #expect(RadarModel.facts(about: barred, isFenced: false) == "Speaker · answers in 4.2 ms · shut out once root access is on")
+        var own = Bench.mac
+        own.offers = ["AirPlay"]
+        #expect(RadarModel.facts(about: own, isFenced: false) == "This Mac\nAnnounces AirPlay" && RadarModel.facts(about: Bench.guest, isFenced: false) == "keeps silent")
         model.select(Bench.guest.id)
         #expect(model.headline == Headline(title: "Private address, likely a phone", detail: "keeps silent"))
         model.select(Bench.guest.id)

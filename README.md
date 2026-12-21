@@ -152,6 +152,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 - DDC over the display's own channel, the SMC for sensors and fans, each behind a protocol with a fallback
 - ScreenCaptureKit and AVFoundation for captures and recordings, Vision for text
 - The accessibility interface to move windows, Core Audio and Core Media I/O for devices
+- The neighbour table and Bonjour (`dnssd`) for who is on the network and what each device announces
 - `pf` anchors for the network fence and for sealing off, hooked in and taken out without touching other rules
 - `SMAppService` for launch at login and the privileged helper, XPC with code signing requirements between the two
 
@@ -327,7 +328,7 @@ Every display freezes, you drag a frame or click a window, put the frame right a
 
 ### The Network Around You
 
-Radar shows the devices on your network by how fast they answer, says what each most likely is and which ones are new. A device can be asked, looked at closer, named, and shut out of this Mac, and the list copied as a table. The speed test measures both ways, the delay while the line is busy, and says what holds it back. Lockdown locks, mutes and clears in one move, and seals the Mac off from every network if asked.
+Radar shows the devices on your network by how fast they answer, says what each most likely is and which ones are new. It listens to what they announce over Bonjour: the name their owner gave them, their model, and what they offer. A device can be asked, looked at closer, named, and shut out of this Mac, and the list copied as a table. The speed test measures both ways, the delay while the line is busy, and says what holds it back. Lockdown locks, mutes and clears in one move, and seals the Mac off from every network if asked.
 
 <div align="center">
   <img src="doc/img/radar-picked-dark.png" alt="Devices on the network, one of them picked" width="285">

@@ -27,15 +27,16 @@ struct NeighborTests {
     """
 
     @Test func aListOfDevicesBecomesATableThatKeepsItsColumns() {
-        var named = Device(mac: "aa:bb:cc:00:00:01", ip: "10.0.0.5", name: "attic\tnas\nbox", vendor: "Northwind", kind: .unknown, latency: 0.00062)
+        var named = Device(mac: "aa:bb:cc:00:00:01", ip: "10.0.0.5", name: "attic\tnas\nbox", vendor: "Northwind", kind: .unknown, latency: 0.00062, model: "DS-9",
+                           offers: ["File sharing", "Time Machine"])
         named.label = "Attic NAS"
         let silent = Device(mac: "aa:bb:cc:00:00:02", ip: "10.0.0.6", name: "odd\tname")
         let lines = [named, silent].table.split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
-        #expect(lines.count == 3 && lines[0] == ["Name", "Kind", "Address", "Hardware address", "Maker", "Answers in"])
-        #expect(lines[1] == ["Attic NAS", named.kind.title, "10.0.0.5", "aa:bb:cc:00:00:01", "Northwind", "0.6 ms"])
+        #expect(lines.count == 3 && lines[0] == ["Name", "Kind", "Address", "Hardware address", "Maker", "Model", "Announces", "Answers in"])
+        #expect(lines[1] == ["Attic NAS", named.kind.title, "10.0.0.5", "aa:bb:cc:00:00:01", "Northwind", "DS-9", "File sharing, Time Machine", "0.6 ms"])
         // A tab inside a name does not move what follows it into the wrong column, and silence is said.
-        #expect(lines[2] == ["odd name", silent.kind.title, "10.0.0.6", "aa:bb:cc:00:00:02", "", "silent"])
-        #expect([Device]().table == "Name\tKind\tAddress\tHardware address\tMaker\tAnswers in")
+        #expect(lines[2] == ["odd name", silent.kind.title, "10.0.0.6", "aa:bb:cc:00:00:02", "", "", "", "silent"])
+        #expect([Device]().table == "Name\tKind\tAddress\tHardware address\tMaker\tModel\tAnnounces\tAnswers in")
     }
 
     @Test func theNewerAddressesOfADeviceAreReadTheSameWay() {
@@ -310,6 +311,109 @@ struct FenceTests {
     }
 }
 
+struct BonjourTests {
+    private func heard(_ type: String, _ instance: String, _ facts: [String: String] = [:], at address: String = "10.0.0.7") -> Heard {
+        Heard(address: address, type: type, instance: instance, facts: facts)
+    }
+
+    private func kind(_ offer: Offer?) -> DeviceKind {
+        DeviceKind.guess(from: offer?.clues ?? [], announced: offer?.kind, isGateway: false, isOwn: false, hasPrivateAddress: true)
+    }
+
+    @Test func whatIsHeardBecomesOneOfferPerAddress() throws {
+        let offers = Bonjour.gather([
+            heard("_airplay._tcp", "Living Room", ["model": "AppleTV6,2", "features": "0x5A7FFFF7,0x1E"]), heard("_mediaremotetv._tcp", "Living Room"),
+            heard("_raop._tcp", "AABBCCDDEEFF@Living Room", ["am": "AppleTV6,2"]),
+            // A speaker: AirPlay without pictures.
+            heard("_airplay._tcp", "Kitchen", ["features": "0x4A7FCA00,0xBC354BD0"], at: "10.0.0.8"), heard("_raop._tcp", "112233445566@Kitchen", at: "10.0.0.8"),
+            // A cast device says its name along with the offer, not as the offer's name.
+            heard("_googlecast._tcp", "Chromecast-Ultra-0123456789abcdef", ["fn": "Den TV", "md": "Chromecast Ultra"], at: "10.0.0.9"),
+        ])
+        #expect(offers.count == 3)
+        #expect(offers["10.0.0.7"] == Offer(name: "Living Room", model: "AppleTV6,2", says: ["AirPlay"], kind: .tv))
+        #expect(offers["10.0.0.8"] == Offer(name: "Kitchen", model: nil, says: ["AirPlay"], kind: .speaker))
+        #expect(offers["10.0.0.9"] == Offer(name: "Den TV", model: "Chromecast Ultra", says: ["Google Cast"], kind: .tv))
+        #expect(kind(offers["10.0.0.7"]) == .tv && kind(offers["10.0.0.8"]) == .speaker && kind(offers["10.0.0.9"]) == .tv)
+        #expect(Bonjour.gather([]).isEmpty)
+    }
+
+    @Test func aMacThatSharesAPrinterIsAMacAndGoesByItsOwnName() throws {
+        let mac = try #require(Bonjour.gather([
+            heard("_ipp._tcp", "Laser @ Annas MacBook Pro", ["ty": "Contoso Laser 400"]), heard("_smb._tcp", "Annas MacBook Pro"), heard("_rfb._tcp", "Annas MacBook Pro"),
+            heard("_ssh._tcp", "Annas MacBook Pro"), heard("_airplay._tcp", "Annas MacBook Pro", ["model": "Mac15,6", "features": "0x4A7FDFD5,0xBC155FDE"]),
+            heard("_companion-link._tcp", "Annas MacBook Pro"),
+        ])["10.0.0.7"])
+        // What it offers is listed in one order whatever came in first, and nothing twice.
+        #expect(mac.name == "Annas MacBook Pro" && mac.model == "Mac15,6" && mac.says == ["AirPlay", "Screen sharing", "File sharing", "Remote login", "Printing"])
+        // Taken by its services alone it would be a printer; what it says it is counts for more.
+        #expect(mac.kind == .printer && kind(mac) == .laptop)
+        // The models Apple gives its computers, as they are announced.
+        for (model, expected) in [("iMac21,1", DeviceKind.computer), ("Mac14,2", .computer), ("Macmini9,1", .computer), ("AudioAccessory5,1", .speaker), ("AppleTV11,1", .tv),
+                                  ("iPad13,1", .phone), ("RealityDevice14,1", .hidden)] {
+            #expect(kind(Offer(model: model)) == expected, "\(model)")
+        }
+    }
+
+    @Test func somebodyWhoSpeaksForOthersIsNotNamedAfterOneOfThem() throws {
+        // A box that puts the speakers of the house on the network: two names of one kind at one address.
+        let box = try #require(Bonjour.gather([heard("_airplay._tcp", "Bath"), heard("_airplay._tcp", "Bedroom"), heard("_raop._tcp", "AA@Bath"),
+                                               heard("_raop._tcp", "BB@Bedroom"), heard("_ssh._tcp", "homeserver")])["10.0.0.7"])
+        #expect(box.name == "homeserver" && box.says == ["AirPlay", "Remote login"])
+        let nameless = try #require(Bonjour.gather([heard("_airplay._tcp", "Bath"), heard("_airplay._tcp", "Bedroom")])["10.0.0.7"])
+        #expect(nameless.name == nil && nameless.kind == nil)
+    }
+
+    @Test func whatADeviceOffersSaysWhatItIs() throws {
+        func kind(_ types: [String], _ facts: [String: String] = [:]) -> DeviceKind? {
+            Bonjour.gather(types.map { heard($0, "x", facts) })["10.0.0.7"]?.kind
+        }
+        #expect(kind(["_ipps._tcp", "_uscan._tcp", "_smb._tcp"]) == .printer && kind(["_pdl-datastream._tcp"]) == .printer)
+        #expect(kind(["_androidtvremote2._tcp", "_spotify-connect._tcp"]) == .tv && kind(["_sonos._tcp", "_airplay._tcp"]) == .speaker)
+        // A screen that also plays music is a screen; AirPlay that does not say which it is decides nothing.
+        #expect(kind(["_airplay._tcp", "_spotify-connect._tcp"], ["features": "0x5A7FFFF7"]) == .tv && kind(["_airplay._tcp"]) == nil)
+        #expect(kind(["_raop._tcp"]) == .speaker && kind(["_spotify-connect._tcp"]) == .speaker)
+        #expect(kind(["_hap._tcp"], ["ci": "17"]) == .camera && kind(["_hap._tcp"], ["ci": "31"]) == .tv && kind(["_hap._tcp"], ["ci": "26"]) == .speaker)
+        #expect(kind(["_hap._tcp"], ["ci": "5"]) == .home && kind(["_hap._tcp"]) == .home && kind(["_hap._tcp"], ["ci": "nonsense"]) == .home)
+        #expect(kind(["_esphomelib._tcp"]) == .home && kind(["_hue._tcp"]) == .home && kind(["_axis-video._tcp"]) == .camera && kind(["_airport._tcp"]) == .router)
+        // Many things share files. Only what offers nothing else is storage.
+        #expect(kind(["_smb._tcp", "_afpovertcp._tcp"]) == .storage && kind(["_smb._tcp", "_adisk._tcp"]) == .storage && kind(["_smb._tcp", "_ssh._tcp"]) == .computer)
+        #expect(kind(["_workstation._tcp"]) == .computer && kind(["_apple-mobdev2._tcp"]) == .phone && kind(["_companion-link._tcp"]) == nil)
+        // KDE Connect says what the device is and what it is called; the name of its offer is a number.
+        let connected = Bonjour.gather([heard("_kdeconnect._udp", "0f3c9a1e77b24d0a8f65c2d4e9b1a7c3", ["name": "Annas Pixel", "type": "phone", "protocol": "8"]),
+                                        heard("_smb._tcp", "x", ["name": "not a name", "type": "tv"])])["10.0.0.7"]
+        #expect(connected == Offer(name: "Annas Pixel", says: ["File sharing", "KDE Connect"], kind: .phone))
+        #expect(kind(["_kdeconnect._udp"], ["type": "desktop"]) == .computer && kind(["_kdeconnect._udp"], ["type": "Laptop"]) == .laptop)
+        #expect(kind(["_kdeconnect._udp"], ["type": "tablet"]) == .phone && kind(["_kdeconnect._udp"], ["type": "fridge"]) == nil && kind(["_kdeconnect._udp"]) == nil)
+        // A Linux machine puts its hardware address behind its name.
+        #expect(Bonjour.gather([heard("_workstation._tcp", "nuc [aa:bb:cc:dd:ee:ff]")])["10.0.0.7"]?.name == "nuc")
+        #expect(Bonjour.showsPictures("0x5A7FFFF7,0x1E") == true && Bonjour.showsPictures("0x4A7FCA00,0xBC354BD0") == false)
+        #expect(Bonjour.showsPictures(nil) == nil && Bonjour.showsPictures("yes") == nil && Bonjour.showsPictures("0xZZ") == nil)
+    }
+
+    @Test func textFromStrangersIsMadeSafeToShow() {
+        // No line breaks, no marks that turn the reading direction around, nothing endless.
+        #expect(Bonjour.plain("Evil\u{202E}txt\nname\u{0007}") == "Evil txt name" && Bonjour.plain("  Küche   links ") == "Küche links")
+        #expect(Bonjour.plain("") == nil && Bonjour.plain("\u{200B}\n") == nil && Bonjour.plain(String(repeating: "a", count: 200))?.count == 63)
+        #expect(Bonjour.gather([heard("_airplay._tcp", "\n")])["10.0.0.7"]?.name == nil)
+
+        // What comes along with an offer, as it comes over the wire: a length, then "key=value".
+        func record(_ entries: [String]) -> [UInt8] { entries.flatMap { [UInt8($0.utf8.count)] + Array($0.utf8) } }
+        func facts(_ bytes: [UInt8]) -> [String: String] { bytes.withUnsafeBufferPointer(Bonjour.facts) }
+        #expect(facts(record(["model=AppleTV6,2", "Features=0x5A7FFFF7,0x1E", "flag", "secret=1", "fn=Den\u{202E} TV", "model=Second"]))
+            == ["model": "AppleTV6,2", "features": "0x5A7FFFF7,0x1E", "fn": "Den TV"])
+        // A length that points past the end ends the reading; what stood before it is kept.
+        #expect(facts(record(["md=Cast"]) + [200, 65, 66]) == ["md": "Cast"] && facts([]).isEmpty && facts([0, 5]).isEmpty && facts(record(["ci="])).isEmpty)
+    }
+
+    @Test func theAppDeclaresExactlyTheServicesItListensFor() throws {
+        // macOS hands an app only the kinds of service it has declared.
+        let plist = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: "Resources/Info.plist")
+        let info = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any])
+        #expect(info["NSBonjourServices"] as? [String] == Bonjour.types && Set(Bonjour.types).count == Bonjour.types.count)
+        #expect(Bonjour.types.allSatisfy { $0.hasPrefix("_") && ($0.hasSuffix("._tcp") || $0.hasSuffix("._udp")) } && (info["NSLocalNetworkUsageDescription"] as? String)?.isEmpty == false)
+    }
+}
+
 struct RadarTests {
     private func world(link: Link?) -> (Radar.World, () -> [[String]]) {
         final class Log: @unchecked Sendable { var knocks: [[String]] = [] }
@@ -326,6 +430,7 @@ struct RadarTests {
         }
         world.names = { ips in ips.contains("10.0.0.56") ? ["10.0.0.56": "kitchen"] : [:] }
         world.announcements = { ["10.0.0.56": "Linux UPnP/1.0 Sonos/80.1"] }
+        world.offers = { [:] }
         world.vendors = { macs in Dictionary(uniqueKeysWithValues: macs.filter { $0.hasPrefix("44") }.map { ($0, "Router Works") }) }
         world.ask = { _ in }
         world.isOpen = { _ in true }
@@ -351,6 +456,35 @@ struct RadarTests {
         #expect(devices.map(\.latency) == [0.0021, 0, nil, 0.048] && devices.allSatisfy { $0.interface == "en0" })
         // Everything can be shut out but this Mac and the way to everything else.
         #expect(devices.map(\.canBeBarred) == [false, false, true, true])
+    }
+
+    @Test func whatADeviceAnnouncesNamesItAndSaysWhatItIs() throws {
+        var (world, _) = world(link: Link(interface: "en0", address: "10.0.0.20", prefix: 24, gateway: "10.0.0.1"))
+        world.offers = {
+            ["10.0.0.9": Offer(name: "Annas MacBook Air", model: "Mac14,2", says: ["AirPlay", "File sharing"], kind: .tv),
+             "10.0.0.56": Offer(name: "Kitchen", says: ["AirPlay", "Sonos"], kind: .speaker),
+             "10.0.0.1": Offer(name: "Somebody else", kind: .printer),
+             // Announced from somewhere this look does not reach.
+             "192.168.64.3": Offer(name: "Elsewhere", kind: .printer), "10.0.0.99": Offer(name: "Gone", kind: .tv)]
+        }
+        guard case .devices(let devices) = Radar.scan(world) else {
+            Issue.record("the look came back without devices")
+            return
+        }
+        #expect(devices.map(\.ip) == ["10.0.0.1", "10.0.0.20", "10.0.0.9", "10.0.0.56"])
+        // A private address that says it is a MacBook is one: its words count for more than the
+        // screen it also offers. The router stays the router, whatever is announced from it.
+        #expect(devices.map(\.kind) == [.router, .thisMac, .laptop, .speaker])
+        let laptop = devices[2]
+        #expect(laptop.name == "Annas MacBook Air" && laptop.title == "Annas MacBook Air" && laptop.model == "Mac14,2" && laptop.offers == ["AirPlay", "File sharing"])
+        // The name its owner gave it comes before the one the router knows it by.
+        #expect(devices[3].name == "Kitchen" && devices[3].offers == ["AirPlay", "Sonos"] && devices[3].model == nil)
+        #expect(devices[1].offers.isEmpty && devices[1].model == nil)
+
+        // Without words, what it offers says what it is; without either it stays what it was.
+        world.offers = { ["10.0.0.9": Offer(name: "Den", says: ["AirPlay"], kind: .tv)] }
+        guard case .devices(let again) = Radar.scan(world) else { return }
+        #expect(again.map(\.kind) == [.router, .thisMac, .tv, .speaker] && again[2].title == "Den" && again[3].name == "kitchen")
     }
 
     @Test func withoutANetworkOrWithoutPermissionThereIsNothingToShow() {

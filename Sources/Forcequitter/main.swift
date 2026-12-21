@@ -411,13 +411,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lines.append("Neighbours read through the arp tool: \(Neighbors.parse(Tool.run("/usr/sbin/arp", ["-an"]) ?? "").count).")
         let viaHelper = (try? RootAccess.send(RadarCall.neighbors).get())?.neighbors ?? []
         lines.append("Neighbours read by the root helper: \(viaHelper.count).")
+        // What the devices announce, heard by the app itself: how many, and what, never who.
+        let offers = Bonjour.listen()
+        let said = Dictionary(grouping: offers.values.flatMap(\.says)) { $0 }.map { "\($0.key) \($0.value.count)" }.sorted()
+        lines.append("Heard over Bonjour: \(offers.count) addresses announce something" + (said.isEmpty ? "." : " (\(said.joined(separator: ", "))).")
+            + " \(offers.values.count { $0.name != nil }) with a name, \(offers.values.count { $0.model != nil }) with a model, \(offers.values.count { $0.kind != nil }) that tell what they are.")
         var world = Radar.World()
         world.helper = { viaHelper }
+        world.offers = { offers }
         switch Radar.scan(world) {
         case .offline: lines.append("A look says: offline.")
         case .unread: lines.append("A look says: the network is open to the app, but the list of neighbours is not, and the helper did not answer.")
         case .blocked: lines.append("A look says: blocked. macOS did not let the app see its neighbours.")
-        case .devices(let devices): lines.append("A look says: \(devices.count) devices (\(devices.map(\.kind.rawValue).joined(separator: ", "))).")
+        case .devices(let devices):
+            lines.append("A look says: \(devices.count) devices (\(devices.map(\.kind.rawValue).joined(separator: ", "))).")
+            lines.append("Of them \(devices.count { !$0.offers.isEmpty || $0.model != nil }) announce something, \(devices.count { $0.kind == .hidden || $0.kind == .unknown }) stay unknown.")
         }
         return lines.joined(separator: "\n")
     }

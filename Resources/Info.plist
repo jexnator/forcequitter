@@ -39,10 +39,43 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Forcequitter asks System Events to switch macOS between light and dark appearance.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_airplay._tcp</string>
+		<string>_raop._tcp</string>
+		<string>_googlecast._tcp</string>
+		<string>_spotify-connect._tcp</string>
+		<string>_sonos._tcp</string>
+		<string>_rfb._tcp</string>
+		<string>_smb._tcp</string>
+		<string>_afpovertcp._tcp</string>
+		<string>_nfs._tcp</string>
+		<string>_ssh._tcp</string>
+		<string>_adisk._tcp</string>
+		<string>_ipp._tcp</string>
+		<string>_ipps._tcp</string>
+		<string>_printer._tcp</string>
+		<string>_pdl-datastream._tcp</string>
+		<string>_uscan._tcp</string>
+		<string>_hap._tcp</string>
+		<string>_hue._tcp</string>
+		<string>_matter._tcp</string>
+		<string>_esphomelib._tcp</string>
+		<string>_shelly._tcp</string>
+		<string>_home-assistant._tcp</string>
+		<string>_axis-video._tcp</string>
+		<string>_kdeconnect._udp</string>
+		<string>_companion-link._tcp</string>
+		<string>_mediaremotetv._tcp</string>
+		<string>_androidtvremote2._tcp</string>
+		<string>_workstation._tcp</string>
+		<string>_airport._tcp</string>
+		<string>_apple-mobdev2._tcp</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Forcequitter switches Bluetooth off while the Mac sleeps, if you ask it to.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Forcequitter lists the devices on your network when you open Radar.</string>
+	<string>Forcequitter lists the devices on your network, and what they announce, when you open Radar.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

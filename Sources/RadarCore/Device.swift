@@ -54,7 +54,7 @@ public enum DeviceKind: String, Codable, Sendable {
     /// Words that give a device away, in its name, its maker's name or what it announces. The
     /// order settles what a name with two such words is: a "nintendo-switch" is a console.
     private static let hints: [(kind: DeviceKind, words: [String])] = [
-        (.speaker, ["sonos", "homepod", "speaker", "soundbar", "bose", "denon", "heos"]),
+        (.speaker, ["sonos", "homepod", "audioaccessory", "speaker", "soundbar", "bose", "denon", "heos"]),
         (.tv, ["appletv", "roku", "chromecast", "bravia", "webos", "tizen", "shield", "firetv", "smarttv", "television"]),
         (.console, ["nintendo", "playstation", "ps4", "ps5", "xbox", "steamdeck"]),
         (.printer, ["printer", "laserjet", "officejet", "deskjet", "envy", "epson", "brother", "canon", "lexmark", "kyocera"]),
@@ -65,13 +65,16 @@ public enum DeviceKind: String, Codable, Sendable {
         (.home, ["hue", "shelly", "tasmota", "espressif", "esp32", "esp8266", "nest", "homeassistant", "tado", "tradfri", "ikea", "netatmo", "tuya"]),
         (.server, ["server", "srv", "proxmox", "esxi", "unraid", "raspberry", "raspberrypi", "homeserver"]),
         (.laptop, ["macbook", "laptop", "notebook", "thinkpad", "surface", "latitude", "elitebook", "zenbook"]),
-        (.computer, ["imac", "macmini", "macstudio", "macpro", "desktop", "workstation", "pc"]),
+        (.computer, ["imac", "macmini", "macstudio", "macpro", "mac", "desktop", "workstation", "pc"]),
         (.networkSwitch, ["switch", "catalyst", "procurve", "usw"]),
         (.router, ["router", "gateway", "fritz", "ubiquiti", "unifi", "mikrotik", "openwrt", "accesspoint", "uap"]),
     ]
 
-    /// - Parameter clues: Whatever is known about the device, in any order.
-    static func guess(from clues: [String?], isGateway: Bool, isOwn: Bool, hasPrivateAddress: Bool) -> DeviceKind {
+    /// - Parameters:
+    ///   - clues: Whatever is known about the device, in any order.
+    ///   - announced: What the services it announces make it, if they tell. Words come first: a
+    ///     Mac that shares a printer is a Mac.
+    static func guess(from clues: [String?], announced: DeviceKind? = nil, isGateway: Bool, isOwn: Bool, hasPrivateAddress: Bool) -> DeviceKind {
         if isOwn { return .thisMac }
         if isGateway { return .router }
         // Whole words only: "annas-macbook" is a computer, not network storage. A long word may
@@ -81,7 +84,7 @@ public enum DeviceKind: String, Codable, Sendable {
             words.contains { hint.count > 4 ? $0.hasPrefix(hint) : $0 == hint }
         }
         if let hit = hints.first(where: { $0.words.contains(where: matches) }) { return hit.kind }
-        return hasPrivateAddress ? .hidden : .unknown
+        return announced ?? (hasPrivateAddress ? .hidden : .unknown)
     }
 }
 
@@ -97,6 +100,10 @@ public struct Device: Identifiable, Equatable, Sendable {
     public var vendor: String?
     /// What it announces itself as to media players, if it does.
     public var announcement: String?
+    /// The model it says it is, if it says.
+    public var model: String?
+    /// What it announces that it offers, in words anybody understands: "AirPlay", "Printing".
+    public var offers: [String] = []
     public var kind: DeviceKind
     /// Never seen on this Mac before this look.
     public var isNew = false
@@ -113,12 +120,14 @@ public struct Device: Identifiable, Equatable, Sendable {
     public var isBarred = false
 
     public init(mac: String, ip: String, name: String? = nil, vendor: String? = nil, announcement: String? = nil, kind: DeviceKind = .unknown, isNew: Bool = false,
-                interface: String = "", latency: TimeInterval? = nil) {
+                interface: String = "", latency: TimeInterval? = nil, model: String? = nil, offers: [String] = []) {
         self.mac = mac
         self.ip = ip
         self.name = name
         self.vendor = vendor
         self.announcement = announcement
+        self.model = model
+        self.offers = offers
         self.kind = kind
         self.isNew = isNew
         self.interface = interface
@@ -238,6 +247,8 @@ public enum Radar {
         /// How long each address takes to answer, in seconds; an address that keeps silent is left out.
         public var echo: @Sendable ([String]) -> [String: TimeInterval] = { Echo.times(to: $0) }
         public var announcements: @Sendable () -> [String: String] = { Probes.announcements() }
+        /// What each address announces over Bonjour that it offers.
+        public var offers: @Sendable () -> [String: Offer] = { Bonjour.listen() }
         public var vendors: @Sendable ([String]) -> [String: String] = { Vendors.lookup($0) }
         /// Makes macOS put its question about the local network to the user.
         public var ask: @Sendable (String) -> Void = { Probes.ask($0) }
@@ -252,6 +263,9 @@ public enum Radar {
     /// Looks around once. Takes two to three seconds and blocks, so not on the main thread.
     public static func scan(_ world: World = World()) -> Look {
         guard let link = world.link() else { return .offline }
+        // What the devices announce is listened to while everything else goes on: it takes no
+        // longer than the rest of the look and adds nothing to it.
+        let listening = Later(world.offers)
         world.knock(link.hosts)
         // What answers the knock is in the table a moment later; the announcements are collected
         // in the meantime.
@@ -280,18 +294,38 @@ public enum Radar {
         // away it is, not how long it took this Mac to find it.
         let times = world.echo(neighbors.filter { !$0.isOwn && $0.ip != link.address }.map(\.ip))
         let vendors = world.vendors(neighbors.filter { !$0.hasPrivateAddress }.map(\.mac))
+        let offers = listening.value ?? [:]
         var seen = Set<String>()
         return .devices(neighbors.filter { seen.insert($0.mac).inserted }.map { neighbor in
             let isGateway = neighbor.ip == link.gateway, isOwn = neighbor.isOwn || neighbor.ip == link.address
-            let name = names[neighbor.ip], vendor = vendors[neighbor.mac], announcement = announcements[neighbor.ip]
-            return Device(mac: neighbor.mac, ip: neighbor.ip, name: name, vendor: vendor, announcement: announcement,
-                          kind: DeviceKind.guess(from: [name, vendor, announcement], isGateway: isGateway, isOwn: isOwn, hasPrivateAddress: neighbor.hasPrivateAddress),
-                          interface: neighbor.interface, latency: isOwn ? 0 : times[neighbor.ip])
+            let name = names[neighbor.ip], vendor = vendors[neighbor.mac], announcement = announcements[neighbor.ip], offer = offers[neighbor.ip]
+            // The name its owner gave it says more than the one the router knows it by.
+            return Device(mac: neighbor.mac, ip: neighbor.ip, name: offer?.name ?? name, vendor: vendor, announcement: announcement,
+                          kind: DeviceKind.guess(from: [name, vendor, announcement] + (offer?.clues ?? []), announced: offer?.kind, isGateway: isGateway, isOwn: isOwn,
+                                                 hasPrivateAddress: neighbor.hasPrivateAddress),
+                          interface: neighbor.interface, latency: isOwn ? 0 : times[neighbor.ip], model: offer?.model, offers: offer?.says ?? [])
         }
         .sorted { lhs, rhs in
             let order: (Device) -> Int = { $0.kind == .router ? 0 : $0.kind == .thisMac ? 1 : 2 }
             return (order(lhs), Link.number(lhs.ip) ?? 0) < (order(rhs), Link.number(rhs.ip) ?? 0)
         })
+    }
+}
+
+/// Something that is worked out on another thread while this one goes on, and waited for where
+/// it is needed.
+private final class Later<Value: Sendable>: @unchecked Sendable {
+    private let group = DispatchGroup()
+    private var result: Value?
+
+    init(_ work: @escaping @Sendable () -> Value) {
+        DispatchQueue.global(qos: .utility).async(group: group) { self.result = work() }
+    }
+
+    /// Blocks until the work is done.
+    var value: Value? {
+        group.wait()
+        return result
     }
 }
 
@@ -304,8 +338,9 @@ public extension Array where Element == Device {
             text.split(whereSeparator: { $0 == "\t" || $0.isNewline }).joined(separator: " ")
         }
         let rows = map { device in
-            [device.title, device.kind.title, device.ip, device.mac, device.vendor ?? "", device.latency.map { String(format: "%.1f ms", $0 * 1000) } ?? "silent"]
+            [device.title, device.kind.title, device.ip, device.mac, device.vendor ?? "", device.model ?? "", device.offers.joined(separator: ", "),
+             device.latency.map { String(format: "%.1f ms", $0 * 1000) } ?? "silent"]
         }
-        return ([["Name", "Kind", "Address", "Hardware address", "Maker", "Answers in"]] + rows).map { $0.map(cell).joined(separator: "\t") }.joined(separator: "\n")
+        return ([["Name", "Kind", "Address", "Hardware address", "Maker", "Model", "Announces", "Answers in"]] + rows).map { $0.map(cell).joined(separator: "\t") }.joined(separator: "\n")
     }
 }

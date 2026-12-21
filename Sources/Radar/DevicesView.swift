@@ -334,7 +334,8 @@ private struct DeviceRow: View {
         }
     }
 
-    /// What it is. With details: where it is, who built it, and since when it is known.
+    /// What it is. With details: where it is, which model it is or who built it, and since when
+    /// it is known.
     private var detail: String {
         guard model.settings.showsDetails else {
             return device.title == device.kind.title ? device.ip : device.kind.title
@@ -342,7 +343,7 @@ private struct DeviceRow: View {
         let known = device.isNew ? "new today" : device.firstSeen.map { "known since \($0.formatted(.dateTime.day().month(.abbreviated)))" }
         // The maker is not said twice where the title already is the maker.
         let maker = device.label == nil && device.name == nil ? nil : device.vendor
-        return [device.ip, device.mac].joined(separator: " · ") + "\n" + [device.kind.title, maker, known].compactMap { $0 }.joined(separator: " · ")
+        return [device.ip, device.mac].joined(separator: " · ") + "\n" + [device.kind.title, device.model ?? maker, known].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// What can be done with the device, as buttons that wrap.
