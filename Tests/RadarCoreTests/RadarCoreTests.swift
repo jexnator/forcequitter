@@ -37,6 +37,12 @@ struct NeighborTests {
         // A tab inside a name does not move what follows it into the wrong column, and silence is said.
         #expect(lines[2] == ["odd name", silent.kind.title, "10.0.0.6", "aa:bb:cc:00:00:02", "", "", "", "silent"])
         #expect([Device]().table == "Name\tKind\tAddress\tHardware address\tMaker\tModel\tAnnounces\tAnswers in")
+        // A device can call itself anything. In a spreadsheet its name stays a name.
+        let sly = [Device(mac: "aa:bb:cc:00:00:03", ip: "10.0.0.7", name: "=HYPERLINK(\"http://example.com\")", vendor: "@home", model: "+1", offers: ["-x"]),
+                   Device(mac: "aa:bb:cc:00:00:04", ip: "10.0.0.8", name: "a=b", vendor: "x@y")]
+        let cells = sly.table.split(separator: "\n").dropFirst().map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+        #expect(cells[0][0] == "'=HYPERLINK(\"http://example.com\")" && cells[0][4] == "'@home" && cells[0][5] == "'+1" && cells[0][6] == "'-x")
+        #expect(cells[1][0] == "a=b" && cells[1][4] == "x@y" && cells[1][2] == "10.0.0.8", "only what starts like a formula is marked")
     }
 
     @Test func theNewerAddressesOfADeviceAreReadTheSameWay() {

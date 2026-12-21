@@ -364,8 +364,11 @@ public extension Array where Element == Device {
     /// table, a note or a ticket takes as it is.
     var table: String {
         // A tab or a line break inside a name would move everything after it to the wrong column.
+        // And a name is text from a stranger, pasted to where text can turn into a formula: what
+        // starts like one is marked as text, the way spreadsheets ask for it.
         func cell(_ text: String) -> String {
-            text.split(whereSeparator: { $0 == "\t" || $0.isNewline }).joined(separator: " ")
+            let line = text.split(whereSeparator: { $0 == "\t" || $0.isNewline }).joined(separator: " ")
+            return line.first.map { "=+-@".contains($0) } == true ? "'" + line : line
         }
         let rows = map { device in
             [device.title, device.kind.title, device.ip, device.mac, device.vendor ?? "", device.model ?? "", device.offers.joined(separator: ", "),
