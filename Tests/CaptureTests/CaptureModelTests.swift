@@ -101,6 +101,10 @@ private final class Bench {
     var taken = 0
     var closers: [URL: @MainActor () -> Void] = [:]
     var order: [String] = []
+    /// What the dialog for name and place was shown with, and what the user answers it: by
+    /// default the name and the folder that are offered.
+    var asked: [(name: String, folder: URL)] = []
+    var answer: (String, URL) -> URL? = { name, folder in folder.appending(path: name + ".png") }
 
     var world: CaptureModel.World {
         var world = CaptureModel.World(shooter: studio)
@@ -120,6 +124,10 @@ private final class Bench {
         world.edit = { url in
             self.edited.append(url)
             return self.decision(Shot(image: picture(), scale: 2))
+        }
+        world.ask = { name, folder in
+            self.asked.append((name, folder))
+            return self.answer(name, folder)
         }
         world.read = { _ in await MainActor.run { self.lines } }
         world.copyImage = { self.images.append($0) }
@@ -166,6 +174,41 @@ struct CaptureModelTests {
         #expect(model.recent.map(\.url.lastPathComponent) == ["Capture 2026-12-20 at \(hour).10.12.png"] && model.recent[0].preview != nil)
         // Saved is saved: the clipboard is left alone. Nothing lingers once it is done.
         #expect(bench.images.isEmpty && !model.isBusy && context.isClear && model.states.isEmpty)
+        try? FileManager.default.removeItem(at: bench.folder)
+    }
+
+    @Test func savingAsksForNameAndPlaceAndRemembersTheFolder() async throws {
+        let bench = Bench(), (model, _) = model(bench)
+        let elsewhere = bench.folder.appending(path: "Report", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        // The first time the usual folder and a name by the clock are offered.
+        bench.answer = { _, _ in elsewhere.appending(path: "Step one.png") }
+        model.shoot(.pick)
+        await settle { bench.asked.count == 1 && !model.isBusy }
+        #expect(bench.asked[0].folder == bench.folder && bench.asked[0].name.hasPrefix("Capture ") && !bench.asked[0].name.hasSuffix(".png"))
+        #expect(FileManager.default.fileExists(atPath: elsewhere.appending(path: "Step one.png").path))
+        // From then on the folder that was chosen is the one offered, also after the app starts again.
+        bench.answer = { name, folder in folder.appending(path: name + ".png") }
+        model.shoot(.pick)
+        await settle { bench.asked.count == 2 && !model.isBusy }
+        #expect(bench.asked[1].folder.path == elsewhere.path)
+        let (later, _) = self.model(bench)
+        #expect(later.settings.lastFolder == elsewhere.path)
+        // A second capture in the same second is offered a name that is still free.
+        later.shoot(.pick)
+        await settle { bench.asked.count == 3 && !later.isBusy }
+        #expect(bench.asked[2].name == bench.asked[1].name + " 2")
+        // Backing out of the dialog saves nothing, and what was drawn is on the clipboard instead.
+        bench.answer = { _, _ in nil }
+        later.shoot(.pick)
+        await settle { bench.asked.count == 4 && !later.isBusy }
+        let kept = try FileManager.default.contentsOfDirectory(atPath: elsewhere.path)
+        #expect(bench.images.count == 1 && kept.count == 3)
+        // A remembered folder that is gone falls back to the usual one.
+        try FileManager.default.removeItem(at: elsewhere)
+        later.shoot(.pick)
+        await settle { bench.asked.count == 5 && !later.isBusy }
+        #expect(bench.asked[4].folder == bench.folder)
         try? FileManager.default.removeItem(at: bench.folder)
     }
 

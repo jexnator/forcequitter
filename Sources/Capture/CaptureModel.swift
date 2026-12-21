@@ -62,6 +62,17 @@ public final class CaptureModel {
     struct Settings: Codable, Equatable {
         /// What the Mac plays goes into a recording.
         var recordsSound = false
+        /// The folder the last capture was saved to by hand: the next one is offered the same.
+        var lastFolder: String?
+
+        init() {}
+
+        /// Settings an earlier version saved lack what came later, which takes its default then.
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            recordsSound = try values.decodeIfPresent(Bool.self, forKey: .recordsSound) ?? false
+            lastFolder = try values.decodeIfPresent(String.self, forKey: .lastFolder)
+        }
     }
 
     /// Everything the module touches outside of the app. Replaced in previews and tests.
@@ -89,6 +100,19 @@ public final class CaptureModel {
             NSPasteboard.general.setString(text, forType: .string)
         }
         var reveal: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        /// Asks under which name and where a capture is saved, with a name and a folder
+        /// filled in. Nil if the user backed out.
+        var ask: @MainActor (_ name: String, _ folder: URL) -> URL? = { name, folder in
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.png]
+            panel.nameFieldStringValue = name
+            panel.directoryURL = folder
+            panel.canCreateDirectories = true
+            panel.prompt = "Save"
+            panel.message = "Name the capture and choose where it goes. The folder is remembered."
+            NSApp.activate(ignoringOtherApps: true)
+            return panel.runModal() == .OK ? panel.url : nil
+        }
         var trash: @MainActor (URL) -> Bool = { (try? FileManager.default.trashItem(at: $0, resultingItemURL: nil)) != nil }
         /// Pins a capture on screen. Returns how to take it down, or nil if the file is gone.
         var pin: @MainActor (URL, _ onClose: @escaping @MainActor () -> Void) -> (@MainActor () -> Void)? = { Pin.show($0, onClose: $1) }
@@ -251,11 +275,36 @@ public final class CaptureModel {
             context.host.flash()
             context.host.acknowledge()
         case .save(let shot):
-            keep(shot, copies: false)
+            save(shot)
         case .pin(let shot):
             if let url = keep(shot, copies: false) { togglePin(CaptureItem(url: url, preview: nil)) }
         case .read(let shot):
             await read(shot)
+        }
+    }
+
+    /// Saves a capture under the name and in the place the user gives it. The folder that was
+    /// chosen is the one offered the next time, so that a row of captures goes to one place
+    /// without choosing it again.
+    private func save(_ shot: Shot) {
+        let folder = settings.lastFolder.map { URL(fileURLWithPath: $0, isDirectory: true) }.flatMap { url in
+            (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? url : nil
+        } ?? world.folder
+        if folder == world.folder { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        guard let url = world.ask(Export.title(at: world.now(), in: folder), folder) else {
+            // Backed out of the dialog: what was drawn is not lost for that.
+            if let data = Export.png(shot.image, scale: shot.scale) { world.copyImage(data) }
+            return announce(Headline(title: "Not saved.", detail: "The capture is on the clipboard instead."))
+        }
+        do {
+            try Export.write(shot.image, scale: shot.scale, to: url)
+            settings.lastFolder = url.deletingLastPathComponent().path
+            try? preferences.save(settings)
+            context.host.flash()
+            context.host.acknowledge()
+            look()
+        } catch {
+            announce(Headline(title: "The capture could not be saved.", detail: url.path, isAlert: true))
         }
     }
 

@@ -46,6 +46,21 @@ public enum Export {
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
+    /// The name to offer for a capture taken at a moment, without its ending: one that is
+    /// free in the folder, with a number if that second is taken.
+    public static func title(at date: Date = Date(), in folder: URL) -> String {
+        let name = name(at: date)
+        return (1...99).lazy.map { $0 == 1 ? name : "\(name) \($0)" }
+            .first { !FileManager.default.fileExists(atPath: folder.appending(path: $0 + ".png").path) } ?? name
+    }
+
+    /// Writes the picture to the very file the user named. What was there is replaced: the
+    /// dialog that named it has asked.
+    public static func write(_ image: CGImage, scale: CGFloat, to url: URL) throws {
+        guard let data = png(image, scale: scale) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: url, options: .atomic)
+    }
+
     /// Writes the picture into the folder and returns where it went. Never overwrites: a second
     /// capture within the same second gets a number.
     public static func save(_ image: CGImage, scale: CGFloat, to folder: URL = folder, at date: Date = Date()) throws -> URL {
