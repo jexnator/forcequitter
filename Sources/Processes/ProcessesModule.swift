@@ -7,7 +7,7 @@ import SwiftUI
 public enum ProcessesModule {
     public static let manifest = ModuleManifest(
         id: "processes", title: "Processes", symbol: "xmark.octagon",
-        summary: "Force quits programs and keeps blocked ones out",
+        summary: "Force quit, block and start again",
         reset: { ProcessesModel.reset() }
     ) { ProcessesModel(context: $0) }
 }
@@ -17,8 +17,11 @@ extension ProcessesModel: ForcequitterModule {
         let banner = banner
         // Right after a force quit, the way back: with the services that went with the program.
         let entry = banner.restart.flatMap { id in ended.first { $0.id == id } }
-        return Headline(title: banner.title, detail: banner.detail, isAlert: banner.isWarning,
-                        offer: entry.map { entry in Headline.Offer("Start again") { [weak self] in self?.startAgain(entry) } })
+        var offer = entry.map { entry in Headline.Offer("Start again") { [weak self] in self?.startAgain(entry) } }
+        if offer == nil, offersLaunchAtLogin {
+            offer = Headline.Offer("Launch at login") { [weak self] in self?.launchAtLogin() }
+        }
+        return Headline(title: banner.title, detail: banner.detail, isAlert: banner.isWarning, offer: offer)
     }
 
     public var scopes: [Scope] {
@@ -32,14 +35,22 @@ extension ProcessesModel: ForcequitterModule {
 
     public var prompt: String { tab == .blocked ? "Search blocked" : tab == .ended ? "Search ended" : "Search" }
 
+    /// Quitting and blocking act on ticked rows, which only the running lists have: the lists
+    /// of what is blocked and what ended carry their own button in each row instead.
     public var actions: [Action] {
-        [
-            Action(id: "processes.add", symbol: "plus", label: "Block a program that is not running…", role: .leading) { [weak self] in self?.blockFromDisk() },
-            Action(id: "processes.block", symbol: "nosign", label: "Block for good", role: .secondary, isEnabled: canAct) { [weak self] in self?.terminate(.block) },
-            Action(id: "processes.quit", symbol: "xmark", label: "Force quit", role: .primary, isEnabled: canAct, count: selection.count) { [weak self] in
-                self?.terminate(.quit)
-            },
-        ]
+        let add = Action(id: "processes.add", symbol: "plus", label: "Block a program that is not running…", role: .leading) { [weak self] in self?.blockFromDisk() }
+        switch tab {
+        case .blocked: return [add]
+        case .ended: return []
+        case .apps, .background, .system:
+            return [
+                add,
+                Action(id: "processes.block", symbol: "nosign", label: "Block for good", role: .secondary, isEnabled: canAct) { [weak self] in self?.terminate(.block) },
+                Action(id: "processes.quit", symbol: "xmark", label: "Force quit", role: .primary, isEnabled: canAct, count: selection.count) { [weak self] in
+                    self?.terminate(.quit)
+                },
+            ]
+        }
     }
 
     public func view() -> AnyView {

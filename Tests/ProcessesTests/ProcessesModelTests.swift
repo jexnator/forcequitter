@@ -272,7 +272,11 @@ struct ProcessesModelTests {
         let rule = BlockRule(target: Target(path: "/Applications/Foo.app"), name: "Foo", bundleID: nil)
         let blocked = model(.init(rules: [rule], tab: .blocked))
         #expect(blocked.headline.title == "1 program stays out.")
-        #expect(blocked.headline.detail?.contains("Launch at Login") == true)
+        // Blocks end with the app: the switch that makes them last is offered right there, and
+        // pressing it is all it takes.
+        #expect(blocked.headline.detail == "Blocks hold while Forcequitter runs." && blocked.headline.offer?.title == "Launch at login")
+        blocked.headline.offer?.run()
+        #expect(blocked.headline.offer == nil && blocked.headline.detail == nil)
         let idle = model(.init(userName: "Ada"))
         #expect(idle.headline.title == "Who has to go, Ada?")
         let waiting = model(root: .needsApproval)
@@ -320,7 +324,7 @@ struct ProcessesModelTests {
 
         // It has a page of its own, a search, and a command in the palette for each.
         model.tab = .ended
-        #expect(model.headline == Headline(title: "2 programs can be started again.", detail: "Each with the services that were unloaded with it, those first."))
+        #expect(model.headline == Headline(title: "2 programs can be started again.", detail: "Each one returns with the services that went with it."))
         #expect(model.scopes.map(\.title).last == "Ended" && model.prompt == "Search ended" && model.visible.isEmpty && !model.canAct)
         #expect(model.commands(matching: "").map(\.title).prefix(2) == ["Start Tunnel again", "Start syncd again"])
         #expect(model.commands(matching: "tunnel").first?.title == "Start Tunnel again" && model.commands(matching: "tunnel").first?.detail == "3 processes, 2 services")
@@ -372,6 +376,12 @@ struct ProcessesModelTests {
 
         model.scope = "3"
         #expect(model.tab == .blocked && model.prompt == "Search blocked")
+        // Lists without ticks have no use for quitting and blocking: only adding a rule stays, and
+        // the list of what ended keeps its buttons in its rows.
+        #expect(model.actions.map(\.id) == ["processes.add"])
+        model.scope = "4"
+        #expect(model.tab == .ended && model.actions.isEmpty)
+        model.scope = "3"
         model.scope = "nonsense"
         #expect(model.tab == .blocked)
     }

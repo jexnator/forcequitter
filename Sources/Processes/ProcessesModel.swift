@@ -270,19 +270,28 @@ public final class ProcessesModel {
                 return Notice(title: "Nothing is blocked.", detail: "Tick a program and press Block to keep it out.")
             }
             return Notice(title: rules.count == 1 ? "1 program stays out." : "\(rules.count) programs stay out.",
-                          detail: host.launchesAtLogin ? nil : "Blocks hold while Forcequitter runs. Turn on Launch at Login.")
+                          detail: host.launchesAtLogin ? nil : "Blocks hold while Forcequitter runs.")
         }
         if tab == .ended {
             guard !ended.isEmpty else {
                 return Notice(title: "Nothing waits to be started again.", detail: "What you force quit shows here until it runs again or the Mac restarts.")
             }
             return Notice(title: ended.count == 1 ? "1 program can be started again." : "\(ended.count) programs can be started again.",
-                          detail: "Each with the services that were unloaded with it, those first.")
+                          detail: "Each one returns with the services that went with it.")
         }
         if host.root == .needsApproval {
             return Notice(title: greeting, detail: "Root access waits for your approval in System Settings.")
         }
         return Notice(title: greeting, detail: hasActed ? nil : "Tick what should go, then quit or block it.")
+    }
+
+    /// Blocks end with the app: where they are listed, the one switch that makes them last is offered.
+    var offersLaunchAtLogin: Bool {
+        notice == nil && tab == .blocked && !rules.isEmpty && !host.launchesAtLogin
+    }
+
+    func launchAtLogin() {
+        try? host.setLaunchesAtLogin(true)
     }
 
     func isRunning(_ rule: BlockRule) -> Bool {
