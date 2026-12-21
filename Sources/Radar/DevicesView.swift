@@ -340,10 +340,12 @@ private struct DeviceRow: View {
         guard model.settings.showsDetails else {
             return device.title == device.kind.title ? device.ip : device.kind.title
         }
-        let known = device.isNew ? "new today" : device.firstSeen.map { "known since \($0.formatted(.dateTime.day().month(.abbreviated)))" }
-        // The maker is not said twice where the title already is the maker.
+        let known = device.isNew ? "new today" : device.firstSeen.map { "since \($0.formatted(.dateTime.day().month(.abbreviated)))" }
+        // Nothing is said twice: not the kind where the title already is the kind, and not the
+        // maker where the title already is the maker.
+        let kind = device.title == device.kind.title ? nil : device.kind.title
         let maker = device.label == nil && device.name == nil ? nil : device.vendor
-        return [device.ip, device.mac].joined(separator: " · ") + "\n" + [device.kind.title, device.model ?? maker, known].compactMap { $0 }.joined(separator: " · ")
+        return [device.ip, device.mac].joined(separator: " · ") + "\n" + [kind, device.model ?? maker, known].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// What can be done with the device, as buttons that wrap.
