@@ -92,7 +92,7 @@ struct LockdownView: View {
     private func row(_ step: LockdownModel.Step) -> some View {
         let (title, detail) = Self.titles[step] ?? (step.rawValue, "")
         let isMissing = step == .switchesBluetoothOff && !model.world.bluetooth.isAvailable
-        return ListRow(title: title, detail: isMissing ? "This macOS does not let Bluetooth be switched" : detail) { SymbolIcon(Self.symbol(step)) } trailing: {
+        return ListRow(title: title, detail: isMissing ? "macOS keeps Bluetooth to itself here" : detail) { SymbolIcon(Self.symbol(step)) } trailing: {
             Toggle(title, isOn: Binding(get: { model.does(step) }, set: { model.set(step, $0) })).toggleStyle(SwitchStyle()).disabled(isMissing)
         }
     }
