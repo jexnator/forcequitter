@@ -261,10 +261,13 @@ public struct Thermometer: Sendable {
 
     public var hasSensors: Bool { !(processor + graphics + battery + storage).isEmpty }
 
-    public func temperatures() -> Temperatures {
+    /// - Parameter processorOnly: Reads the sensors of the processor and leaves the others
+    ///   alone: every sensor is a call of its own, and a Mac has dozens of them.
+    public func temperatures(processorOnly: Bool = false) -> Temperatures {
         func hottest(_ keys: [String]) -> Double? {
             keys.compactMap { bus.read($0)?.number }.filter(Self.isBelievable).max()
         }
+        guard !processorOnly else { return Temperatures(processor: hottest(processor)) }
         return Temperatures(processor: hottest(processor), graphics: hottest(graphics), battery: hottest(battery), storage: hottest(storage))
     }
 

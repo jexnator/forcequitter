@@ -107,6 +107,7 @@ public final class StorageModel {
     @ObservationIgnored private var scan: (flag: Flag, hold: Hold)?
     @ObservationIgnored private var survey: Flag?
     @ObservationIgnored private var hasListedApps = false
+    @ObservationIgnored private var hasSizedApps = false
 
     public convenience init(context: ModuleContext) {
         self.init(context: context, world: World())
@@ -340,16 +341,20 @@ public final class StorageModel {
         world.running().contains { $0.identifier == app.identifier }
     }
 
-    /// Lists the apps once, and adds up how much room each takes while the list is already shown.
-    func listApps() {
-        guard !hasListedApps else { return }
+    /// Lists the apps once. How much room each takes is added up only for their page, while
+    /// the list is already shown: the palette needs their names, not a walk through all of them.
+    /// - Parameter sizes: Also add up their sizes.
+    func listApps(sizes: Bool = true) {
+        let needsList = !hasListedApps, needsSizes = sizes && !hasSizedApps
+        guard needsList || needsSizes else { return }
         hasListedApps = true
-        let world = world, flag = Flag()
-        let hold = context.hold("Lists the apps and their sizes") { flag.set() }
+        if needsSizes { hasSizedApps = true }
+        let world = world, flag = Flag(), known = apps
+        let hold = context.hold(needsSizes ? "Lists the apps and their sizes" : "Lists the apps") { flag.set() }
         Task.detached { [weak self] in
-            let apps = world.apps(world.appFolders)
-            await self?.listed(apps)
-            for app in apps where !flag.isSet {
+            let apps = needsList ? world.apps(world.appFolders) : known
+            if needsList { await self?.listed(apps) }
+            for app in apps where needsSizes && !flag.isSet {
                 let bytes = world.size(app.url) { flag.isSet }
                 await self?.sized(app, bytes)
             }

@@ -10,13 +10,13 @@ import TelemetryCore
 public final class TelemetryModel {
     /// Where the readings come from. Replaced in previews and tests.
     struct World: Sendable {
-        var snapshot: @Sendable () async -> Snapshot
+        var snapshot: @Sendable (Telemetry.Wanted) async -> Snapshot
         var ports: @Sendable () -> [ListeningPort] = { Ports.listening() }
         var end: @Sendable (pid_t) -> Bool = { Ports.end($0) }
 
         static func real() -> World {
             let telemetry = Telemetry()
-            return World(snapshot: { await telemetry.snapshot() })
+            return World(snapshot: { await telemetry.snapshot($0) })
         }
     }
 
@@ -116,8 +116,11 @@ public final class TelemetryModel {
     }
 
     private func look() {
+        // On screen everything is shown, so everything is read. For the menu bar alone a look
+        // brings what is shown there and leaves the dozens of other sensors alone.
+        let wanted: Telemetry.Wanted = isOnScreen ? .everything : shown.contains(.heat) ? .heat : []
         Task { [weak self, world] in
-            let snapshot = await world.snapshot()
+            let snapshot = await world.snapshot(wanted)
             self?.take(snapshot)
         }
         if isOnScreen, area == .ports { lookAtPorts() }
@@ -131,7 +134,8 @@ public final class TelemetryModel {
         now = calm.take(snapshot)
         hasReadings = true
         load.add(now.load)
-        graphics.add(now.graphics ?? 0)
+        // A look for the menu bar alone does not ask the graphics processor: the line has no gap for it.
+        if isOnScreen || now.graphics != nil { graphics.add(now.graphics ?? 0) }
         traffic.add(now.received)
         // The menu bar follows what is on screen look by look. On its own it follows what
         // moved, and what merely trembled only after a while.

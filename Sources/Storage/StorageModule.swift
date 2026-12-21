@@ -153,6 +153,11 @@ extension StorageModel: ForcequitterModule {
         AnyView(StorageView(model: self))
     }
 
+    /// Somebody types into the palette: the apps are read, so that one can be found by its name.
+    public func seek(_ query: String?) {
+        if query?.isEmpty == false { listApps(sizes: false) }
+    }
+
     public func commands(matching query: String) -> [Command] {
         var commands = [
             Command(id: "storage.look", title: "See where the disk space went", icon: .symbol("internaldrive"), opensModule: true) { [weak self] in

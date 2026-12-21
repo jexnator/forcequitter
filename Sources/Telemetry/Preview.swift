@@ -36,7 +36,7 @@ public enum TelemetryPreview {
         let real = TelemetryModule.manifest
         return Scene(name: name, manifest: ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary) { context in
             let calm = calm, ports = ports
-            let model = TelemetryModel(context: context, world: .init(snapshot: { calm }, ports: { ports }, end: { _ in true }), isLive: false,
+            let model = TelemetryModel(context: context, world: .init(snapshot: { _ in calm }, ports: { ports }, end: { _ in true }), isLive: false,
                                        userName: "jexnator", shown: shown)
             // A history, as if the panel had been open for a while.
             let loads = [0.12, 0.18, 0.1, 0.22, 0.4, 0.31, 0.2, 0.16, 0.28, 0.5, 0.36, 0.22, 0.18, 0.14, 0.2, 0.21]

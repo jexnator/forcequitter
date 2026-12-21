@@ -224,6 +224,12 @@ struct StorageModelTests {
         model.start()
         model.attention(true)
         #expect(model.apps.isEmpty && context.notes.isEmpty, "the apps are read when their page is opened")
+        // Or when somebody types into the palette, where an app is found by its name. Their sizes wait for the page.
+        model.seek("")
+        #expect(model.commands(matching: "mak").count == 2)
+        model.seek("mak")
+        await settle { model.apps.count == 2 }
+        #expect(model.commands(matching: "mak").map(\.title).last == "Uninstall Other" && model.sizes.isEmpty)
         model.scope = "apps"
         await settle { model.apps.count == 2 && model.sizes.count == 2 }
         #expect(model.apps.map(\.name) == ["Maker", "Other"] && model.isSearchable && model.prompt == "Search apps" && context.notes.isEmpty)

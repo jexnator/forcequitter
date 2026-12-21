@@ -2,8 +2,24 @@ import Foundation
 import Hardware
 
 /// Takes snapshots of the machine. Everything it reads is a counter or a sensor that exists
-/// anyway; a snapshot costs well under a millisecond, and nothing is read between snapshots.
+/// anyway, and nothing is read between snapshots. The sensors are what a snapshot costs: each
+/// is a call of its own, so a look that is not asked for them leaves them alone.
 public final class Telemetry: @unchecked Sendable {
+    /// What a look has to bring beyond load, memory and traffic, which every look does.
+    public struct Wanted: OptionSet, Sendable {
+        public let rawValue: Int
+
+        public init(rawValue: Int) {
+            self.rawValue = rawValue
+        }
+
+        /// The temperature of the processor.
+        public static let heat = Wanted(rawValue: 1)
+        /// The graphics processor, the fans and every other temperature.
+        public static let rest = Wanted(rawValue: 2)
+        public static let everything: Wanted = [.heat, .rest]
+    }
+
     private let queue = DispatchQueue(label: "ch.jexnator.forcequitter.telemetry", qos: .utility)
     private var processor = ProcessorMeter()
     private var network = NetworkMeter()
@@ -17,16 +33,16 @@ public final class Telemetry: @unchecked Sendable {
     }
 
     /// One look at the machine. Rates and loads cover the time since the look before.
-    public func snapshot() async -> Snapshot {
+    public func snapshot(_ wanted: Wanted = .everything) async -> Snapshot {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.look()) }
+            queue.async { continuation.resume(returning: self.look(wanted)) }
         }
     }
 
-    private func look() -> Snapshot {
+    private func look(_ wanted: Wanted) -> Snapshot {
         // Finding the sensors means reading thousands of keys once. It happens on the first look,
         // off the main thread, and not before anybody wants to see a temperature.
-        if !hasLookedForSensors {
+        if !hasLookedForSensors, !wanted.isEmpty {
             hasLookedForSensors = true
             thermometer = sensors().map(Thermometer.init(bus:))
         }
@@ -39,11 +55,11 @@ public final class Telemetry: @unchecked Sendable {
         snapshot.memoryTotal = MemoryMeter.total
         snapshot.pressure = memory.pressure
         snapshot.swapUsed = memory.swap
-        snapshot.graphics = GraphicsMeter.load()
+        if wanted.contains(.rest) { snapshot.graphics = GraphicsMeter.load() }
         snapshot.thermalState = ProcessInfo.processInfo.thermalState
-        if let thermometer {
-            snapshot.temperatures = thermometer.temperatures()
-            snapshot.fans = thermometer.fans()
+        if let thermometer, !wanted.isEmpty {
+            snapshot.temperatures = thermometer.temperatures(processorOnly: !wanted.contains(.rest))
+            if wanted.contains(.rest) { snapshot.fans = thermometer.fans() }
         }
         (snapshot.received, snapshot.sent) = network.rates()
         return snapshot

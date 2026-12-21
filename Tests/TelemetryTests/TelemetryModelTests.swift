@@ -12,7 +12,12 @@ private final class FakeMachine: @unchecked Sendable {
     private var current = Snapshot()
     private var listening: [ListeningPort] = []
     private var ended: [pid_t] = []
+    private var looks: [Telemetry.Wanted] = []
     var refusesToEnd = false
+
+    /// What each look was asked to bring.
+    var wanted: [Telemetry.Wanted] { lock.withLock { looks } }
+    func asked(_ wanted: Telemetry.Wanted) { lock.withLock { looks.append(wanted) } }
 
     var snapshot: Snapshot {
         get { lock.withLock { current } }
@@ -27,7 +32,10 @@ private final class FakeMachine: @unchecked Sendable {
     var endedPids: [pid_t] { lock.withLock { ended } }
 
     var world: TelemetryModel.World {
-        .init(snapshot: { self.snapshot }, ports: { self.ports }, end: { pid in
+        .init(snapshot: { wanted in
+            self.asked(wanted)
+            return self.snapshot
+        }, ports: { self.ports }, end: { pid in
             self.lock.withLock {
                 guard !self.refusesToEnd else { return false }
                 self.ended.append(pid)
@@ -119,9 +127,19 @@ struct TelemetryModelTests {
         model.attention(false)
         #expect(pulse.period == 4 && context.notes == ["Reads the machine every 4 s for the menu bar"])
         machine.snapshot = reading(load: 0.07)
+        // The two looks taken while the readings were on screen have come back by now.
+        await settle { machine.wanted.count >= 2 }
+        let before = machine.wanted.count
         pulse.beat()
         pulse.beat()
         await settle { model.hasReadings }
+        // For the load alone no sensor is read; with the heat in the menu bar, the processor's and no other.
+        #expect(machine.wanted.dropFirst(before).allSatisfy { $0 == [] } && machine.wanted.prefix(before).allSatisfy { $0 == .everything })
+        model.setShown(.heat, true)
+        pulse.beat()
+        await settle { machine.wanted.last == .heat }
+        #expect(machine.wanted.last == .heat)
+        model.setShown(.heat, false)
         #expect(model.indicators == [Indicator(id: "telemetry.processor", text: "\u{2007}7%", gauge: .bars([0.07, 0.07], isMinor: [false, false]))])
         // While no display is on, nobody reads it, and nothing is read.
         pulse.isResting = true
