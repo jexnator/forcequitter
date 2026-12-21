@@ -216,7 +216,7 @@ struct WindowsModelTests {
         let office = Office(), (model, context, _) = model(office)
         model.start()
         model.attention(true)
-        #expect(model.headline == Headline(title: "Keep your windows as they are.", detail: "Name them below. One press brings them back, apps and all."))
+        #expect(model.headline == Headline(title: "Keep your windows as they are.", detail: "One press brings them back, apps and all."))
         #expect(model.isSearchable && model.prompt == "A name for the windows as they are" && model.actions.map(\.isEnabled) == [false])
         // Typing a name and pressing Return keeps them.
         model.query = "  Work "
@@ -497,7 +497,7 @@ struct WindowsModelTests {
         office.forget()
         model.attention(true)
         #expect(!model.isAllowed && model.windows.isEmpty)
-        #expect(model.headline == Headline(title: "macOS keeps the windows to itself.", detail: "Moving them takes your yes under Accessibility.", isAlert: true, offer: .init("Allow") {}))
+        #expect(model.headline == Headline(title: "macOS keeps the windows to itself.", detail: "Moving them needs the Accessibility permission.", isAlert: true, offer: .init("Allow") {}))
         model.headline.offer?.run()
         #expect(office.asked == 1)
         model.arrange(try #require(model.profiles.first))

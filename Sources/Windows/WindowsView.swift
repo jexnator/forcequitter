@@ -22,7 +22,9 @@ struct WindowsView: View {
 
     @ViewBuilder private var profiles: some View {
         if model.profiles.isEmpty {
-            EmptyState("Arrange your windows the way you work.\nThen type a name below and press Return.").padding(.vertical, 30)
+            GuideCard(symbol: "rectangle.3.group", title: "One profile per way of working",
+                      subtitle: model.reachesEveryDesktop ? "Windows on every desktop" : "Windows on this desktop",
+                      steps: ["Place your windows the way you work", "Type a name below and press Return", "Later, Arrange brings every app and window back"])
         }
         ForEach(model.profiles) { profile in
             ProfileRow(model: model, profile: profile)
@@ -206,7 +208,7 @@ private struct TilePicker: View {
                     }
                     if row == 1 {
                         TileButton(label: "To the next display", isEnabled: model.target != nil && model.setup.desks.count > 1) { model.hop(1) } glyph: {
-                            Image(systemName: "arrow.right.to.line").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.secondary)
+                            TileGlyph(sign: "arrow.right")
                         }
                     }
                 }
@@ -240,20 +242,3 @@ private struct TileButton<Glyph: View>: View {
     }
 }
 
-/// A display in small, with the part a place takes filled in.
-private struct TileGlyph: View {
-    let share: CGRect
-
-    var body: some View {
-        let size = CGSize(width: 28, height: 19)
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.control)
-            RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Theme.tertiary.opacity(0.5), lineWidth: 1)
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(Theme.accent)
-                .frame(width: max((size.width - 4) * share.width - 1, 2), height: max((size.height - 4) * share.height - 1, 2))
-                .offset(x: 2.5 + (size.width - 4) * share.minX, y: 2.5 + (size.height - 4) * share.minY)
-        }
-        .frame(width: size.width, height: size.height)
-    }
-}

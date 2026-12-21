@@ -120,11 +120,17 @@ public final class WindowsModel {
     /// window in front and moves it.
     public func start() {
         for (tile, keys) in Self.keys {
-            context.shortcut("windows.\(tile.rawValue)", "Window: \(tile.title.lowercased())", fallback: keys) { [weak self] in self?.tileFront(tile) }
+            context.shortcut("windows.\(tile.rawValue)", "Window: \(tile.title.lowercased())", icon: tile.icon, fallback: keys) { [weak self] in self?.tileFront(tile) }
         }
-        context.shortcut("windows.next", "Window: next display", fallback: .controlOption(124, "→", command: true)) { [weak self] in self?.hopFront(1) }
-        context.shortcut("windows.previous", "Window: previous display", fallback: .controlOption(123, "←", command: true)) { [weak self] in self?.hopFront(-1) }
-        context.shortcut("windows.back", "Window: back where it was", fallback: .controlOption(51, "⌫")) { [weak self] in self?.takeBackFront() }
+        context.shortcut("windows.next", "Window: next display", icon: .symbol("arrow.right.to.line"), fallback: .controlOption(124, "→", command: true)) { [weak self] in
+            self?.hopFront(1)
+        }
+        context.shortcut("windows.previous", "Window: previous display", icon: .symbol("arrow.left.to.line"), fallback: .controlOption(123, "←", command: true)) { [weak self] in
+            self?.hopFront(-1)
+        }
+        context.shortcut("windows.back", "Window: back where it was", icon: .symbol("arrow.uturn.backward"), fallback: .controlOption(51, "⌫")) { [weak self] in
+            self?.takeBackFront()
+        }
         offerProfiles()
     }
 
@@ -399,7 +405,7 @@ public final class WindowsModel {
     private func offerProfiles() {
         offered.forEach { $0.release() }
         offered = profiles.map { profile in
-            context.shortcut("windows.profile.\(profile.id.uuidString)", "Arrange: \(profile.name)") { [weak self] in
+            context.shortcut("windows.profile.\(profile.id.uuidString)", "Arrange: \(profile.name)", icon: .symbol("rectangle.3.group")) { [weak self] in
                 guard let self, let profile = profiles.first(where: { $0.id == profile.id }) else { return }
                 arrange(profile)
             }
@@ -592,5 +598,12 @@ public final class WindowsModel {
         noticeEnd?.release()
         noticeEnd = nil
         notice = nil
+    }
+}
+
+extension Tile {
+    /// The place drawn as the part of a display it takes, for lists of commands and shortcuts.
+    var icon: Command.Icon {
+        .share(share(isUpright: false) ?? CGRect(x: 0.25, y: 0.2, width: 0.5, height: 0.6))
     }
 }

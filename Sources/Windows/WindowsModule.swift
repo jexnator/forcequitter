@@ -7,14 +7,14 @@ import WindowsCore
 public enum WindowsModule {
     public static let manifest = ModuleManifest(
         id: "windows", title: "Windows", symbol: "rectangle.3.group",
-        summary: "Window profiles per desk setup, and a place by key"
+        summary: "Window profiles and places by key"
     ) { WindowsModel(context: $0) }
 }
 
 extension WindowsModel: ForcequitterModule {
     public var headline: Headline {
         guard isAllowed else {
-            return Headline(title: "macOS keeps the windows to itself.", detail: "Moving them takes your yes under Accessibility.", isAlert: true,
+            return Headline(title: "macOS keeps the windows to itself.", detail: "Moving them needs the Accessibility permission.", isAlert: true,
                             offer: .init("Allow") { [weak self] in self?.askForAccess() })
         }
         if let notice { return notice }
@@ -23,7 +23,7 @@ extension WindowsModel: ForcequitterModule {
             if let profile = profiles.first(where: { $0.id == renaming }) {
                 return Headline(title: "What do you call it?", detail: "↩ keeps the name, Esc leaves \(profile.name) as it is.")
             }
-            guard !profiles.isEmpty else { return Headline(title: "Keep your windows as they are.", detail: "Name them below. One press brings them back, apps and all.") }
+            guard !profiles.isEmpty else { return Headline(title: "Keep your windows as they are.", detail: "One press brings them back, apps and all.") }
             // A profile that is picked takes the headline: what it holds, and for which desk.
             if let profile = profiles.first(where: { $0.id == picked }), let (variant, isExact) = profile.variant(for: setup) {
                 return Headline(title: profile.name, detail: Self.contents(variant.placements) + (isExact ? ", saved for this desk." : ", by proportion: saved on \(variant.setup)."))
@@ -130,9 +130,9 @@ extension WindowsModel: ForcequitterModule {
         // Only worth offering while somebody types: fifteen places would bury the rest.
         guard !query.isEmpty else { return commands }
         commands += Tile.allCases.map { tile in
-            Command(id: "windows.\(tile.rawValue)", title: "Window: \(tile.title.lowercased())", icon: .symbol("macwindow")) { [weak self] in self?.tileFront(tile) }
+            Command(id: "windows.\(tile.rawValue)", title: "Window: \(tile.title.lowercased())", icon: tile.icon) { [weak self] in self?.tileFront(tile) }
         }
-        commands.append(Command(id: "windows.next", title: "Window: to the next display", icon: .symbol("macwindow")) { [weak self] in self?.hopFront(1) })
+        commands.append(Command(id: "windows.next", title: "Window: to the next display", icon: .symbol("arrow.right.to.line")) { [weak self] in self?.hopFront(1) })
         commands.append(Command(id: "windows.back", title: "Window: back where it was", icon: .symbol("arrow.uturn.backward")) { [weak self] in self?.takeBackFront() })
         return commands
     }
