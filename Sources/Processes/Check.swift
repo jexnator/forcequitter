@@ -15,6 +15,14 @@ public enum ProcessesCheck {
                 + entry.order.map { "    \($0.service.domain)/\($0.service.label): \(Launchd.isLoaded($0.service) ? "loaded" : "not loaded")\($0.file == nil ? ", noted without a file" : "")" }
         }
         for entry in entries { lines += state(entry) }
+        // The helper loads only what it unloaded itself: asked for a job it has no note of, it says so and loads nothing.
+        if RootAccess.state == .on {
+            let probe = "ch.jexnator.forcequitter.never-unloaded"
+            switch RootAccess.send(ProcessesCall.reload([probe])) {
+            case .success(let outcome): lines.append("The helper, asked for a job it never unloaded: \(outcome.refused?.first.map { "it \($0.explanation)" } ?? "no refusal"), \(outcome.loaded?.count ?? 0) loaded.")
+            case .failure(let failure): lines.append("The helper did not answer the question: \(failure.rawValue).")
+            }
+        }
         guard let name else { return lines.joined(separator: "\n") }
         guard let entry = entries.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) else {
             return (lines + ["No program of the name \(name) is on the list."]).joined(separator: "\n")

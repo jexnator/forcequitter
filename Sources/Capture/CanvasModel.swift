@@ -65,8 +65,14 @@ final class CanvasModel {
     }
 
     var tool = Tool.arrow {
-        didSet { if tool != .select, oldValue != tool { selected = nil } }
+        didSet {
+            isLoose = false
+            if tool != .select, oldValue != tool { selected = nil }
+        }
     }
+    /// Nothing is in hand yet: the frame around the capture can still be put right, and no
+    /// tool is lit. It ends with the first thing that is done with the tools.
+    private(set) var isLoose: Bool
     private(set) var style = Style()
     /// The colour the user mixed or took out of the picture. It keeps its place next to the fixed ones.
     private(set) var custom: Ink?
@@ -110,7 +116,9 @@ final class CanvasModel {
         case reshaping(handle: Int)
     }
 
-    init?(shot: Shot) {
+    /// - Parameter isLoose: The capture is still being framed: see `isLoose`.
+    init?(shot: Shot, isLoose: Bool = false) {
+        self.isLoose = isLoose
         SystemTypefaces.install
         let longest = CGFloat(max(shot.image.width, shot.image.height))
         let factor = min(1, 2400 / longest)
@@ -153,19 +161,27 @@ final class CanvasModel {
     /// Whether there is more to show than fits in the row of tools.
     var hasDrawer: Bool { isMixing || showsLettering }
 
+    /// The frame is final and the canvas takes the pointer: the tool that was waiting is in hand.
+    func takeUp() {
+        isLoose = false
+    }
+
     /// A colour or a width chosen in the toolbar goes to what is selected, and to what comes next.
     func setInk(_ ink: Ink) {
+        isLoose = false
         style.ink = ink
         restyle()
     }
 
     func setWidth(_ width: CGFloat) {
+        isLoose = false
         style.width = width
         restyle(isContinuing: true)
     }
 
     /// Turns one of the three sliders. The colour that comes out is the user's own.
     func mix(hue: Double? = nil, saturation: Double? = nil, brightness: Double? = nil) {
+        isLoose = false
         mixer = (hue ?? mixer.hue, saturation ?? mixer.saturation, brightness ?? mixer.brightness)
         let ink = Ink(hue: mixer.hue, saturation: mixer.saturation, brightness: mixer.brightness)
         custom = ink
@@ -176,6 +192,7 @@ final class CanvasModel {
     /// The well of the user's own colour was clicked: the sliders come out or go away, and the
     /// colour, if there is one, is the one to draw with.
     func toggleMixer() {
+        isLoose = false
         isMixing.toggle()
         if isMixing, let custom, style.ink != custom { setInk(custom) }
     }
@@ -200,6 +217,7 @@ final class CanvasModel {
     /// The typeface, weight or one of the styles of text. Goes to the text that is selected or
     /// being typed, and to the next one.
     func letter(_ change: (inout Style) -> Void) {
+        isLoose = false
         change(&style)
         if case .text = selection?.kind { restyle() }
     }

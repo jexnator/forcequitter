@@ -47,7 +47,8 @@ struct Toolbar: View {
     private var bar: some View {
         HStack(spacing: 3) {
             ForEach(CanvasModel.Tool.allCases, id: \.self) { tool in
-                glyph(tool.symbol, "\(tool.title) (\(tool.key.uppercased()))", isOn: model.tool == tool) { model.tool = tool }
+                // While the capture is still being framed no tool is in hand, and none is lit.
+                glyph(tool.symbol, "\(tool.title) (\(tool.key.uppercased()))", isOn: model.tool == tool && !model.isLoose) { model.tool = tool }
             }
             rule
             ForEach(Ink.presets, id: \.ink) { preset in well(preset.ink, preset.name) }

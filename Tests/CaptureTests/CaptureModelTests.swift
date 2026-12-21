@@ -327,6 +327,28 @@ struct CanvasModelTests {
         return model
     }
 
+    @Test func noToolIsInHandWhileTheCaptureIsStillBeingFramed() throws {
+        // Made for the stage, a canvas starts loose: the frame around it can still be put right.
+        func loose() throws -> CanvasModel { try #require(CanvasModel(shot: Shot(image: picture(800, 600), scale: 2), isLoose: true)) }
+        let model = try loose()
+        #expect(model.isLoose && model.tool == .arrow && model.sheet.annotations.isEmpty)
+        // Whatever is done with the tools first ends that: taking one up, even the one that would be in hand,
+        model.tool = .arrow
+        #expect(!model.isLoose)
+        // a colour, a thickness, a colour of one's own, a typeface.
+        let changes: [(CanvasModel) -> Void] = [{ $0.setInk(.red) }, { $0.setWidth(5) }, { $0.mix(hue: 0.5) }, { $0.toggleMixer() }, { $0.letter { $0.isItalic = true } }, { $0.tool = .text }]
+        for change in changes {
+            let fresh = try loose()
+            change(fresh)
+            #expect(!fresh.isLoose)
+        }
+        // What is in the frame can be handed over as it is before anything was touched.
+        let untouched = try loose()
+        #expect(untouched.rendered()?.width == 800 && untouched.isLoose)
+        // A canvas for a picture that already exists has its tool in hand from the start.
+        #expect(try !canvas().isLoose && !(try #require(CanvasModel(shot: Shot(image: picture(800, 600), scale: 2)))).isLoose)
+    }
+
     @Test func drawingBeginsWithAColourThatShowsOnTheCapture() throws {
         // The picture of these tests is of a middle tone, on which the app's violet would be lost.
         let dull = try #require(CanvasModel(shot: Shot(image: picture(800, 600), scale: 2)))
@@ -671,6 +693,9 @@ struct CanvasModelTests {
         let window = WindowInfo(id: 7, frame: CGRect(x: 500, y: 300, width: 200, height: 150), title: "Notes", app: "Editor")
         let view = StageView(shot: Shot(image: picture(1600, 1000), scale: 2), display: CGMainDisplayID(), windows: [window]) { _, hole in answers.append(hole) }
         view.frame = CGRect(x: 0, y: 0, width: 800, height: 500)
+        // Where the frame is said to be while it is put right, for the tools that stand under it.
+        var said: [(hole: CGRect?, isSettled: Bool)] = []
+        view.onFrame = { said.append(($0, $1)) }
         // The view counts from its top left; an event from the bottom left of what it lies in.
         func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 500 - y), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
@@ -685,12 +710,17 @@ struct CanvasModelTests {
         // A hand that only trembled drew nothing.
         drag(from: CGPoint(x: 50, y: 50), to: CGPoint(x: 52, y: 51))
         #expect(view.hole == nil && !view.isAdjusting)
-        // A frame that is drawn is not taken yet: it stays open.
+        #expect(said.isEmpty)
+        // A frame that is drawn is not taken yet: it stays open, and it is said where it stands.
         drag(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 300, y: 220))
         #expect(view.hole == CGRect(x: 100, y: 100, width: 200, height: 120) && view.isAdjusting && answers.isEmpty)
-        // A corner pulls two sides, an edge one.
+        #expect(said.count == 1 && said[0].hole == view.hole && said[0].isSettled)
+        // No OK button stands under it unless one was asked for: the tools take its place.
+        #expect(view.subviews.isEmpty)
+        // A corner pulls two sides, an edge one. On the way it is said where the frame is, and at the end where it rests.
         drag(from: CGPoint(x: 300, y: 220), to: CGPoint(x: 340, y: 260))
         #expect(view.hole == CGRect(x: 100, y: 100, width: 240, height: 160))
+        #expect(said.count == 3 && said[1].hole == view.hole && !said[1].isSettled && said[2].hole == view.hole && said[2].isSettled)
         drag(from: CGPoint(x: 100, y: 180), to: CGPoint(x: 60, y: 400))
         #expect(view.hole == CGRect(x: 60, y: 100, width: 280, height: 160))
         // A side pulled past the one across from it stops short of it, and comes back.
@@ -703,9 +733,11 @@ struct CanvasModelTests {
         #expect(view.hole == CGRect(x: 90, y: 120, width: 280, height: 160))
         drag(from: CGPoint(x: 200, y: 180), to: CGPoint(x: 900, y: 900))
         #expect(view.hole == CGRect(x: 520, y: 340, width: 280, height: 160) && view.isAdjusting && answers.isEmpty)
-        // Starting outside it draws a new one; a click on a window takes the window.
+        // Starting outside it draws a new one, and the old one is said to be gone first; a click on a window takes the window.
+        said = []
         drag(from: CGPoint(x: 20, y: 20), to: CGPoint(x: 120, y: 90))
         #expect(view.hole == CGRect(x: 20, y: 20, width: 100, height: 70))
+        #expect(said.count == 2 && said[0].hole == nil && said[1].hole == view.hole && said[1].isSettled)
         drag(from: CGPoint(x: 600, y: 400), to: CGPoint(x: 600, y: 400))
         #expect(view.hole == CGRect(x: 500, y: 300, width: 200, height: 150) && view.isAdjusting)
 
@@ -727,6 +759,15 @@ struct CanvasModelTests {
         view.rightMouseDown(with: event(.rightMouseDown, 10, 10))
         #expect(answers.count == 3 && view.hole == CGRect(x: 500, y: 300, width: 200, height: 150))
         #expect(view.cursor(at: CGPoint(x: 600, y: 380)) == .arrow)
+        // A frame can be set as if it had been drawn, and taken away again. For a recording an OK button stands under it.
+        var places: [CGRect?] = []
+        let asking = StageView(shot: Shot(image: picture(1600, 1000), scale: 2), display: CGMainDisplayID(), windows: [], asksForOK: true) { _, _ in }
+        asking.frame = view.frame
+        asking.onFrame = { hole, _ in places.append(hole) }
+        asking.propose(CGRect(x: -20, y: 40, width: 900, height: 200))
+        #expect(asking.hole == CGRect(x: 0, y: 40, width: 800, height: 200) && asking.isAdjusting && places == [asking.hole] && asking.subviews.count == 1)
+        asking.clear()
+        #expect(asking.hole == nil && !asking.isAdjusting && asking.subviews.isEmpty)
         // A capture that is only read is taken the moment the frame is drawn.
         var direct: [CGRect?] = []
         let quick = StageView(shot: Shot(image: picture(1600, 1000), scale: 2), display: CGMainDisplayID(), windows: [], isDirect: true) { _, hole in direct.append(hole) }

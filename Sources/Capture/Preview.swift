@@ -142,6 +142,12 @@ public enum CapturePreview {
         return AnyView(Toolbar(model: model, actions: CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {})).padding(Toolbar.margin))
     }
 
+    /// The tools as they stand under a frame that can still be put right: none of them in hand.
+    public static func looseToolbar() -> AnyView? {
+        guard let image = sample(width: 200, height: 100), let model = CanvasModel(shot: Shot(image: image, scale: 2), isLoose: true) else { return nil }
+        return AnyView(Toolbar(model: model, actions: CanvasActions(copy: {}, save: {}, pin: {}, read: {}, close: {})).padding(Toolbar.margin))
+    }
+
     /// Looks of text to check the field against: what is typed must stand where it will be drawn.
     public static let looks: [Style] = [
         Style(ink: .black, width: 6, face: .serif, heft: .regular, isItalic: true, isUnderlined: true),
