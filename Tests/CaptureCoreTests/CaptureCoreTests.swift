@@ -452,6 +452,60 @@ struct RecorderTests {
         return result
     }
 
+    /// A stretch of sound as a display's stream sends it: 48 kHz, two channels, floating point.
+    private func sound(at time: CMTime, frames: Int = 4_800) throws -> CMSampleBuffer {
+        var layout = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+                                                 mBytesPerPacket: 8, mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &layout, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+        // A quiet tone, so that there is something to encode.
+        var samples = [Float32](repeating: 0, count: frames * 2)
+        for frame in 0..<frames {
+            let value = Float32(sin(Double(frame) * 2 * .pi * 440 / 48_000) * 0.2)
+            samples[frame * 2] = value
+            samples[frame * 2 + 1] = value
+        }
+        var block: CMBlockBuffer?
+        let bytes = samples.count * MemoryLayout<Float32>.size
+        CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: bytes, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: bytes,
+                                           flags: 0, blockBufferOut: &block)
+        let data = try #require(block)
+        try samples.withUnsafeBytes { raw in
+            guard CMBlockBufferReplaceDataBytes(with: try #require(raw.baseAddress), blockBuffer: data, offsetIntoDestination: 0, dataLength: bytes) == noErr else { throw CocoaError(.fileWriteUnknown) }
+        }
+        var sample: CMSampleBuffer?
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: data, formatDescription: try #require(format), sampleCount: frames,
+                                                             presentationTimeStamp: time, packetDescriptions: nil, sampleBufferOut: &sample)
+        return try #require(sample)
+    }
+
+    @Test func aMovieTakesTheSoundOfTheMacAndPlaysWithoutItToo() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let start = CMClockGetTime(CMClockGetHostTimeClock()) - CMTime(value: 1, timescale: 1)
+        for (name, hasSoundToTake) in [("loud.mp4", true), ("silent.mp4", false)] {
+            let url = folder.appending(path: name), tape = try ScreenTape(url: url, width: 640, height: 360, hasSound: true, onEnd: {})
+            try tape.open()
+            // Sound from before the first picture has nothing to go with, and is let go.
+            if hasSoundToTake { tape.take(try sound(at: start - CMTime(value: 1, timescale: 10)), of: .audio) }
+            for index in 0..<10 {
+                tape.take(try frame(640, 360, at: start + CMTime(value: Int64(index), timescale: 10), shade: index), of: .screen)
+                if hasSoundToTake { tape.take(try sound(at: start + CMTime(value: Int64(index), timescale: 10)), of: .audio) }
+                try await Task.sleep(for: .milliseconds(4))
+            }
+            // A Mac that plays nothing while it is recorded still gets its movie.
+            let seconds = try #require(await tape.stop(), "\(name)")
+            let asset = AVURLAsset(url: url), pictures = try await asset.loadTracks(withMediaType: .video)
+            #expect(seconds >= 0.9 && pictures.count == 1, "\(name)")
+            let tracks = try await asset.loadTracks(withMediaType: .audio)
+            guard hasSoundToTake else { continue }
+            let track = try #require(tracks.first), length = try await track.load(.timeRange).duration.seconds
+            #expect(length > 0.8 && length < 1.3, "about the second of sound that went with the pictures, not \(length)")
+            let formats = try await track.load(.formatDescriptions)
+            #expect(formats.first.map { CMFormatDescriptionGetMediaSubType($0) } == kAudioFormatMPEG4AAC)
+        }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     @Test func aMovieIsNoLargerThanEveryMacCanWrite() {
         #expect(Movie.size(for: CGSize(width: 3440, height: 1440)) == (3440, 1440) && Movie.size(for: CGSize(width: 3024, height: 1964)) == (3024, 1964))
         // A display with more pixels than the encoder takes is recorded smaller, in its own proportions.
