@@ -98,9 +98,13 @@ private struct ProfileRow: View {
             if isPicked {
                 Flow(spacing: 6) {
                     PillButton("Save again") { model.keep(as: profile.name) }
-                        .help("Takes the windows as they are now as its picture for this desk")
-                    PillButton("Add this desktop") { model.add(to: profile) }
-                        .help("Adds the windows of the desktop in front to what it already holds")
+                        .help(model.reachesEveryDesktop ? "Takes the windows of every desktop as they are now as its picture for this desk"
+                            : "Takes the windows as they are now as its picture for this desk")
+                    // Only where macOS hands out one desktop at a time is a profile built up desktop by desktop.
+                    if !model.reachesEveryDesktop {
+                        PillButton("Add this desktop") { model.add(to: profile) }
+                            .help("Adds the windows of the desktop in front to what it already holds")
+                    }
                     PillButton("Rename") { model.startRenaming(profile) }
                     PillButton("Delete") { model.remove(profile) }
                 }

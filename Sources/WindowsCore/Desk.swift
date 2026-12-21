@@ -92,10 +92,13 @@ public struct OpenWindow: Equatable, Identifiable, Sendable {
     public var title: String
     public var frame: CGRect
     public var isMinimized: Bool
+    /// It is on a desktop that is not in front. It can be placed there, and stays there.
+    public var isAway: Bool
 
     public var id: Int { ticket }
 
-    public init(ticket: Int, app: String, appName: String, appPath: String = "", title: String = "", frame: CGRect, isMinimized: Bool = false) {
+    public init(ticket: Int, app: String, appName: String, appPath: String = "", title: String = "", frame: CGRect, isMinimized: Bool = false,
+                isAway: Bool = false) {
         self.ticket = ticket
         self.app = app
         self.appName = appName
@@ -103,6 +106,7 @@ public struct OpenWindow: Equatable, Identifiable, Sendable {
         self.title = title
         self.frame = frame
         self.isMinimized = isMinimized
+        self.isAway = isAway
     }
 }
 
@@ -114,9 +118,14 @@ public protocol WindowSystem: Sendable {
     /// Brings up the question, or the page of System Settings where the answer is given.
     func askForAccess()
     @MainActor func setup() -> Setup
-    /// Every window of the other apps that can be reached right now, from the front to the back.
-    /// Windows on a desktop that is not in front are out of reach: macOS offers no app a way to them.
-    func windows() -> [OpenWindow]
+    /// Whether the windows of desktops that are not in front can be reached on this Mac. Where
+    /// they cannot, a profile holds and places one desktop at a time.
+    var reachesEveryDesktop: Bool { get }
+    /// The windows of the other apps that can be reached right now, from the front to the back.
+    /// - Parameter everywhere: Those of the desktops that are not in front as well, after the
+    ///   others and marked as away. Without it only the desktop in front is looked at, which
+    ///   is quicker.
+    func windows(everywhere: Bool) -> [OpenWindow]
     /// The window the user is working in.
     func front() -> OpenWindow?
     @discardableResult func move(_ ticket: Int, to frame: CGRect) -> Bool

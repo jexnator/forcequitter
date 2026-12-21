@@ -14,6 +14,11 @@ private func window(_ ticket: Int, _ app: String, _ title: String, _ frame: CGRe
     OpenWindow(ticket: ticket, app: app, appName: app.capitalized, title: title, frame: frame, isMinimized: isMinimized)
 }
 
+/// The windows the tests look at, each time afresh.
+private extension WindowSystem {
+    func windows() -> [OpenWindow] { windows(everywhere: false) }
+}
+
 /// A desk that exists only here, with a record of what was asked of it.
 private final class Office: WindowSystem, @unchecked Sendable {
     private let lock = NSLock()
@@ -28,6 +33,8 @@ private final class Office: WindowSystem, @unchecked Sendable {
     ]
     /// Windows on a desktop that is not in front.
     private var away: Set<Int> = []
+    /// Whether this desk hands out the windows of desktops that are not in front, as a Mac of today does.
+    private var reaches = false
     /// Apps that can be started, with the windows they bring up one after the other.
     private var shelf: [String: [OpenWindow]] = [:]
     private var coming: [OpenWindow] = []
@@ -46,6 +53,7 @@ private final class Office: WindowSystem, @unchecked Sendable {
     func forget() { lock.withLock { record = [] } }
     func shut() { lock.withLock { allowed = false } }
     func fix(_ ticket: Int) { lock.withLock { _ = fixed.insert(ticket) } }
+    func reachEveryDesktop() { lock.withLock { reaches = true } }
     func unplug() { lock.withLock { desks = [wide] } }
     func stock(_ app: String, _ windows: [OpenWindow]) { lock.withLock { shelf[app] = windows } }
 
@@ -95,11 +103,20 @@ private final class Office: WindowSystem, @unchecked Sendable {
     func askForAccess() { lock.withLock { requests += 1 } }
     func setup() -> Setup { Setup(lock.withLock { desks }) }
 
-    func windows() -> [OpenWindow] {
+    var reachesEveryDesktop: Bool { lock.withLock { reaches } }
+
+    func windows(everywhere: Bool) -> [OpenWindow] {
         lock.withLock {
             // A started app brings up one more window with every look.
             if !coming.isEmpty { all.append(coming.removeFirst()) }
-            return all.filter { !away.contains($0.ticket) }
+            let front = all.filter { !away.contains($0.ticket) }
+            guard everywhere, reaches else { return front }
+            // What is on another desktop comes after what is in front, and says where it is.
+            return front + all.filter { away.contains($0.ticket) }.map { window in
+                var window = window
+                window.isAway = true
+                return window
+            }
         }
     }
 
@@ -162,6 +179,12 @@ struct WindowsModelTests {
         for _ in 0..<600 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
+    /// Keeps the windows under a name and waits for the picture, which is taken off the main thread.
+    private func keep(_ model: WindowsModel, as name: String) async {
+        model.keep(as: name)
+        await settle { !model.isCapturing }
+    }
+
     @Test func nothingRunsUntilSomebodyLooks() async {
         let office = Office(), (model, context, _) = model(office)
         model.start()
@@ -199,6 +222,8 @@ struct WindowsModelTests {
         model.query = "  Work "
         #expect(model.actions.map(\.label) == ["Keep the windows as Work"])
         try #require(model.actions.first).run()
+        #expect(model.isCapturing && model.actions.map(\.isEnabled) == [false], "one picture at a time")
+        await settle { !model.isCapturing }
         let work = try #require(model.profiles.first)
         #expect(work.name == "Work" && model.query.isEmpty && model.headline == Headline(title: "Work is kept.", detail: "4 windows in 4 apps, for this desk."))
         #expect(work.variants.keys.map { $0 } == [model.setup.key] && work.variants.values.first?.placements.map(\.app) == ["safari", "terminal", "notes", "music"])
@@ -208,11 +233,11 @@ struct WindowsModelTests {
         office.quit("music")
         model.query = "work"
         #expect(model.actions.map(\.label) == ["Take the windows as they are for Work"])
-        model.keep(as: "work")
+        await keep(model, as: "work")
         #expect(model.profiles.count == 1 && model.profiles[0].variants.count == 1 && model.picture(of: model.profiles[0]).placements.count == 3)
         // On another desk the profile gets a second picture, and the first one stays.
         office.unplug()
-        model.keep(as: "Work")
+        await keep(model, as: "Work")
         #expect(model.profiles[0].variants.count == 2 && model.picture(of: model.profiles[0]).isExact && model.setup.title == "Wide")
 
         // What is kept is there the next time the app starts.
@@ -220,7 +245,7 @@ struct WindowsModelTests {
         #expect(later.profiles.map(\.id) == model.profiles.map(\.id) && later.profiles[0].variants.mapValues(\.placements) == model.profiles[0].variants.mapValues(\.placements))
         // Without a window there is nothing to keep, and that is said.
         for app in ["safari", "terminal", "notes"] { office.quit(app) }
-        model.keep(as: "Nothing")
+        await keep(model, as: "Nothing")
         #expect(model.profiles.count == 1 && model.headline == Headline(title: "No window within reach.", detail: "There is nothing to keep on this desktop.", isAlert: true))
     }
 
@@ -228,7 +253,7 @@ struct WindowsModelTests {
         let office = Office(), (model, _, _) = model(office)
         model.start()
         model.attention(true)
-        model.keep(as: "Work")
+        await keep(model, as: "Work")
         let places = [1, 2, 3, 4].map { office.frame($0) }
         office.scatter()
         office.forget()
@@ -252,6 +277,46 @@ struct WindowsModelTests {
         #expect(model.picture(of: work).isExact == false)
     }
 
+    @Test func aProfileHoldsAndPlacesTheWindowsOfEveryDesktop() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        // A Mac that hands out the windows of desktops that are not in front, and two windows that are there.
+        office.reachEveryDesktop()
+        office.hide(2, 3)
+        model.start()
+        model.attention(true)
+        await settle { model.windows.count == 2 }
+        #expect(model.reachesEveryDesktop && model.windows.map(\.ticket) == [1, 4], "what is shown is what is in front")
+        await keep(model, as: "Work")
+        let work = try #require(model.profiles.first)
+        #expect(model.headline == Headline(title: "Work is kept.", detail: "4 windows in 4 apps on every desktop, for this desk."))
+        #expect(model.picture(of: work).placements.map(\.app) == ["safari", "music", "terminal", "notes"] && model.windows.map(\.ticket) == [1, 4])
+        let places = [1, 2, 3, 4].map { office.frame($0) }
+        office.scatter()
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        // Every window is back, the two on the other desktop without anybody going there. Only
+        // what is in front is raised: raising a window elsewhere could bring its desktop along.
+        #expect([1, 2, 3, 4].map { office.frame($0) } == places && office.isMinimized(4) == true)
+        #expect(office.events == ["move 1", "move 4", "minimize 4", "move 2", "move 3", "raise 1"])
+        #expect(model.headline == Headline(title: "Work is in place.", detail: "4 windows.") && !model.isFollowing && model.states.isEmpty)
+
+        // A window that is closed is waited for, and nobody is sent to another desktop for it.
+        office.quit("notes")
+        office.stock("notes", [])
+        office.scatter()
+        model.arrange(work)
+        await settle { model.isFollowing }
+        #expect(model.headline == Headline(title: "3 of 4 windows of Work are in place.", detail: "The others are closed. They follow as they come up."))
+        #expect(model.states.map(\.title) == ["Work waits for its windows"] && [1, 2].map { office.frame($0) } == Array(places.prefix(2)))
+        model.stopArranging()
+        #expect(model.arranging == nil && !model.isFollowing)
+        // With nothing open anywhere there is nothing to keep, on any desktop.
+        for app in ["safari", "terminal", "music"] { office.quit(app) }
+        await keep(model, as: "Nothing")
+        #expect(model.profiles.count == 1 && model.headline == Headline(title: "No window within reach.", detail: "There is nothing to keep.", isAlert: true))
+    }
+
     @Test func closedAppsAreOpenedAndTheirWindowsPlacedAsTheyComeUp() async throws {
         let office = Office(), (model, context, _) = model(office, patience: 0.05)
         model.start()
@@ -262,7 +327,7 @@ struct WindowsModelTests {
                                window(12, "notes", "Todo", CGRect(x: 4196, y: 968, width: 756, height: 472))])
         _ = await office.open("notes")
         await settle { office.windows().count == 6 }
-        model.keep(as: "Work")
+        await keep(model, as: "Work")
         let work = try #require(model.profiles.first)
         #expect(model.picture(of: work).placements.count == 6)
         let places = [10, 11, 12].map { office.frame($0) }
@@ -290,7 +355,7 @@ struct WindowsModelTests {
         let office = Office(), (model, _, _) = model(office)
         model.start()
         model.attention(true)
-        model.keep(as: "Work")
+        await keep(model, as: "Work")
         let places = [1, 2, 3].map { office.frame($0) }
         office.uninstall("music")
         office.uninstall("terminal")
@@ -308,7 +373,7 @@ struct WindowsModelTests {
         let office = Office(), (model, context, _) = model(office)
         model.start()
         model.attention(true)
-        model.keep(as: "Work")
+        await keep(model, as: "Work")
         let places = [1, 2, 3, 4].map { office.frame($0) }
         office.scatter()
         // Two of them are on the second desktop: macOS lets no app reach them from here.
@@ -333,7 +398,7 @@ struct WindowsModelTests {
         let office = Office(), (model, context, _) = model(office, patience: 0.08)
         model.start()
         model.attention(true)
-        model.keep(as: "Work")
+        await keep(model, as: "Work")
         office.hide(3)
         let work = try #require(model.profiles.first)
         model.arrange(work)
@@ -427,7 +492,7 @@ struct WindowsModelTests {
         let office = Office(), (model, _, said) = model(office)
         model.start()
         model.attention(true)
-        model.keep(as: "Work")
+        await keep(model, as: "Work")
         office.shut()
         office.forget()
         model.attention(true)
@@ -436,7 +501,7 @@ struct WindowsModelTests {
         model.headline.offer?.run()
         #expect(office.asked == 1)
         model.arrange(try #require(model.profiles.first))
-        model.keep(as: "Other")
+        await keep(model, as: "Other")
         #expect(model.arranging == nil && model.profiles.count == 1 && office.events.isEmpty && office.asked == 3)
         model.attention(false)
         model.tileFront(.leftHalf)
@@ -447,9 +512,9 @@ struct WindowsModelTests {
         let office = Office(), (model, context, _) = model(office)
         model.start()
         model.attention(true)
-        model.keep(as: "Work")
+        await keep(model, as: "Work")
         office.quit("music")
-        model.keep(as: "Call")
+        await keep(model, as: "Call")
         #expect(model.headline.title == "Call is kept." && model.profiles.map(\.name) == ["Work", "Call"])
 
         // The arrow keys pick a row; a picked profile takes the headline, and Return puts it in place.
@@ -481,6 +546,7 @@ struct WindowsModelTests {
         _ = office.windows()
         office.hide(1, 2, 3)
         model.add(to: model.profiles[1])
+        await settle { !model.isCapturing }
         #expect(model.picture(of: model.profiles[1]).placements.map(\.app) == ["safari", "terminal", "notes", "mail"])
         #expect(model.headline == Headline(title: "Meeting holds this desktop too.", detail: "4 windows in 4 apps in all."))
 

@@ -31,7 +31,7 @@ extension WindowsModel: ForcequitterModule {
             return Headline(title: profiles.count == 1 ? "1 profile for your windows." : "\(profiles.count) profiles for your windows.", detail: "This desk: \(setup.title).")
         case .arrange:
             guard let window = target else {
-                return Headline(title: "No window within reach.", detail: "The windows of another desktop come within reach when you go there.")
+                return Headline(title: "No window in front.", detail: "A place is for the window you look at. Profiles hold the windows of every desktop.")
             }
             let place = [window.title.isEmpty ? nil : window.title, setup.desk(for: window.frame)?.name].compactMap { $0 }.joined(separator: " · ")
             return Headline(title: selection == nil ? "\(window.appName) is in front." : window.appName, detail: place)
@@ -68,7 +68,8 @@ extension WindowsModel: ForcequitterModule {
         if !name.isEmpty {
             let taken = profiles.first { Self.isSame($0.name, name) }
             return [Action(id: "windows.keep", symbol: taken == nil ? "plus" : "arrow.triangle.2.circlepath",
-                           label: taken.map { "Take the windows as they are for \($0.name)" } ?? "Keep the windows as \(name)", role: .primary, isEnabled: isAllowed) { [weak self] in
+                           label: taken.map { "Take the windows as they are for \($0.name)" } ?? "Keep the windows as \(name)", role: .primary,
+                           isEnabled: isAllowed && !isCapturing) { [weak self] in
                     self?.keep(as: name)
                 }]
         }
@@ -82,7 +83,8 @@ extension WindowsModel: ForcequitterModule {
 
     public var states: [ActiveState] {
         guard isFollowing, let profile = profiles.first(where: { $0.id == arranging }) else { return [] }
-        return [ActiveState(id: "windows.following", symbol: "rectangle.3.group", title: "\(profile.name) follows you across desktops") { [weak self] in self?.stopArranging() }]
+        return [ActiveState(id: "windows.following", symbol: "rectangle.3.group",
+                            title: reachesEveryDesktop ? "\(profile.name) waits for its windows" : "\(profile.name) follows you across desktops") { [weak self] in self?.stopArranging() }]
     }
 
     public func handle(_ key: Key) -> Bool {

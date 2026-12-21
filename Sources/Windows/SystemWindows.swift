@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Hardware
 import ModuleKit
 import WindowsCore
 
@@ -9,6 +10,8 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
     private let lock = NSLock()
     /// The windows handed out, by ticket.
     private var table: [Int: AXUIElement] = [:]
+    /// The tickets of windows that were on a desktop not in front at the last look everywhere.
+    private var elsewhere: Set<Int> = []
     private var next = 1
 
     init() {
@@ -40,25 +43,46 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
         })
     }
 
-    func windows() -> [OpenWindow] {
-        let own = getpid(), order = Self.order()
-        var found: [(element: AXUIElement, app: NSRunningApplication, title: String, frame: CGRect, isMinimized: Bool, rank: Int)] = []
+    var reachesEveryDesktop: Bool { DesktopWindows.isAvailable }
+
+    func windows(everywhere: Bool) -> [OpenWindow] {
+        let own = getpid(), order = Self.order(), listed = everywhere && reachesEveryDesktop ? Self.listed() : [:]
+        var found: [(element: AXUIElement, app: NSRunningApplication, title: String, frame: CGRect, isMinimized: Bool, rank: Int, isAway: Bool)] = []
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated && app.processIdentifier != own && app.bundleIdentifier != nil {
-            for (window, title, frame, isMinimized) in Self.elements(of: app.processIdentifier) {
-                let rank = isMinimized ? nil : order.firstIndex { $0.pid == app.processIdentifier && abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.minY - frame.minY) < 2 }
-                found.append((window, app, title, frame, isMinimized, rank ?? Int.max))
+            let pid = app.processIdentifier, front: [AXUIElement] = Self.value(AXUIElementCreateApplication(pid), kAXWindowsAttribute) ?? []
+            for window in front {
+                guard let (title, frame, isMinimized) = Self.read(window) else { continue }
+                let rank = isMinimized ? nil : order.firstIndex { $0.pid == pid && abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.minY - frame.minY) < 2 }
+                found.append((window, app, title, frame, isMinimized, rank ?? Int.max, false))
+            }
+            // What the window server lists for the app beyond what the app itself hands out is
+            // on another desktop, or no window at all, which the search then does not find.
+            guard let numbers = listed[pid] else { continue }
+            let known = Set(front.compactMap(DesktopWindows.number(of:))), wanted = numbers.filter { !known.contains($0) }
+            let elements = DesktopWindows.elements(of: pid, wanted: Set(wanted))
+            for number in wanted {
+                guard let window = elements[number], let (title, frame, isMinimized) = Self.read(window) else { continue }
+                found.append((window, app, title, frame, isMinimized, Int.max, true))
             }
         }
-        // A stable sort: windows the window server does not show keep the order their app gives them.
-        let sorted = found.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.map(\.element)
+        // A stable sort: windows the window server does not show keep the order their app gives
+        // them, and what is on another desktop comes after everything that is in front.
+        let sorted = found.enumerated().sorted { ($0.element.isAway ? 1 : 0, $0.element.rank, $0.offset) < ($1.element.isAway ? 1 : 0, $1.element.rank, $1.offset) }.map(\.element)
         return lock.withLock {
             let old = table
             table = [:]
-            return sorted.map { entry in
+            let windows = sorted.map { entry in
                 let ticket = old.first { CFEqual($0.value, entry.element) }?.key ?? take()
                 table[ticket] = entry.element
-                return Self.window(ticket, entry.app, entry.title, entry.frame, entry.isMinimized)
+                return Self.window(ticket, entry.app, entry.title, entry.frame, entry.isMinimized, entry.isAway)
             }
+            if everywhere {
+                elsewhere = Set(windows.filter(\.isAway).map(\.ticket))
+            } else {
+                // A look at the desktop in front says nothing about the others: their windows keep their tickets.
+                for ticket in elsewhere where table[ticket] == nil { table[ticket] = old[ticket] }
+            }
+            return windows
         }
     }
 
@@ -71,7 +95,7 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
             }
         }
         // Forcequitter itself is in front, with its panel open: the window right behind it.
-        return windows().first { !$0.isMinimized }
+        return windows(everywhere: false).first { !$0.isMinimized }
     }
 
     @discardableResult func move(_ ticket: Int, to frame: CGRect) -> Bool {
@@ -165,16 +189,9 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
         }
     }
 
-    /// The ordinary windows of one program, as the interface hands them out, front to back.
-    static func elements(of pid: pid_t) -> [(element: AXUIElement, title: String, frame: CGRect, isMinimized: Bool)] {
-        (value(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as [AXUIElement]? ?? []).compactMap { window in
-            read(window).map { (window, $0.title, $0.frame, $0.isMinimized) }
-        }
-    }
-
-    private static func window(_ ticket: Int, _ app: NSRunningApplication, _ title: String, _ frame: CGRect, _ isMinimized: Bool) -> OpenWindow {
+    private static func window(_ ticket: Int, _ app: NSRunningApplication, _ title: String, _ frame: CGRect, _ isMinimized: Bool, _ isAway: Bool = false) -> OpenWindow {
         OpenWindow(ticket: ticket, app: app.bundleIdentifier ?? "", appName: app.localizedName ?? app.bundleIdentifier ?? "", appPath: app.bundleURL?.path ?? "",
-                   title: title, frame: frame, isMinimized: isMinimized)
+                   title: title, frame: frame, isMinimized: isMinimized, isAway: isAway)
     }
 
     private static func element(of app: NSRunningApplication) -> AXUIElement {
@@ -211,6 +228,19 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
         var origin = CGPoint.zero, size = CGSize.zero
         guard AXValueGetValue(unsafeDowncast(place, to: AXValue.self), .cgPoint, &origin), AXValueGetValue(unsafeDowncast(extent, to: AXValue.self), .cgSize, &size) else { return nil }
         return CGRect(origin: origin, size: size)
+    }
+
+    /// The numbers of everything the window server lists as a window of an app, on whatever
+    /// desktop, from the front to the back. Not all of it is a window a user would call one.
+    private static func listed() -> [pid_t: [CGWindowID]] {
+        let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var numbers: [pid_t: [CGWindowID]] = [:]
+        for entry in list {
+            guard entry[kCGWindowLayer as String] as? Int == 0, let pid = entry[kCGWindowOwnerPID as String] as? pid_t, let number = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds), frame.width >= 100, frame.height >= 60 else { continue }
+            numbers[pid, default: []].append(number)
+        }
+        return numbers
     }
 
     /// The windows on screen from the front to the back, as the window server has them.

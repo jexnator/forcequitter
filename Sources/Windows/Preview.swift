@@ -34,8 +34,9 @@ public enum WindowsPreview {
         var isAllowed = true
         func askForAccess() {}
         func setup() -> Setup { Setup([Self.wide, Self.lid]) }
-        func windows() -> [OpenWindow] { isAllowed ? Self.open : [] }
-        func front() -> OpenWindow? { windows().first }
+        var reachesEveryDesktop: Bool { true }
+        func windows(everywhere: Bool) -> [OpenWindow] { isAllowed ? Self.open : [] }
+        func front() -> OpenWindow? { windows(everywhere: false).first }
         func move(_ ticket: Int, to frame: CGRect) -> Bool { true }
         func setMinimized(_ isMinimized: Bool, _ ticket: Int) -> Bool { true }
         func raise(_ ticket: Int) {}

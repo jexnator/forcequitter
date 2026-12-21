@@ -81,7 +81,7 @@ Forcequitter uses public interfaces and respects the limits macOS sets. Where a 
 | **System Extensions**            | Network filters, VPN tunnels and drivers are started and supervised by macOS. They are tagged in the list and switched off under _Login Items & Extensions_ in System Settings. |
 | **The Login Session**            | `launchd`, `kernel_task`, `WindowServer` and `loginwindow` are shown with a lock and never ended.                                                              |
 | **Stop on Start, Not Before**    | A blocked program is ended right after it starts. Vetoing the start itself needs an entitlement that Apple grants to security vendors only.                    |
-| **Other Desktops**               | macOS gives no app a way to move a window to another desktop. A window profile places what is in front and follows as you switch desktops.                    |
+| **Other Desktops**               | macOS gives no app a way to move a window to another desktop. A window profile holds and places the windows of every desktop, each on the desktop it is on.   |
 | **Cameras**                      | macOS has no switch for a camera. Sound shows when one is in use and leads to the list of apps that may use it.                                               |
 | **The System's Charge Limit**    | Setting it needs an entitlement only Apple's own software has. Battery shows the limit macOS holds and can discharge to a level instead.                      |
 | **Other Devices**                | Radar can shut a device out of this Mac. It cannot take it off the network.                                                                                   |
@@ -104,7 +104,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Processes** | Force quit, stop the restart, block for good                                                                              | Root access for daemons (optional)            |
 | **Telemetry** | Processor, memory, graphics, heat, fans, network; readings for the menu bar; open ports and who listens on them           | Nothing                                       |
 | **Displays**  | Brightness, contrast and volume of external displays, a dimmer for those without a channel, the Mac's keys for every display | Accessibility, for the keys                |
-| **Windows**   | Profiles that open your apps and put every window back, per desk setup; halves, quarters and thirds by key or click       | Accessibility                                 |
+| **Windows**   | Profiles that open your apps and put the windows of every desktop back, per desk setup; halves and thirds by key or click   | Accessibility                                 |
 | **Sound**     | Which device plays and which listens, how loud, mute; says who has the microphone open and whether a camera is on         | Nothing                                       |
 | **Battery**   | Charge, health, heat and power; uses the battery down to a level although plugged in                                      | Root access, for the discharge                |
 | **Fans**      | Cool, full or a speed of your own, with the heat as guard                                                                 | Root access                                   |
@@ -385,7 +385,7 @@ forcequitter
 | **Target**              | **Role**                                                                                        |
 | ----------------------- | ----------------------------------------------------------------------------------------------- |
 | **ForcequitterKit**     | What app and helper share: identity, wire format, JSON store, the packet filter's anchors.      |
-| **Hardware**            | What reaches hardware over undocumented interfaces, each behind a protocol with a fallback.     |
+| **Hardware**            | What goes over undocumented interfaces, to hardware or other desktops, each with a fallback.        |
 | **ModuleKit**           | The module contract, the registry, the context that hands out clocks, the list of shortcuts.    |
 | **DesignKit**           | Tokens, the mark and shared controls.                                                           |
 | **`<Module>Core`**      | The logic of one module, and what the helper does for it. No interface code.                    |

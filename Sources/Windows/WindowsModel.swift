@@ -66,8 +66,10 @@ public final class WindowsModel {
 
     private(set) var isAllowed = true
     private(set) var setup = Setup([])
-    /// The windows within reach, from the front to the back.
+    /// The windows of the desktops in front, from the front to the back.
     private(set) var windows: [OpenWindow] = []
+    /// A picture of the windows is being taken.
+    private(set) var isCapturing = false
     private(set) var profiles: [Profile] = []
     var area = Area.profiles
     /// The window picked on the map, by its ticket.
@@ -149,7 +151,11 @@ public final class WindowsModel {
 
     /// Reads the displays and the windows. The windows are asked of every app in turn, which
     /// takes a moment: that happens off the main thread.
-    private func look(then work: @escaping @MainActor ([OpenWindow]) -> Void = { _ in }) {
+    /// - Parameters:
+    ///   - everywhere: The windows of desktops that are not in front as well, for a profile.
+    ///     What is shown stays what is in front.
+    ///   - work: Gets every window that was read.
+    private func look(everywhere: Bool = false, then work: @escaping @MainActor ([OpenWindow]) -> Void = { _ in }) {
         isAllowed = world.system.isAllowed
         let setup = world.system.setup()
         if setup != self.setup { self.setup = setup }
@@ -160,10 +166,10 @@ public final class WindowsModel {
         looks += 1
         let system = world.system, number = looks
         Task { [weak self] in
-            let windows = await Task.detached { system.windows() }.value
+            let windows = await Task.detached { system.windows(everywhere: everywhere) }.value
             guard let self else { return }
             // Of two looks that overlap, the later one says what is shown.
-            if number == looks { take(windows) }
+            if number == looks { take(windows.filter { !$0.isAway }) }
             work(windows)
         }
     }
@@ -277,57 +283,69 @@ public final class WindowsModel {
         if renaming != nil, renaming != picked { stopRenaming() }
     }
 
-    /// Keeps the windows as they are under a name. A name that is taken gets a new picture
-    /// for the desk setup at hand; the pictures of other setups stay.
+    /// Whether a profile holds and places every desktop in one go. Where macOS keeps the other
+    /// desktops out of reach, it is one desktop at a time.
+    var reachesEveryDesktop: Bool { world.system.reachesEveryDesktop }
+
+    /// Keeps the windows as they are under a name, those of every desktop that can be reached.
+    /// A name that is taken gets a new picture for the desk setup at hand; the pictures of
+    /// other setups stay.
     func keep(as name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let variant = capture() else { return }
-        if let index = profiles.firstIndex(where: { Self.isSame($0.name, name) }) {
-            profiles[index].variants[setup.key] = variant
-        } else {
-            profiles.append(Profile(name: name, variants: [setup.key: variant]))
+        guard !name.isEmpty else { return }
+        capture { [weak self] variant, away in
+            guard let self else { return }
+            if let index = profiles.firstIndex(where: { Self.isSame($0.name, name) }) {
+                profiles[index].variants[setup.key] = variant
+            } else {
+                profiles.append(Profile(name: name, variants: [setup.key: variant]))
+            }
+            persist()
+            draft = ""
+            show(Headline(title: "\(profiles.first { Self.isSame($0.name, name) }?.name ?? name) is kept.",
+                          detail: Self.contents(variant.placements) + (away > 0 ? " on every desktop, for this desk." : ", for this desk.")))
+            context.host.acknowledge()
         }
-        persist()
-        draft = ""
-        show(Headline(title: "\(profiles.first { Self.isSame($0.name, name) }?.name ?? name) is kept.", detail: Self.contents(variant.placements) + ", for this desk."))
-        context.host.acknowledge()
     }
 
     /// Adds the windows of the desktop in front to what a profile already holds for this desk
-    /// setup: the way to a profile that spans several desktops, one after the other.
+    /// setup: the way to a profile that spans several desktops where macOS hands out one at a time.
     func add(to profile: Profile) {
-        guard let index = profiles.firstIndex(where: { $0.id == profile.id }), let fresh = capture() else { return }
-        var variant = profiles[index].variants[setup.key] ?? Profile.Variant(setup: setup.title, placements: [], savedAt: world.now())
-        // A window that is in the picture already takes its new place; the others join at the back.
-        for placement in fresh.placements {
-            if let old = variant.placements.firstIndex(where: { $0.app == placement.app && $0.title == placement.title }) {
-                variant.placements[old] = placement
-            } else {
-                variant.placements.append(placement)
+        capture { [weak self] fresh, _ in
+            guard let self, let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+            var variant = profiles[index].variants[setup.key] ?? Profile.Variant(setup: setup.title, placements: [], savedAt: world.now())
+            // A window that is in the picture already takes its new place; the others join at the back.
+            for placement in fresh.placements {
+                if let old = variant.placements.firstIndex(where: { $0.app == placement.app && $0.title == placement.title }) {
+                    variant.placements[old] = placement
+                } else {
+                    variant.placements.append(placement)
+                }
             }
+            variant.savedAt = world.now()
+            profiles[index].variants[setup.key] = variant
+            persist()
+            show(Headline(title: "\(profile.name) holds this desktop too.", detail: Self.contents(variant.placements) + " in all."))
+            context.host.acknowledge()
         }
-        variant.savedAt = world.now()
-        profiles[index].variants[setup.key] = variant
-        persist()
-        show(Headline(title: "\(profile.name) holds this desktop too.", detail: Self.contents(variant.placements) + " in all."))
-        context.host.acknowledge()
     }
 
-    /// Takes down the windows within reach. Nil, with the reason said, if there is nothing to take down.
-    private func capture() -> Profile.Variant? {
-        guard world.system.isAllowed else {
-            refuse()
-            return nil
+    /// Takes down the windows within reach at the user's press and hands the picture over, with
+    /// how many of them are on a desktop that is not in front. Nothing is handed over, and the
+    /// reason is said, if there is nothing to take down.
+    private func capture(then keep: @escaping @MainActor (Profile.Variant, Int) -> Void) {
+        guard world.system.isAllowed else { return refuse() }
+        guard !isCapturing else { return }
+        isCapturing = true
+        look(everywhere: true) { [weak self] windows in
+            guard let self else { return }
+            isCapturing = false
+            let placements = Arranger.capture(windows, in: setup)
+            guard !placements.isEmpty else {
+                return show(Headline(title: "No window within reach.", detail: reachesEveryDesktop ? "There is nothing to keep." : "There is nothing to keep on this desktop.", isAlert: true))
+            }
+            keep(Profile.Variant(setup: setup.title, placements: placements, savedAt: world.now()), windows.count(where: \.isAway))
         }
-        // One look at the user's press, so that the picture is of this very moment.
-        setup = world.system.setup()
-        take(world.system.windows())
-        let placements = Arranger.capture(windows, in: setup)
-        guard !placements.isEmpty else {
-            show(Headline(title: "No window within reach.", detail: "There is nothing to keep on this desktop.", isAlert: true))
-            return nil
-        }
-        return Profile.Variant(setup: setup.title, placements: placements, savedAt: world.now())
     }
 
     func startRenaming(_ profile: Profile) {
@@ -399,8 +417,9 @@ public final class WindowsModel {
 
     // MARK: Putting a profile in place
 
-    /// Opens the apps of a profile that are closed, and sends every window to its place. Windows
-    /// on another desktop follow when the user goes there.
+    /// Opens the apps of a profile that are closed, and sends every window to its place, on
+    /// whatever desktop it is. Where macOS keeps other desktops out of reach, their windows
+    /// follow when the user goes there.
     func arrange(_ profile: Profile) {
         guard world.system.isAllowed else { return refuse() }
         if run != nil { endRun() }
@@ -442,7 +461,7 @@ public final class WindowsModel {
 
     private func step() {
         guard run != nil else { return }
-        look { [weak self] windows in self?.place(windows) }
+        look(everywhere: true) { [weak self] windows in self?.place(windows) }
     }
 
     private func place(_ windows: [OpenWindow]) {
@@ -472,8 +491,9 @@ public final class WindowsModel {
                 placed.append((entry.order, window, entry.placement.isMinimized))
             }
         }
-        // From the back to the front, so that what was in front is in front again.
-        for entry in placed.sorted(by: { $0.order > $1.order }) where !entry.isMinimized { world.system.raise(entry.window.ticket) }
+        // From the back to the front, so that what was in front is in front again. A window on
+        // another desktop is left where it lies there: raising it could bring its desktop along.
+        for entry in placed.sorted(by: { $0.order > $1.order }) where !entry.isMinimized && !entry.window.isAway { world.system.raise(entry.window.ticket) }
         self.run = run
         if !placed.isEmpty, isOnScreen { look() }
         if run.left.isEmpty { return finish() }
@@ -485,14 +505,15 @@ public final class WindowsModel {
         }
     }
 
-    /// What is left has no window on the desktop in front. macOS lets no app reach into
-    /// another desktop, so the rest follows when the user goes there.
+    /// What is left has no window within reach: it is closed, or on a desktop macOS keeps out
+    /// of reach. It follows when it comes up, or when the user goes to where it is.
     private func follow() {
         guard let run, !run.isFollowing else { return }
         self.run?.isFollowing = true
         isFollowing = true
         show(Headline(title: "\(run.used.count) of \(run.total) windows of \(run.name) are in place.",
-                      detail: "The others are on another desktop, or closed. Go to their desktop and they follow."), staying: true)
+                      detail: reachesEveryDesktop ? "The others are closed. They follow as they come up."
+                          : "The others are on another desktop, or closed. Go to their desktop and they follow."), staying: true)
         let stop = world.system.watch { [weak self] in
             Task { @MainActor in self?.desktopChanged() }
         }

@@ -27,7 +27,7 @@ flowchart TD
 | Target               | Holds                                                        | May import                         |
 | -------------------- | ------------------------------------------------------------ | ---------------------------------- |
 | `ForcequitterKit`    | Identity, wire format, JSON store                            | Foundation, Security, XPC          |
-| `Hardware`           | Everything that reaches hardware over undocumented interfaces, each behind a protocol | IOKit, CoreGraphics |
+| `Hardware`           | Hardware and other desktops over undocumented interfaces, each behind a protocol        | IOKit, CoreGraphics |
 | `<Name>Core`         | Logic of one module, and what the helper does for it         | ForcequitterKit, system frameworks without interface code |
 | `DesignKit`          | Tokens, the mark, shared controls and rows                   | SwiftUI, AppKit                    |
 | `ModuleKit`          | Module contract, registry, context, pulse, helper client     | ForcequitterKit, SwiftUI           |
@@ -44,7 +44,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | Processes | sysctl, libproc, kqueue | Terminate, restore launchd jobs             | The block list watch, set off by process events    |
 | Telemetry | `Hardware`              | None                                        | A look every 4 s, only for readings in the menu bar |
 | Displays  | `Hardware`              | None                                        | The key routing, set off by key presses            |
-| Windows   | Accessibility           | None                                        | Nothing; a profile follows across desktops for three minutes |
+| Windows   | Accessibility, `Hardware` | None                                        | Nothing; a profile waits three minutes for windows to come       |
 | Sound     | Core Audio, Core Media I/O | None                                     | Nothing                                            |
 | Battery   | `Hardware`              | Discharge to a level, stop, report          | A discharge, held by the helper                    |
 | Fans      | `Hardware`              | Hold a plan, release, report                | A fan plan, held by the helper                     |
