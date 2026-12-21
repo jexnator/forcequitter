@@ -52,7 +52,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | Capture   | ScreenCaptureKit, AVFoundation, Vision | None                         | A recording, a pinned capture                      |
 | Radar     | `TelemetryCore`         | Read the neighbour table, raise the fence   | The fence, renewed every 30 s while devices are shut out |
 | Lockdown  | `Hardware`, `ToolsCore` | Block all traffic, lift it, Wi-Fi, report   | A seal, in force until it is lifted                |
-| Storage   | fts                     | None                                        | Nothing; a look runs to its end                    |
+| Storage   | fts, `ProcessesCore`    | None                                        | Nothing; a look runs to its end                    |
 | Tools     | `Hardware`              | Power switches for quiet sleep              | Keep awake, mic lock, clean mode                   |
 | Launcher  | Spotlight's index       | None                                        | Nothing                                            |
 

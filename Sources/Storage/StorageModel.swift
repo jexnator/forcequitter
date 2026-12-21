@@ -2,6 +2,7 @@ import AppKit
 import ForcequitterKit
 import ModuleKit
 import Observation
+import ProcessesCore
 import StorageCore
 
 /// State and behaviour behind Storage: where the room on the disk went, what can go without
@@ -42,6 +43,8 @@ public final class StorageModel {
             NSRunningApplication.runningApplications(withBundleIdentifier: identifier).forEach { $0.terminate() }
         }
         var remove: @Sendable ([URL], Remover.Way, [URL]) -> [URL] = { Remover.remove($0, way: $1, within: $2) }
+        /// Takes a job of the user out of launchd, by the name launchd knows it under.
+        var unload: @Sendable (String) -> Void = { Launchd.unload(LaunchdService(domain: Launchd.domain, label: $0)) }
         var scan: @Sendable (URL, (Int, String) -> Void, () -> Bool) -> SpaceMap? = { SpaceScan.look(at: $0, progress: $1, isCancelled: $2) }
         var survey: @Sendable (URL, Set<String>, () -> Bool) -> [Pile] = { Cleaner.survey(home: $0, busy: $1, isCancelled: $2) }
         var apps: @Sendable ([URL]) -> [AppBundle] = { Leftovers.apps(in: $0) }
@@ -429,6 +432,11 @@ public final class StorageModel {
         let roots = [app.url.deletingLastPathComponent()] + Set(going.map(\.place)).map { library.appending(path: $0) }
         let bytes = (sizes[app.id] ?? 0) + going.reduce(0) { $0 + $1.bytes }
         Task.detached { [weak self] in
+            // A job launchd still has loaded would keep running from a file that is gone: it is
+            // taken out first, by the name its own file gives it.
+            for agent in going where agent.place == "LaunchAgents" {
+                if let label = Leftovers.label(of: agent.url) { world.unload(label) }
+            }
             let stayed = world.remove([app.url] + going.map(\.url), way, roots)
             await self?.uninstalled(app, bytes, going.count, stayed, way)
         }

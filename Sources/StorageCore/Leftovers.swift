@@ -111,6 +111,14 @@ public enum Leftovers {
         return own + shared + systemPlaces.flatMap { look(in: system, $0, byName: false, isSystemWide: true) }
     }
 
+    /// The name launchd knows a job under, read from the file that describes it. Nil for what
+    /// is no such file.
+    public static func label(of job: URL) -> String? {
+        guard job.pathExtension == "plist", let data = try? Data(contentsOf: job),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return plist["Label"] as? String
+    }
+
     /// Letters and digits only, in small letters: "Brave-Browser" and "Brave Browser" are the same.
     static func plain(_ name: String) -> String {
         String(name.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains))

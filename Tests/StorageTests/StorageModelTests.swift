@@ -17,6 +17,8 @@ private final class Desk {
     let removed = Record()
     /// Paths that stay whatever is asked: as if macOS held them.
     let held = Record()
+    /// Jobs that were taken out of launchd.
+    let unloaded = Record()
 
     final class Record: @unchecked Sendable {
         private let lock = NSLock()
@@ -54,7 +56,8 @@ private final class Desk {
         world.quit = { self.quit.append($0) }
         world.reveal = { self.revealed.append($0.lastPathComponent) }
         world.openSettings = { self.opened += 1 }
-        let removed = removed, held = held
+        let removed = removed, held = held, unloaded = unloaded
+        world.unload = { unloaded.add($0) }
         // Really removed, but never by way of the Trash of whoever runs the tests.
         world.remove = { urls, way, roots in
             removed.add("\(way.rawValue): " + urls.map(\.lastPathComponent).joined(separator: ", "))
@@ -221,6 +224,9 @@ struct StorageModelTests {
             try desk.file("home/Library/\(path)", kilobytes: 500)
         }
         try desk.file("System/LaunchDaemons/com.maker.app.helper.plist")
+        let agent = desk.home.appending(path: "Library/LaunchAgents/com.maker.app.agent.plist")
+        try FileManager.default.createDirectory(at: agent.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["Label": "com.maker.app.agent", "ProgramArguments": ["/usr/bin/true"]], format: .xml, options: 0).write(to: agent)
         model.start()
         model.attention(true)
         #expect(model.apps.isEmpty && context.notes.isEmpty, "the apps are read when their page is opened")
@@ -241,12 +247,12 @@ struct StorageModelTests {
         // The arrow keys pick an app, and what it left behind is looked for.
         #expect(model.handle(.down(extending: false)) && model.chosenApp?.name == "Maker")
         await settle { !model.isLookingForLeftovers }
-        #expect(model.leftovers.map(\.url.lastPathComponent) == ["Maker", "com.maker.app", "com.maker.app.plist", "com.maker.app.helper.plist"] && model.going.count == 3)
-        #expect(model.headline == Headline(title: "Maker", detail: "4.7 MB with 3 leftovers."))
+        #expect(model.leftovers.map(\.url.lastPathComponent) == ["Maker", "com.maker.app", "com.maker.app.plist", "com.maker.app.agent.plist", "com.maker.app.helper.plist"])
+        #expect(model.going.count == 4 && model.headline == Headline(title: "Maker", detail: "4.7 MB with 4 leftovers."))
         // One of them is kept; the one in the Library of the whole Mac is never ours to remove.
         model.toggle(model.leftovers[2])
-        model.toggle(model.leftovers[3])
-        #expect(model.going.map(\.url.lastPathComponent) == ["Maker", "com.maker.app"] && model.headline.detail == "4.2 MB with 2 leftovers.")
+        model.toggle(model.leftovers[4])
+        #expect(model.going.map(\.url.lastPathComponent) == ["Maker", "com.maker.app", "com.maker.app.agent.plist"] && model.headline.detail == "4.2 MB with 3 leftovers.")
 
         // A running app is not removed from under itself.
         desk.running = [("com.maker.app", "Maker")]
@@ -260,10 +266,13 @@ struct StorageModelTests {
         // The first press asks, the second one removes: the app and what goes with it, nothing else.
         model.uninstall()
         #expect(model.isArmed && model.headline == Headline(title: "Really remove Maker?", detail: "It goes to the Trash, 4.2 MB in all. Press again.", isAlert: true))
+        #expect(desk.unloaded.all.isEmpty, "nothing is touched before the second press")
         #expect(model.actions.first?.label == "Press again to remove Maker")
         model.uninstall()
         await settle { model.headline.title == "Maker is in the Trash." }
-        #expect(desk.removed.all == ["trash: Maker.app, Maker, com.maker.app"] && model.headline.detail == "4.2 MB with 2 leftovers.")
+        #expect(desk.removed.all == ["trash: Maker.app, Maker, com.maker.app, com.maker.app.agent.plist"] && model.headline.detail == "4.2 MB with 3 leftovers.")
+        // The job launchd may still have loaded was taken out by the name its own file gives it.
+        #expect(desk.unloaded.all == ["com.maker.app.agent"])
         #expect(model.apps.map(\.name) == ["Other"] && model.chosen == nil && model.leftovers.isEmpty)
         let library = desk.home.appending(path: "Library")
         #expect(!FileManager.default.fileExists(atPath: desk.root.appending(path: "Applications/Maker.app").path) && !FileManager.default.fileExists(atPath: library.appending(path: "Caches/com.maker.app").path))

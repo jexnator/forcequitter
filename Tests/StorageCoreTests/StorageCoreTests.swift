@@ -230,6 +230,11 @@ struct LeftoverTests {
         // With the other one not installed, its settings count as this app's: they begin with its identifier.
         #expect(Leftovers.find(for: maker, among: [maker], library: library, system: system).contains { $0.url.lastPathComponent == "com.maker.app.pro.plist" })
         #expect(Leftovers.isOwned("COM.Maker.App.plist", by: "com.maker.app") && !Leftovers.isOwned("com.maker.application", by: "com.maker.app"))
+        // A launch agent says by which name launchd knows it; anything else says nothing.
+        let job = tree.root.appending(path: "Library/LaunchAgents/com.maker.app.agent.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["Label": "com.maker.agent", "RunAtLoad": true], format: .xml, options: 0).write(to: job)
+        #expect(Leftovers.label(of: job) == "com.maker.agent" && Leftovers.label(of: library.appending(path: "Preferences/com.maker.app.plist")) == nil)
+        #expect(Leftovers.label(of: library.appending(path: "Caches/com.maker.app/blob")) == nil && Leftovers.label(of: tree.root.appending(path: "missing.plist")) == nil)
         // An identifier of one word owns nothing, and one of two words only the thing itself:
         // it could as well be the maker of other apps.
         #expect(!Leftovers.isOwned("com.maker.app.plist", by: "com") && !Leftovers.isOwned("maker", by: "maker") && !Leftovers.isOwned("com..plist", by: "com."))
