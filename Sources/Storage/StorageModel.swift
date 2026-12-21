@@ -303,7 +303,7 @@ public final class StorageModel {
         hold.release()
         isSurveying = false
         volume = world.volume(world.home)
-        let rest = stayed == 0 ? "" : stayed == 1 ? " 1 thing stayed: it is in use." : " \(stayed) things stayed: they are in use."
+        let rest = stayed == 0 ? "" : stayed == 1 ? " 1 thing stayed: in use, or held by macOS." : " \(stayed) things stayed: in use, or held by macOS."
         show(Headline(title: way == .trash ? "\(Bytes.text(bytes)) moved to the Trash." : "\(Bytes.text(bytes)) freed.",
                       detail: (way == .trash ? "The room is free once the Trash is emptied." : "Gone for good.") + rest, isAlert: bytes <= 0))
         if bytes > 0 { context.host.acknowledge() }

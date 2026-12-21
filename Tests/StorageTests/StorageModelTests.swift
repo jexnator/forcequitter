@@ -209,7 +209,7 @@ struct StorageModelTests {
         desk.held.add("repository")
         model.clean()
         await settle { model.headline.title == "Zero KB freed." }
-        #expect(model.headline == Headline(title: "Zero KB freed.", detail: "Gone for good. 1 thing stayed: it is in use.", isAlert: true) && desk.removed.all.last == "forGood: repository")
+        #expect(model.headline == Headline(title: "Zero KB freed.", detail: "Gone for good. 1 thing stayed: in use, or held by macOS.", isAlert: true) && desk.removed.all.last == "forGood: repository")
     }
 
     @Test func anAppGoesWithWhatItLeftBehind() async throws {
