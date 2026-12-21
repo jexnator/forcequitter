@@ -7,7 +7,7 @@ import WindowsCore
 public enum WindowsModule {
     public static let manifest = ModuleManifest(
         id: "windows", title: "Windows", symbol: "rectangle.3.group",
-        summary: "Your windows back in place for each desk setup, and a place for every window"
+        summary: "Window profiles per desk setup, and a place by key"
     ) { WindowsModel(context: $0) }
 }
 

@@ -8,7 +8,7 @@ import SwiftUI
 public enum SoundModule {
     public static let manifest = ModuleManifest(
         id: "sound", title: "Sound", symbol: "speaker.wave.2",
-        summary: "Output, microphone and camera: which, how loud, and whether in use"
+        summary: "Output, microphone and camera, and who uses them"
     ) { SoundModel(context: $0) }
 }
 

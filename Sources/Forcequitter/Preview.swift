@@ -113,7 +113,9 @@ enum Preview {
         for (name, shell) in scenes where wanted(name) {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 let suffix = appearance == .darkAqua ? "dark" : "light"
-                write(render(PanelView(shell: shell), size: Theme.panelSize, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
+                // A list that is longer than the panel is drawn on a taller one, to be read in one piece.
+                let size = name == "check-roster-off" ? CGSize(width: Theme.panelSize.width, height: 1_240) : Theme.panelSize
+                write(render(PanelView(shell: shell), size: size, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
             }
         }
         // The editor is a window of its own, and its tools also stand under a fresh capture.
@@ -233,8 +235,15 @@ enum Preview {
         roster.open("displays")
         let rosterList = shell(everything)
         rosterList.toggleModules()
+        // The same list with everything off but the first: each row says what switching it on gets you.
+        let rosterOff = shell(everything)
+        for manifest in everything.dropFirst() { rosterOff.setEnabled(manifest.id, false) }
+        rosterOff.toggleModules()
+        // Every shortcut the modules offer, as the list of shortcuts holds them.
+        let keys = shell([processes, CaptureModule.manifest, WindowsModule.manifest, SoundModule.manifest])
+        keys.openShortcuts()
         return [("modules", modules), ("palette", palette), ("palette-all", paletteEmpty), ("palette-sum", sum), ("palette-complete", completing),
-                ("check-dock", dock), ("check-dock-full", full), ("check-roster", roster), ("check-roster-modules", rosterList),
+                ("check-dock", dock), ("check-dock-full", full), ("check-roster", roster), ("check-roster-modules", rosterList), ("check-roster-off", rosterOff), ("check-shortcuts", keys),
                 ("check-chips", chips), ("check-chips-many", manyChips), ("check-modules", sheet), ("check-nothing-on", nothing)]
     }
 

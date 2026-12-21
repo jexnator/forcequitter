@@ -9,7 +9,7 @@ import SwiftUI
 public enum CaptureModule {
     public static let manifest = ModuleManifest(
         id: "capture", title: "Capture", symbol: "camera.viewfinder",
-        summary: "Screenshots with arrows and steps, text reading, pins, screen recordings",
+        summary: "Screenshots to draw on, text reading, recordings",
         probe: {
             CGPreflightScreenCaptureAccess() ? .ready : .limited("Needs Screen Recording under Privacy & Security. macOS asks at the first capture.")
         }
