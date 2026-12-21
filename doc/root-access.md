@@ -41,14 +41,20 @@ make install IDENTITY="Developer ID Application: Your Name (TEAMID)"
 
 ## What the Helper Does
 
-The helper answers typed calls and nothing else: no shell, no generic file access. Each module declares its own calls; the process module has two.
+The helper answers typed calls and nothing else: no shell, no generic file access. Each module declares its own calls, and only what can be decoded into one of them reaches the helper's code.
 
-| **Request**   | **Input**                         | **Effect**                                                                 |
-| ------------- | --------------------------------- | -------------------------------------------------------------------------- |
-| **Terminate** | A program path and a verdict      | Runs the same termination as the app, as root, see [How It Works](how-it-works.md) |
-| **Restore**   | launchd job labels                | Re-enables jobs in the system domain when you unblock a program and loads them again from `/Library/LaunchDaemons` |
+| **Module**    | **Request**                 | **Input**                              | **Effect**                                                                 |
+| ------------- | --------------------------- | -------------------------------------- | -------------------------------------------------------------------------- |
+| **Processes** | Terminate                   | A program path and a verdict           | Runs the same termination as the app, as root, see [How It Works](how-it-works.md) |
+| **Processes** | Restore                     | launchd job labels                     | Re-enables jobs in the system domain when you unblock a program and loads them again from `/Library/LaunchDaemons` |
+| **Tools**     | Power                       | A power source and named switches      | Sets those switches of `pmset` to 0 or 1 for quiet sleep, nothing else     |
+| **Boost**     | Energy                      | One of the energy modes                | Sets High Power Mode for as long as the boost lasts                        |
+| **Fans**      | Hold, release, report       | A fan plan                             | Holds fan speeds within the limits the fans report, with the heat as guard |
+| **Battery**   | Drain, stop, report         | A level in percent                     | Runs on battery down to that level although plugged in                     |
+| **Lockdown**  | Block, unblock, Wi-Fi, report | Nothing, or on and off               | Loads a rule that blocks all traffic into its own anchor of the packet filter, or takes it out |
+| **Radar**     | Neighbours, fence           | Addresses that were checked one by one | Reads the neighbour table; shuts exactly those addresses out of this Mac in its own anchor |
 
-It exits 30 seconds after its last request. No root process stays behind.
+A fan plan, a discharge and a fence are held for the app that asked: each ends when that app's connection ends, and a marker lets the helper clean up after a crash. A seal is the exception on purpose: quitting the app must not be a way out of a lockdown, so it stays in force until it is lifted in the app or by `Forcequitter --reset`. The helper exits 30 seconds after its last request once nothing is held. No root process stays behind.
 
 ## Trust Model
 
@@ -60,6 +66,9 @@ It exits 30 seconds after its last request. No root process stays behind.
 | A request targets the login session              | `launchd`, `kernel_task`, `WindowServer` and `loginwindow` are refused by the code both sides share        |
 | A process claims to be someone else's launchd job | Jobs are looked up in launchd by process ID, never read from the process itself                          |
 | A crafted job label addresses a whole domain     | Labels that are empty or contain `/`, spaces or control characters never reach `launchctl`                |
+| A request smuggles a rule into the packet filter | Only single addresses that parse as such reach `pfctl`, each in a rule the helper writes itself            |
+| Rules of other software are damaged              | Both anchors are hooked in next to what is there and taken out again; the fence yields to foreign rules    |
+| Something stays held after the app is gone       | Fans, a discharge and the fence are tied to the connection of the app that asked and released when it ends |
 
 The team identifier is read from the signature at run time. Nothing in the source is tied to one developer account.
 

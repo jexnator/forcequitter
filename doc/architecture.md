@@ -37,6 +37,25 @@ flowchart TD
 
 A new module is two targets, one line in `Package.swift` and one line in `Roster.swift`.
 
+## Modules
+
+| Module    | Core builds on          | Calls to the helper                         | Runs while the panel is closed                     |
+| --------- | ----------------------- | ------------------------------------------- | -------------------------------------------------- |
+| Processes | sysctl, libproc, kqueue | Terminate, restore launchd jobs             | The block list watch, set off by process events    |
+| Telemetry | `Hardware`              | None                                        | A look every 4 s, only for readings in the menu bar |
+| Displays  | `Hardware`              | None                                        | The key routing, set off by key presses            |
+| Windows   | Accessibility           | None                                        | Nothing; a profile follows across desktops for three minutes |
+| Sound     | Core Audio, Core Media I/O | None                                     | Nothing                                            |
+| Battery   | `Hardware`              | Discharge to a level, stop, report          | A discharge, held by the helper                    |
+| Fans      | `Hardware`              | Hold a plan, release, report                | A fan plan, held by the helper                     |
+| Boost     | `ProcessesCore`         | High Power Mode                             | Slowing and freezing, set off by app switches      |
+| Capture   | ScreenCaptureKit, AVFoundation, Vision | None                         | A recording, a pinned capture                      |
+| Radar     | `TelemetryCore`         | Read the neighbour table, raise the fence   | The fence, renewed every 30 s while devices are shut out |
+| Lockdown  | `Hardware`, `ToolsCore` | Block all traffic, lift it, Wi-Fi, report   | A seal, in force until it is lifted                |
+| Storage   | fts                     | None                                        | Nothing; a look runs to its end                    |
+| Tools     | `Hardware`              | Power switches for quiet sleep              | Keep awake, mic lock, clean mode                   |
+| Launcher  | Spotlight's index       | None                                        | Nothing                                            |
+
 ## The Module Contract
 
 | Member                  | Purpose                                                                    |
@@ -66,6 +85,9 @@ The rule is enforced by construction, then by tests, then by measurement.
 | Lint test    | Module targets must not contain `Timer`, `asyncAfter`, `Task.sleep`, event taps or event monitors. Exceptions are listed with their reason |
 | Module test  | Every shipped module is idle with the panel closed, and gone with an empty ledger once switched off     |
 | Measurement  | `make footprint` reports memory, processor time and wakeups of the installed app                       |
+| Displays off | The pulse rests while every display sleeps, from the moment the app starts                              |
+
+The menu bar has a rule of its own. macOS draws a status item again for the menu bar of every display each time it changes, which costs about 45 ms whatever the picture is made of. So a module changes what it shows there only when it has something to say: readings follow at once what moves and after three looks what merely trembles, and a recording shows that it runs, not its seconds.
 
 ## Hardware and Versions
 
@@ -99,3 +121,9 @@ Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `
 | `palette.json`   | How often each command was run, for ranking        |
 | `blocklist.json` | Blocked programs                                   |
 | `displays.json`  | Whether the Mac's keys are used, and shades per display |
+| `shortcuts.json` | Keys the user gave a shortcut, or took from it     |
+| `telemetry.json` | The readings shown in the menu bar                 |
+| `windows.json`   | Window profiles, one picture per desk setup        |
+| `radar.json`, `radar-view.json`, `speed.json` | Names given to devices and which are shut out, the view, past speed measurements |
+| `capture.json`, `storage.json` | Whether a recording takes the Mac's sound; whether removing skips the Trash |
+| `boost.json`, `fans.json`, `battery.json`, `lockdown.json`, `tools.json` | What each of these modules was asked to do |

@@ -10,7 +10,7 @@
   </a>
 
   <p align="center">
-    A menu bar app that force quits anything on your Mac and keeps blocked software from coming back
+    A control centre in the menu bar: force quit and block anything, and a dozen more tools that cost nothing while they are off
     <br />
     <a href="#getting-started"><strong>Install it »</strong></a>
     <br />
@@ -30,6 +30,7 @@
   <ol>
     <li><a href="#about-the-project">About The Project</a></li>
     <li><a href="#which-scope-gets-handled">Which Scope Gets Handled?</a></li>
+    <li><a href="#modules">Modules</a></li>
     <li><a href="#built-with">Built With</a></li>
     <li><a href="#getting-started">Getting Started</a></li>
     <li><a href="#usage">Usage</a></li>
@@ -45,9 +46,9 @@
 
 ## About The Project
 
-Some apps live in the menu bar and offer no way to quit. Kill their process and macOS starts them again ten seconds later, because launchd was told to keep them alive. Apple's Force Quit window does not even list them.
+Some apps live in the menu bar and offer no way to quit. Kill their process and macOS starts them again ten seconds later, because launchd was told to keep them alive. Forcequitter ends a program with all of its helpers, unloads the jobs that would restart it, and stops it on every later start if you block it.
 
-Forcequitter sits in the menu bar and lists everything that runs: apps, menu bar agents, background processes and macOS itself. It ends a program together with all of its helper processes and unloads the launchd jobs that would restart it. Block a program and it is stopped every time it tries to start, until you unblock it.
+Around that kill switch grew a set of tools a power user otherwise installs one by one: display control, window profiles, captures, a network radar, fan and battery control, a cleaner. Each is a module. A module that is off does not exist at run time, and one that is on works only while it is looked at or used.
 
 <div align="center">
   <img src="doc/img/demo.gif" alt="Ticking an app, force quitting it, blocking two background agents" width="436">
@@ -57,9 +58,9 @@ Forcequitter sits in the menu bar and lists everything that runs: apps, menu bar
 
 ## Which Scope Gets Handled?
 
-Forcequitter only acts on what you tick. It never ends or blocks anything on its own, apart from enforcing the block list you built.
+Forcequitter only acts on what you ask for. It never ends, blocks, moves or removes anything on its own, apart from enforcing the block list you built.
 
-### What Forcequitter Does
+### What Force Quitting Does
 
 | **Task**                         | **Description**                                                                                                                                              |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -72,19 +73,53 @@ Forcequitter only acts on what you tick. It never ends or blocks anything on its
 
 ### What Stays With macOS
 
+Forcequitter uses public interfaces and respects the limits macOS sets. Where a limit ends what a module can do, the module says so instead of working around it.
+
 | **Limit**                        | **Description**                                                                                                                                              |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Shielded Processes**           | Security software with an Endpoint Security client can veto every signal to its own processes, also from root. Forcequitter names who vetoes, tags the program as protected and stops trying. It does not work around the veto. |
 | **System Extensions**            | Network filters, VPN tunnels and drivers are started and supervised by macOS. They are tagged in the list and switched off under _Login Items & Extensions_ in System Settings. |
 | **The Login Session**            | `launchd`, `kernel_task`, `WindowServer` and `loginwindow` are shown with a lock and never ended.                                                              |
-| **macOS Itself**                 | System software can be force quit, and macOS restarts what it needs. It cannot be blocked.                                                                    |
 | **Stop on Start, Not Before**    | A blocked program is ended right after it starts. Vetoing the start itself needs an entitlement that Apple grants to security vendors only.                    |
-| **Blocks Need Forcequitter**     | The watch runs inside the app. Turn on _Launch at Login_ so blocks hold after a restart. Disabled launchd jobs stay disabled either way.                       |
+| **Other Desktops**               | macOS gives no app a way to move a window to another desktop. A window profile places what is in front and follows as you switch desktops.                    |
+| **Cameras**                      | macOS has no switch for a camera. Sound shows when one is in use and leads to the list of apps that may use it.                                               |
+| **The System's Charge Limit**    | Setting it needs an entitlement only Apple's own software has. Battery shows the limit macOS holds and can discharge to a level instead.                      |
+| **Other Devices**                | Radar can shut a device out of this Mac. It cannot take it off the network.                                                                                   |
+| **Protected Folders**            | Without Full Disk Access macOS keeps Mail, Messages and the like shut. Storage names what it could not look into.                                             |
 
 <div align="center">
   <img src="doc/img/apps-dark.png" alt="Apps with two of them ticked" width="285">
   <img src="doc/img/background-light.png" alt="Background programs in light appearance" width="285">
   <img src="doc/img/blocked-dark.png" alt="Block list" width="285">
+</div>
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+## Modules
+
+Switched on and off under _Modules and settings_. Processes and the Launcher are on after the first start.
+
+| **Module**    | **What It Does**                                                                                                          | **Asks For**                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| **Processes** | Force quit, stop the restart, block for good                                                                              | Root access for daemons (optional)            |
+| **Telemetry** | Processor, memory, graphics, heat, fans, network; readings for the menu bar; open ports and who listens on them           | Nothing                                       |
+| **Displays**  | Brightness, contrast and volume of external displays, a dimmer for those without a channel, the Mac's keys for every display | Accessibility, for the keys                |
+| **Windows**   | Profiles that open your apps and put every window back, per desk setup; halves, quarters and thirds by key or click       | Accessibility                                 |
+| **Sound**     | Which device plays and which listens, how loud, mute; says when a microphone or a camera is in use                        | Nothing                                       |
+| **Battery**   | Charge, health, heat and power; uses the battery down to a level although plugged in                                      | Root access, for the discharge                |
+| **Fans**      | Cool, full or a speed of your own, with the heat as guard                                                                 | Root access                                   |
+| **Boost**     | The app in front gets the machine; the others are slowed or frozen while they wait                                        | Root access, for High Power Mode              |
+| **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; screen recordings                         | Screen Recording                              |
+| **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for the fence      |
+| **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
+| **Storage**   | Where the disk space went, what can go without being missed, apps removed with their leftovers                            | Full Disk Access, to see everything (optional) |
+| **Tools**     | Keep awake, mic lock, clean mode for wiping the keyboard, eject all, quiet sleep                                          | Accessibility for clean mode, root access for quiet sleep |
+| **Launcher**  | Apps, files and sums in the command palette                                                                               | Nothing                                       |
+
+<div align="center">
+  <img src="doc/img/telemetry-dark.png" alt="Readings of the machine" width="285">
+  <img src="doc/img/displays-mixed-dark.png" alt="Three displays, each reached its own way" width="285">
+  <img src="doc/img/windows-arrange-dark.png" alt="A map of the displays with every window, and the places a window can go" width="285">
 </div>
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -112,17 +147,20 @@ Forcequitter only acts on what you tick. It never ends or blocks anything on its
 
 **System Layer**
 
-- `sysctl` and `libproc` to read the process table without privileges
-- `kqueue` process notes to notice new processes without polling
+- `sysctl`, `libproc` and `kqueue` for the process table and new processes, without polling
 - `launchctl` to unload, disable and restore launchd jobs
-- `SMAppService` for launch at login and the privileged helper
-- XPC with code signing requirements between app and helper
+- DDC over the display's own channel, the SMC for sensors and fans, each behind a protocol with a fallback
+- ScreenCaptureKit and AVFoundation for captures and recordings, Vision for text
+- The accessibility interface to move windows, Core Audio and Core Media I/O for devices
+- `pf` anchors for the network fence and for sealing off, hooked in and taken out without touching other rules
+- `SMAppService` for launch at login and the privileged helper, XPC with code signing requirements between the two
 
 **Footprint**
 
-- 2.2 MB app bundle
-- About 18 MB of memory after launch, about 32 MB once the panel has been opened
-- No measurable processor use while the panel is closed: 1 ms and 4 wakeups per minute
+- 6.4 MB app bundle
+- About 18 MB of memory after launch, about 31 MB once the panel has been opened
+- No measurable processor use while the panel is closed: 2 ms and 5 wakeups per minute
+- With every module on and four readings in the menu bar: 0.6 s of processor time per minute, and nothing while the displays sleep
 - Measured, not estimated: see [Footprint](doc/footprint.md)
 
 </details>
@@ -177,89 +215,138 @@ This lifts every block, re-enables the launchd jobs Forcequitter disabled, turns
 
 ## Usage
 
-Tick what should go, then press one of the two buttons in the capsule at the bottom.
+Click the octagon in the menu bar. The rail on the left holds the modules, the bar along the bottom the pages of the one that is open, and the capsule at the bottom searches, takes names and holds the actions.
 
-| **Input**                  | **Action**                                                         |
-| -------------------------- | ------------------------------------------------------------------ |
-| **Click a row**            | Tick or untick it                                                  |
-| **Shift-click a row**      | Tick everything between the last click and this row                |
-| **⌘A**                     | Tick everything on screen: the current list or all search results  |
-| **Type**                   | Search by name or path across all lists                            |
-| **↑ ↓**                    | Move the highlight. With Shift, tick rows along the way            |
-| **↩** or the white button  | Force quit what is ticked, or the highlighted row                  |
-| **⌘↩** or the ⊘ button     | Block it for good                                                  |
-| **+**                      | Block a program that is not running, picked from disk              |
-| **⌃⇥**                     | Next list. With Shift, the one before                              |
-| **⌘K**                     | Command palette: find a program or a command by typing            |
-| **⌘,**                     | Modules and settings                                               |
-| **Esc**                    | Clear the search, then the ticks, then close the panel             |
-| **Right-click the icon**   | Menu with settings, root access and _Quit Forcequitter_            |
+| **Input**                  | **Action**                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| **⌘1 to ⌘9**               | Open a module                                                                |
+| **⌃⇥**                     | Next page of the module. With Shift, the one before                          |
+| **Type**                   | Search the module, or name what it asks a name for                           |
+| **↑ ↓**                    | Move through the list. In Processes, with Shift, tick rows along the way     |
+| **← → Space**              | With an empty text field: walk through the controls and press or adjust them |
+| **↩** or the white button  | The main action: force quit, arrange, clean, look, record                    |
+| **⌘↩**                     | The second action: block, look closer, show in the Finder                    |
+| **⌘K**                     | Command palette: every command of every module, apps, files and sums         |
+| **⌘,**                     | Modules and settings                                                         |
+| **⌘/**                     | The list of shortcuts that work in every app                                 |
+| **Esc**                    | One step back: the search, the ticks, the pick, then the panel               |
+| **Right-click the icon**   | Menu with settings, root access and _Quit Forcequitter_                      |
+
+Shortcuts that work in every app, each of which can be given other keys or none in the list of shortcuts:
+
+| **Keys**                         | **Action**                                                        |
+| -------------------------------- | ----------------------------------------------------------------- |
+| **⇧⌘A**                          | Capture an area or a window                                       |
+| **⌃⇧⌘A** and **⌥⇧⌘A**            | Capture the display at the pointer, copy text from the screen     |
+| **⌃⌥⇧⌘A**                        | Start or stop a recording                                         |
+| **⌃⌥ ← → ↑ ↓**                   | Window to a half. The same key again: two thirds, then a third    |
+| **⌃⌥ U I J K** and **D F G E T** | Window to a quarter, to a third, to two thirds                    |
+| **⌃⌥↩** and **⌃⌥C**              | Window fills its display, window to the centre                    |
+| **⌃⌥⌘ ← →**                      | Window to the previous or the next display                        |
+| **None until you set them**      | The palette, mute sound, mute the microphone, one per window profile |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## System Architecture
 
-A shell hosts modules, and force quitting is the first of them. The app does everything it can with the rights of your user. Only what it is refused goes to the helper.
+A shell hosts the modules. Each module is two parts: a core with its logic, and its views. The app does everything it can with the rights of your user. Only what it is refused goes to the helper.
 
 ```mermaid
 graph TB
     subgraph "Forcequitter.app, runs as you"
-        A[Shell: menu bar item, panel, palette] --> B[Processes module]
-        B --> C[Terminator]
-        B --> D[Sentinel]
-        B --> E[Blocklist]
+        A[Shell: menu bar item, panel, rail, palette] --> B[Registry: what is switched on]
+        B --> C[Module: views and contract]
+        C --> D[Module core: logic]
+        B --> E[Context: the one clock, holds, shortcuts]
+        C --> E
     end
 
     subgraph "ForcequitterHelper, runs as root on demand"
-        F[Router] --> G[Terminator]
+        F[Router] --> G[Cores of the modules that need root]
     end
 
     subgraph "macOS"
-        H[Process table]
-        I[launchd]
+        H[Public frameworks]
+        I[launchd, pf, pmset, SMC]
     end
 
-    B -- "XPC, pinned by code signature" --> F
-    C --> H
-    C --> I
-    D -- "kqueue: fork, exec, exit" --> H
-    G --> H
+    D -- "typed call over XPC, pinned by code signature" --> F
+    D --> H
     G --> I
 ```
 
-**Data Flow**: The module reads the process table and groups it into programs. A verdict goes to the Terminator, which unloads launchd jobs and sends `SIGKILL`; processes of other users are handed to the helper with the same request. The Sentinel watches for blocked programs and feeds every match back into the Terminator. Details in [How It Works](doc/how-it-works.md), the module contract and its zero idle cost rule in [Architecture](doc/architecture.md).
+**Data Flow**: The registry creates a module when it is switched on and releases it when it is switched off. A module gets its clock from its context, and only while it is on screen; everything else it does is set off by an event or by you. What needs root travels to the helper as a typed call that the helper checks again by itself. Details in [How It Works](doc/how-it-works.md), the module contract and its zero idle cost rule in [Architecture](doc/architecture.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Features
 
-### Everything in One List
-
-Apps with a Dock icon, menu bar agents, processes without any interface and macOS itself, each in its own list. A search spans all of them and matches names and paths, so one word finds every part of a product.
-
 ### Quit That Stays Quit
 
-A program is ended as a whole: main process, helpers, child processes and the launchd jobs behind them. Software that ignores polite signals or restarts itself does not get a second chance.
-
-### Block List
-
-Blocked programs are stopped on every start. Each rule counts how often that happened. Unblocking puts everything back the way it was.
-
-### A Kill Switch in the Menu Bar
-
-The icon is the switch: it springs back when pressed, stays lit while the panel is open and flashes when a blocked program was stopped. On a Force Touch trackpad every kill is felt.
+A program is ended as a whole: main process, helpers, child processes and the launchd jobs behind them. Blocked programs are stopped on every start, and each rule counts how often that happened. The icon is the switch: it springs back when pressed, stays lit while the panel is open and flashes when a blocked program was stopped.
 
 <div align="center">
   <img src="doc/img/menubar.png" alt="Menu bar icon, idle and lit" width="240">
 </div>
 
-### Keyboard First
+### The Machine at a Glance
 
-Open, type a few letters, press Return. Range selection with Shift and select all with ⌘A work as in Finder.
+Load per core, memory and its pressure, graphics, the hottest core, fans and network, calmed for the eye. Any reading can go into the menu bar, where it follows at once what moves and leaves alone what merely trembles. Battery, Fans and Boost act on what the readings show.
 
-### Small and Native
+<div align="center">
+  <img src="doc/img/strip-dark.png" alt="Readings in the menu bar next to the icon" width="560">
+</div>
+<div align="center">
+  <img src="doc/img/battery-dark.png" alt="Battery with a discharge to a level" width="285">
+  <img src="doc/img/fans-light.png" alt="Fans left to macOS, with the guard" width="285">
+  <img src="doc/img/boost-on-dark.png" alt="Boost: the app in front gets the machine" width="285">
+</div>
 
-No dependencies, no background polling, no telemetry, no network access. The interface exists only while the panel is open.
+### Windows Back in Place
+
+A profile keeps which apps are open and where every window is, to the point, once per desk setup: the same _Work_ looks different on the wide display at home and on the two in the office. Arranging opens what is closed and sends every window to its place. A single window goes to a half, a quarter or a third by key, or by a click on the map of the displays.
+
+<div align="center">
+  <img src="doc/img/windows-dark.png" alt="Window profiles, each with a small picture of its arrangement" width="285">
+  <img src="doc/img/sound-light.png" alt="Sound: the device in use and the others" width="285">
+  <img src="doc/img/tools-active-dark.png" alt="Tools with keep awake and mic lock on" width="285">
+</div>
+
+### Captures and Recordings
+
+Every display freezes, you drag a frame or click a window, put the frame right and draw on the capture where it was taken: arrows, steps, boxes, text, hiding. Text in a frame is read and copied. A recording is of one display, of every display with a file each, or of a frame.
+
+<div align="center">
+  <img src="doc/img/capture-dark.png" alt="What a capture can be of" width="285">
+  <img src="doc/img/capture-video-dark.png" alt="What a recording can be of" width="285">
+</div>
+<div align="center">
+  <img src="doc/img/editor-dark.png" alt="A capture with arrows, steps, a note and something hidden" width="580">
+</div>
+
+### The Network Around You
+
+Radar shows the devices on your network by how fast they answer, says what each most likely is and which ones are new. A device can be asked, looked at closer, named, and shut out of this Mac. The speed test measures both ways, the delay while the line is busy, and says what holds it back. Lockdown locks, mutes and clears in one move, and seals the Mac off from every network if asked.
+
+<div align="center">
+  <img src="doc/img/radar-picked-dark.png" alt="Devices on the network, one of them picked" width="285">
+  <img src="doc/img/radar-speed-dark.png" alt="A speed measurement" width="285">
+  <img src="doc/img/lockdown-light.png" alt="Lockdown and what it does" width="285">
+</div>
+
+### Room on the Disk
+
+A look at a folder shows where the room went, as tiles and as a list, with a way into every folder. Clean adds up what really fills a disk and comes back by itself (build data, package downloads, caches of closed apps) and shows exactly what would go before anything does. Apps go together with what they left in the Library. Everything moves to the Trash unless you choose otherwise.
+
+<div align="center">
+  <img src="doc/img/storage-dark.png" alt="Where the disk space went" width="285">
+  <img src="doc/img/storage-clean-light.png" alt="What can go, with exact sizes" width="285">
+  <img src="doc/img/storage-apps-dark.png" alt="An app and what it left behind" width="285">
+</div>
+
+### Keyboard First, Small and Native
+
+Open, type a few letters, press Return. The palette runs every command of every module, finds apps and files, and does sums. No dependencies, no background polling, no telemetry of its own, no network access apart from what Radar does on your word. The interface exists only while the panel is open.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -272,17 +359,16 @@ forcequitter
 ├── Package.swift
 ├── README.md
 ├── Resources
-│   ├── AppIcon.icns
-│   ├── Info.plist
-│   └── ch.jexnator.forcequitter.helper.plist
 ├── Sources
 │   ├── DesignKit
 │   ├── Forcequitter
 │   ├── ForcequitterHelper
 │   ├── ForcequitterKit
+│   ├── ForcequitterWidgets
+│   ├── Hardware
 │   ├── ModuleKit
-│   ├── Processes
-│   └── ProcessesCore
+│   ├── <Module>
+│   └── <Module>Core
 ├── Tests
 ├── doc
 │   ├── architecture.md
@@ -294,29 +380,32 @@ forcequitter
     └── footprint.swift
 ```
 
-| **Target**             | **Role**                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------------ |
-| **ForcequitterKit**    | What app and helper share: identity, wire format, JSON store.                                     |
-| **ModuleKit**          | The module contract, the registry and the context that hands out clocks.                          |
-| **DesignKit**          | Tokens, the mark and shared controls.                                                             |
-| **ProcessesCore**      | Process table, grouping, termination, launchd, block list, sentinel. No interface code.           |
-| **Processes**          | The first module: lists, selection and the block list.                                            |
-| **Forcequitter**       | The shell: status item, panel, dock, command palette.                                             |
-| **ForcequitterHelper** | The root helper. A router in front of the module cores.                                           |
+| **Target**              | **Role**                                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| **ForcequitterKit**     | What app and helper share: identity, wire format, JSON store, the packet filter's anchors.      |
+| **Hardware**            | What reaches hardware over undocumented interfaces, each behind a protocol with a fallback.     |
+| **ModuleKit**           | The module contract, the registry, the context that hands out clocks, the list of shortcuts.    |
+| **DesignKit**           | Tokens, the mark and shared controls.                                                           |
+| **`<Module>Core`**      | The logic of one module, and what the helper does for it. No interface code.                    |
+| **`<Module>`**          | The views of one module and its conformance to the contract.                                    |
+| **Forcequitter**        | The shell: status item, panel, rail, command palette. The only target that knows every module.  |
+| **ForcequitterHelper**  | The root helper. A router in front of the cores of the modules that need root.                  |
+| **ForcequitterWidgets** | Readings of the machine as a widget.                                                            |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Root Access
 
-Programs tagged `root` in the list belong to another user, and macOS refuses to let you signal them. Root access is optional and off by default.
+Some things macOS refuses a user: signalling a daemon, setting a fan, loading a rule into the packet filter. Root access is optional and off by default. Without it, every module does what it can and says what it cannot.
 
-| **Step**             | **Description**                                                                                                  |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| **Signed Build**     | The helper only works in a build signed with an Apple-issued certificate. An ad hoc build has no root access.      |
+| **Step**              | **Description**                                                                                                  |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **Signed Build**      | The helper only works in a build signed with an Apple-issued certificate. An ad hoc build has no root access.     |
 | **One-Time Approval** | Click the lock in the panel and allow Forcequitter under _Login Items & Extensions_ in System Settings.           |
-| **On Demand**        | macOS starts the helper when it is needed. It exits 30 seconds after its last request.                             |
+| **On Demand**         | macOS starts the helper when it is needed. It exits 30 seconds after its last request.                            |
+| **Typed Calls**       | Seven modules have calls of their own. No shell, no generic file or key access, and nothing held once the app is gone. |
 
-Requirements, steps and the trust model are in the [Root Access Guide](doc/root-access.md).
+Requirements, steps, every call and the trust model are in the [Root Access Guide](doc/root-access.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -335,6 +424,21 @@ make test-system  # Adds tests that load a throwaway job into your launchd sessi
 make assets       # Regenerates the icon and the README pictures from the real views
 make footprint    # Measures memory, processor time and wakeups of the installed app
 ```
+
+The installed app also says what it finds on the Mac it runs on. Each check reads only, unless its line says otherwise:
+
+```bash
+open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which permissions macOS grants
+```
+
+| **Check**                                       | **Says**                                                                      |
+| ----------------------------------------------- | ----------------------------------------------------------------------------- |
+| `--check-access`, `--check-helper`              | The permissions macOS grants, and whether the helper answers                  |
+| `--check-displays`, `--check-sound`             | Every display and how it is reached; sound devices and cameras                |
+| `--check-fans`, `--check-radar`, `--check-speed` | Fans and sensors; the devices on the network; a real speed measurement       |
+| `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again                   |
+| `--check-windows`, `--check-windows-move`       | Displays and windows within reach; sends one window to a half and back        |
+| `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what could be cleaned, timed  |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

@@ -7,6 +7,7 @@ Forcequitter ends a program the way macOS runs it: as a set of processes that la
 - [Termination Sequence](#termination-sequence)
 - [When a Program Resists](#when-a-program-resists)
 - [The Sentinel](#the-sentinel)
+- [The Other Modules](#the-other-modules)
 - [Files on Disk](#files-on-disk)
 
 ## What Counts as a Program
@@ -94,9 +95,30 @@ A match runs the _Block_ verdict again, so a launchd job that only now showed up
 
 A blocked bundle that starts from a different path (moved, or translocated by Gatekeeper) is recognised by its bundle identifier through the launch notifications of `NSWorkspace`.
 
+## The Other Modules
+
+Each module stands on what macOS offers for its job. Where that is not a documented interface, it sits behind a protocol in `Sources/Hardware`, is looked up at run time and has a fallback.
+
+| **Module**    | **Stands on**                                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Telemetry** | Counters of the kernel for load, memory and traffic, the SMC for temperatures and fans, `proc_pidinfo` for who listens on which port         |
+| **Displays**  | DDC over the display's own channel for external displays, the system's brightness for the built-in one, a dimmer of its own for the rest    |
+| **Windows**   | The accessibility interface for position and size of windows; a display is told apart by maker, model and serial number                     |
+| **Sound**     | Core Audio for devices, volume and mute, Core Media I/O for cameras; both say when something changes                                        |
+| **Battery**, **Fans** | Keys of the SMC, read as the user and written by the helper within the limits the hardware reports                                  |
+| **Boost**     | The background priority of macOS for what is slowed, `SIGSTOP` and `SIGCONT` for what is frozen                                             |
+| **Capture**   | ScreenCaptureKit for pictures and recordings, AVFoundation for the movie (H.264 in an MP4), Vision for text                                 |
+| **Radar**     | Echo requests over an unprivileged socket, the neighbour table of the kernel, `networkQuality` for the speed test, a `pf` anchor for the fence |
+| **Lockdown**  | A `pf` anchor that blocks all traffic, hooked in next to whatever rules are there                                                           |
+| **Storage**   | A walk like the one of `du`: no link followed, no volume left, a file with several names counted once                                       |
+| **Launcher**  | The folders apps live in, and the index Spotlight keeps anyway                                                                              |
+
 ## Files on Disk
 
 | **Path**                                                        | **Content**                                |
 | --------------------------------------------------------------- | ------------------------------------------ |
 | `~/Library/Application Support/Forcequitter/blocklist.json`      | Block rules, their disabled launchd jobs, launch counters |
 | `~/Library/Preferences/ch.jexnator.forcequitter.plist`          | Two flags for first-run hints              |
+| `~/Pictures/Forcequitter`                                       | Captures and recordings                    |
+
+The files of the other modules are listed in [Architecture](architecture.md#files).
