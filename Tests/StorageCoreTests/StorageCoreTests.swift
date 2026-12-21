@@ -60,6 +60,34 @@ struct DiskTests {
         #expect(volume.total > volume.free && volume.free > 0)
         #expect(Bytes.text(12_400_000_000) == "12.4 GB" && Bytes.text(3_500_000) == "3.5 MB" && Bytes.text(4096) == "4 KB" && Bytes.text(-5) == "Zero KB")
     }
+
+    @Test func aWalkFetchesNothingFromACloudAndLeavesTheThreadAsItWas() throws {
+        let tree = Tree()
+        defer { tree.remove() }
+        try tree.file("a/one.bin")
+        let before = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+        var during: [Int32] = []
+        Disk.walk(tree.root) { _ in
+            during.append(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD))
+            return true
+        }
+        // For as long as it lasts, the thread asks macOS to download nothing.
+        #expect(during.count == 5 && during.allSatisfy { $0 == IOPOL_MATERIALIZE_DATALESS_FILES_OFF })
+        #expect(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD) == before)
+    }
+}
+
+struct AccessTests {
+    @Test func theDiskIsOpenWhenAListOnlySuchAnAppMayReadOpens() throws {
+        let tree = Tree()
+        defer { tree.remove() }
+        let list = try tree.file("TCC.db"), missing = tree.root.appending(path: "none.db").path
+        #expect(Access.canOpen(anyOf: [list.path]) && Access.canOpen(anyOf: [missing, list.path]), "an account without a list of its own has the Mac's")
+        #expect(!Access.canOpen(anyOf: [missing]) && !Access.canOpen(anyOf: []))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: list.path)
+        #expect(!Access.canOpen(anyOf: [list.path]))
+        #expect(Access.lists.count == 2 && Access.lists.allSatisfy { $0.hasSuffix("/Library/Application Support/com.apple.TCC/TCC.db") })
+    }
 }
 
 struct SpaceTests {
@@ -99,6 +127,40 @@ struct SpaceTests {
         #expect(folder.name == "mail" && folder.isShut && folder.bytes == 0)
     }
 
+    @Test func aCloudFolderIsListedAndNeitherEnteredNorCounted() throws {
+        let tree = Tree()
+        defer { tree.remove() }
+        try tree.file("home/Movies/film.mov", kilobytes: 2_000)
+        try tree.file("home/Library/CloudStorage/Drive/kept-here.bin", kilobytes: 3_000)
+        try tree.file("home/Library/Mobile Documents/notes/draft.txt", kilobytes: 40)
+        // A look that went in would run into this folder and name it as shut.
+        let sealed = try tree.file("home/Library/CloudStorage/Drive/sealed/x.bin").deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sealed.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sealed.path) }
+        let home = tree.root.appending(path: "home")
+
+        let counted = try #require(SpaceScan.look(at: home)), whole = try tree.du("home")
+        #expect(counted.clouds.isEmpty && counted.shut == ["Library/CloudStorage/Drive/sealed"] && counted.root.bytes == whole)
+        let passed = try #require(SpaceScan.look(at: home, passing: SpaceScan.clouds(of: home, seenFrom: home)))
+        #expect(passed.clouds.sorted() == ["Library/CloudStorage", "Library/Mobile Documents"] && passed.shut.isEmpty)
+        #expect(counted.root.bytes - passed.root.bytes >= 3_040 * 1024 && passed.root.bytes >= 2_000 * 1024)
+        // Both stay in the list, and so does the way to them: they explain what the sum lacks.
+        let library = try #require(passed.root.children.first { $0.name == "Library" })
+        #expect(library.holdsShut && library.children.map(\.name).sorted() == ["CloudStorage", "Mobile Documents"])
+        #expect(library.children.allSatisfy { $0.isCloud && $0.children.isEmpty && !$0.isShut && $0.bytes < 64 * 1024 })
+        // A folder of the same name anywhere else is a folder like any other.
+        try tree.file("home/Backup/Library/CloudStorage/copy.bin", kilobytes: 1_200)
+        let again = try #require(SpaceScan.look(at: home, passing: SpaceScan.clouds(of: home, seenFrom: home)))
+        #expect(again.clouds.count == 2 && again.root.children.contains { $0.name == "Backup" && $0.bytes >= 1_200 * 1024 })
+
+        // On the data volume a home folder comes with the volume in front; from the top or from itself, as it is.
+        let jo = URL(fileURLWithPath: "/Users/jo")
+        #expect(SpaceScan.clouds(of: jo, seenFrom: URL(fileURLWithPath: "/System/Volumes/Data"))
+            == ["/System/Volumes/Data/Users/jo/Library/CloudStorage", "/System/Volumes/Data/Users/jo/Library/Mobile Documents"])
+        #expect(SpaceScan.clouds(of: jo, seenFrom: URL(fileURLWithPath: "/")) == ["/Users/jo/Library/CloudStorage", "/Users/jo/Library/Mobile Documents"])
+        #expect(SpaceScan.clouds(of: jo, seenFrom: jo) == SpaceScan.clouds(of: jo, seenFrom: URL(fileURLWithPath: "/Users")))
+    }
+
     @Test func tilesFillTheirRectangleInProportion() {
         let sizes: [Double] = [6, 6, 4, 3, 2, 2, 1], rect = CGRect(x: 10, y: 20, width: 600, height: 400)
         let tiles = Treemap.tiles(for: sizes, in: rect)
@@ -131,6 +193,8 @@ struct CleanerTests {
         try tree.file("Library/Caches/com.busy.app/data", kilobytes: 600)
         try tree.file("Library/Caches/BusySoftware/Busy-Browser/data", kilobytes: 600)
         try tree.file("Library/Caches/com.apple.Safari/data", kilobytes: 800)
+        try tree.file("Library/Caches/CloudKit/data", kilobytes: 700)
+        try tree.file("Library/Caches/familycircled/data", kilobytes: 700)
         try tree.file("Library/Caches/Homebrew/downloads/formula.tar.gz", kilobytes: 2_000)
         try tree.file(".npm/_cacache/content/blob", kilobytes: 400)
         try tree.file(".npm/config", kilobytes: 4)
@@ -147,8 +211,8 @@ struct CleanerTests {
         #expect(piles.map(\.id) == ["xcode", "packages", "caches", "logs", "docker"])
         #expect(piles[0].items.map(\.url.lastPathComponent) == ["App-abc", "Lib-def"] && piles[0].bytes == 1_200 * 1024, "largest first, archives are not build data")
         #expect(piles[1].items.map(\.url.lastPathComponent) == ["Homebrew", "_cacache"] && piles[1].bytes == 2_400 * 1024)
-        // The system's caches stay, and so do those of package managers and of an app that is
-        // running, under its identifier and under its maker's name.
+        // The system's caches stay, with Apple's prefix or without, and so do those of package
+        // managers and of an app that is running, under its identifier and under its maker's name.
         #expect(piles[2].items.map(\.url.lastPathComponent) == ["com.maker.app"])
         // A log folder counts as old only if nothing in it was written to lately; the system's stay.
         #expect(piles[3].items.map(\.url.lastPathComponent) == ["Old App"])

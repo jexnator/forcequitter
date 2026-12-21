@@ -167,11 +167,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return lines.joined(separator: "\n")
     }
 
-    /// Measures the connection once, the short way, and says everything the measurement says:
     /// What Storage reads on this Mac, with how long each look took: `Forcequitter --check-storage`.
-    /// Reads only, and only where macOS asks no question: the apps, the caches and what the
-    /// cleaner looks at. A look at the whole home folder is left to the user, who is asked by
-    /// macOS for Documents, Desktop and Downloads the first time.
+    /// Reads only, and like the module looks at nothing while Full Disk Access is off: macOS
+    /// would ask for the data of every single app.
     private func checkStorage() -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser
         func timed<Result>(_ work: () -> Result) -> (Result, String) {
@@ -179,6 +177,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return (result, String(format: "%.1f s", Date().timeIntervalSince(start)))
         }
         var lines = [Disk.volume(of: home).map { "Disk: \(Bytes.text($0.free)) free of \(Bytes.text($0.total))" } ?? "Disk: not readable"]
+        guard Access.isWholeDiskOpen() else { return (lines + ["Full Disk Access is off: Storage waits for it and looks at nothing."]).joined(separator: "\n") }
+        lines.append("Full Disk Access is on.")
+        let clouds = SpaceScan.clouds(of: home, seenFrom: home)
+        let (whole, walked) = timed { SpaceScan.look(at: home, passing: clouds) }
+        if let whole {
+            lines.append("Home folder: \(Bytes.text(whole.root.bytes)), \(whole.entries) files and folders in \(walked); \(whole.clouds.count) cloud folders stayed out, "
+                + "\(whole.shut.count) folders stayed shut\(whole.shut.isEmpty ? "" : " (" + whole.shut.prefix(5).joined(separator: ", ") + ")"); largest: "
+                + whole.root.children.prefix(5).map { "\($0.name) \(Bytes.text($0.bytes))" }.joined(separator: ", "))
+        }
         let busy = Cleaner.busy(NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, app.localizedName ?? "") } })
         let (piles, surveyed) = timed { Cleaner.survey(home: home, busy: busy) }
         lines.append("What could be cleaned, added up in \(surveyed): \(Bytes.text(piles.filter { !$0.source.isShownOnly }.reduce(0) { $0 + $1.bytes }))")
@@ -320,10 +327,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// answers for the app itself and not for the terminal that started it.
     private func checkAccess() -> String {
         func line(_ name: String, _ isGranted: Bool, _ use: String) -> String { "\(isGranted ? "yes" : "no ")  \(name): \(use)" }
-        // No call says whether the whole disk is open; a file only such an app can read does.
-        let guarded = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/com.apple.TCC/TCC.db")
-        let disk = open(guarded.path, O_RDONLY)
-        if disk >= 0 { close(disk) }
         let root: String = switch (RootAccess.state, RootAccess.send(Hello())) {
         case (.on, .success(let helper)): "yes  Root access: the helper answers as user \(helper.user)"
         case (let state, _): "no   Root access: \(state)"
@@ -332,7 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             line("Accessibility", AXIsProcessTrusted(), "brightness and volume keys, moving windows"),
             line("Screen recording", CGPreflightScreenCaptureAccess(), "captures and recordings"),
             line("Input monitoring", CGPreflightListenEventAccess(), "keys pressed in other apps"),
-            line("Full disk access", disk >= 0, "sizes and leftovers in protected folders"),
+            line("Full disk access", Access.isWholeDiskOpen(), "everything Storage looks at"),
             root,
         ].joined(separator: "\n") + "\n"
     }

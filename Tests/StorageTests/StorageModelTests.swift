@@ -10,6 +10,8 @@ import Testing
 private final class Desk {
     let root = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
     var running: [(identifier: String, name: String)] = []
+    /// Full Disk Access is on.
+    var isOpen = true
     var revealed: [String] = []
     var quit: [String] = []
     var opened = 0
@@ -51,6 +53,7 @@ private final class Desk {
         world.disk = root
         world.appFolders = [root.appending(path: "Applications")]
         world.systemLibrary = root.appending(path: "System")
+        world.isWholeDiskOpen = { self.isOpen }
         world.volume = { _ in (500_000_000_000, 200_000_000_000) }
         world.running = { self.running }
         world.quit = { self.quit.append($0) }
@@ -96,6 +99,81 @@ struct StorageModelTests {
         model.attention(false)
         context.revoke()
         #expect(context.isClear)
+    }
+
+    @Test func nothingIsLookedAtWhileMacOSKeepsTheDiskShut() async throws {
+        let desk = Desk(), (model, context) = model(desk)
+        defer { desk.remove() }
+        try desk.file("home/Movies/holiday.mov", kilobytes: 2_000)
+        try desk.file("home/Library/Caches/com.closed.app/data", kilobytes: 1_500)
+        try desk.app("Maker", "com.maker.app")
+        desk.isOpen = false
+        model.start()
+        model.attention(true)
+        // Every page says the same and offers one thing: the way to the switch.
+        let shut = Headline(title: "macOS keeps most of the disk to itself.", detail: "One switch opens it: Full Disk Access.", isAlert: true,
+                            offer: .init("Open settings") {})
+        for scope in ["space", "clean", "apps"] {
+            model.scope = scope
+            #expect(!model.isWholeDiskOpen && model.headline == shut && model.actions.map(\.label) == ["Open the settings for Full Disk Access"])
+            #expect(!model.isSearchable && !model.handle(.down(extending: false)) && !model.handle(.escape))
+        }
+        // Whoever asks for a look, the page or the palette: nothing is read, so macOS has nothing to ask.
+        model.look(at: desk.home)
+        model.lookForJunk()
+        model.listApps()
+        model.seek("mak")
+        for command in model.commands(matching: "mak") { command.run() }
+        try? await Task.sleep(for: .milliseconds(120))
+        #expect(!model.isScanning && !model.isSurveying && model.map == nil && model.piles == nil && model.apps.isEmpty && context.notes.isEmpty)
+        #expect(model.commands(matching: "mak").map(\.title) == ["See where the disk space went", "Add up what could be cleaned"])
+        model.headline.offer?.run()
+        try #require(model.actions.first).run()
+        #expect(desk.opened == 2)
+
+        // The switch is on: the next time the module comes on screen it is as if it had always been.
+        desk.isOpen = true
+        model.scope = "space"
+        model.attention(false)
+        model.attention(true)
+        #expect(model.isWholeDiskOpen && model.headline == Headline(title: "200 GB free of 500 GB.", detail: "A look shows what takes the rest.") && model.actions.map(\.label) == ["Look at your home folder"])
+        try #require(model.actions.first).run()
+        await settle { model.map != nil }
+        #expect(model.shown?.children.map(\.name) == ["Movies", "Library"])
+        // And off again, a look that is asked for notices it without waiting for the next time on screen.
+        desk.isOpen = false
+        model.scope = "clean"
+        model.lookForJunk()
+        #expect(!model.isSurveying && !model.isWholeDiskOpen && model.headline == shut && context.notes.isEmpty)
+    }
+
+    @Test func cloudFoldersStayOutOfALookUntilTheyAreAskedFor() async throws {
+        let desk = Desk(), (model, _) = model(desk)
+        defer { desk.remove() }
+        try desk.file("home/Movies/holiday.mov", kilobytes: 2_000)
+        try desk.file("home/Library/CloudStorage/Drive/kept-here.bin", kilobytes: 3_000)
+        model.start()
+        model.attention(true)
+        model.look(at: desk.home)
+        await settle { model.map != nil }
+        let without = try #require(model.map)
+        #expect(without.clouds == ["Library/CloudStorage"] && without.root.bytes < 2_100 * 1024 && !model.settings.countsClouds)
+        #expect(model.shown?.children.first { $0.name == "Library" }?.children.map(\.isCloud) == [true])
+
+        // Asked for, they count with what they keep on this Mac: the picture is taken anew and the choice remembered.
+        model.setCountsClouds(true)
+        #expect(model.isScanning)
+        await settle { !model.isScanning && model.map?.clouds.isEmpty == true }
+        #expect((model.map?.root.bytes ?? 0) >= 5_000 * 1024 && self.model(desk).0.settings.countsClouds)
+        // Before the first look there is no picture to take anew.
+        let fresh = self.model(desk).0
+        fresh.setCountsClouds(false)
+        #expect(!fresh.isScanning && !fresh.settings.countsClouds)
+
+        // Settings of a version that knew no cloud folders keep what they held.
+        try Data(#"{"skipsTrash": true}"#.utf8).write(to: desk.root.appending(path: "settings/storage.json"))
+        let old = self.model(desk).0.settings
+        #expect(old.skipsTrash && !old.countsClouds)
     }
 
     @Test func aLookShowsWhereTheRoomWentAndLeadsIntoIt() async throws {

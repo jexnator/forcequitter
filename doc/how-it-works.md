@@ -110,7 +110,7 @@ Each module stands on what macOS offers for its job. Where that is not a documen
 | **Capture**           | ScreenCaptureKit for pictures and recordings, AVFoundation for the movie (H.264 in an MP4), Vision for text                                                                       |
 | **Radar**             | Echo requests over an unprivileged socket, the neighbour table of the kernel, Bonjour for what devices announce, `networkQuality` for the speed test, a `pf` anchor for the fence |
 | **Lockdown**          | A `pf` anchor that blocks all traffic, hooked in next to whatever rules are there                                                                                                 |
-| **Storage**           | A walk like the one of `du`: no link followed, no volume left, a file with several names counted once                                                                             |
+| **Storage**           | A walk like the one of `du`: no link followed, no volume left, a file with several names counted once, nothing fetched from a cloud                                               |
 | **Launcher**          | The folders apps live in, and the index Spotlight keeps anyway                                                                                                                    |
 
 ## Files on Disk

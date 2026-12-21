@@ -14,6 +14,10 @@ public enum StorageModule {
 
 extension StorageModel: ForcequitterModule {
     public var headline: Headline {
+        guard isWholeDiskOpen else {
+            return Headline(title: "macOS keeps most of the disk to itself.", detail: "One switch opens it: Full Disk Access.", isAlert: true,
+                            offer: .init("Open settings") { [weak self] in self?.openSettings() })
+        }
         if let notice { return notice }
         switch area {
         case .space: return spaceHeadline
@@ -80,7 +84,7 @@ extension StorageModel: ForcequitterModule {
     }
 
     /// The text field searches the apps, and has nothing to search on the other pages.
-    public var isSearchable: Bool { area == .apps }
+    public var isSearchable: Bool { area == .apps && isWholeDiskOpen }
 
     public var query: String {
         get { search }
@@ -90,6 +94,9 @@ extension StorageModel: ForcequitterModule {
     public var prompt: String { "Search apps" }
 
     public var actions: [Action] {
+        guard isWholeDiskOpen else {
+            return [Action(id: "storage.access", symbol: "lock.open", label: "Open the settings for Full Disk Access", role: .primary) { [weak self] in self?.openSettings() }]
+        }
         switch area {
         case .space:
             if isScanning { return [Action(id: "storage.stop", symbol: "stop.fill", label: "Stop looking", role: .primary) { [weak self] in self?.stopLooking() }] }
@@ -122,6 +129,7 @@ extension StorageModel: ForcequitterModule {
     }
 
     public func handle(_ key: Key) -> Bool {
+        guard isWholeDiskOpen else { return false }
         switch (area, key) {
         case (.space, .escape):
             // First the pick, then one folder up at a time, like the way in.

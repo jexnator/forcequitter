@@ -85,7 +85,7 @@ Forcequitter uses public interfaces and respects the limits macOS sets. Where a 
 | **Cameras**                      | macOS has no switch for a camera. Sound shows when one is in use and leads to the list of apps that may use it.                                               |
 | **The System's Charge Limit**    | Setting it needs an entitlement only Apple's own software has. Battery shows the limit macOS holds and can discharge to a level instead.                      |
 | **Other Devices**                | Radar can shut a device out of this Mac. It cannot take it off the network.                                                                                   |
-| **Protected Folders**            | Without Full Disk Access macOS keeps Mail, Messages and the like shut. Storage names what it could not look into.                                             |
+| **The Data of Other Apps**       | Without Full Disk Access macOS asks for the data of every single app. Storage waits for that one switch and looks at nothing before it is on.                 |
 
 <div align="center">
   <img src="doc/img/apps-dark.png" alt="Apps with two of them ticked" width="285">
@@ -112,7 +112,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; screen recordings                         | Screen Recording                              |
 | **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for the fence      |
 | **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
-| **Storage**   | Where the disk space went, what can go without being missed, apps removed with their leftovers                            | Full Disk Access, to see everything (optional) |
+| **Storage**   | Where the disk space went, what can go without being missed, apps removed with their leftovers                            | Full Disk Access                              |
 | **Tools**     | Keep awake, mic lock, clean mode for wiping the keyboard, eject all, quiet sleep                                          | Accessibility for clean mode, root access for quiet sleep |
 | **Launcher**  | Apps, files and sums in the command palette                                                                               | Nothing                                       |
 
@@ -338,7 +338,7 @@ Radar shows the devices on your network by how fast they answer, says what each 
 
 ### Room on the Disk
 
-A look at a folder shows where the room went, as tiles and as a list, with a way into every folder. Clean adds up what really fills a disk and comes back by itself (build data, package downloads, caches of closed apps) and shows exactly what would go before anything does. Apps go together with what they left in the Library. Everything moves to the Trash unless you choose otherwise.
+A look at a folder shows where the room went, as tiles and as a list, with a way into every folder. Clean adds up what really fills a disk and comes back by itself (build data, package downloads, caches of closed apps) and shows exactly what would go before anything does. Apps go together with what they left in the Library. Everything moves to the Trash unless you choose otherwise. Storage looks at nothing before Full Disk Access is on, so macOS never asks folder by folder; folders of cloud services stay out unless you ask for them, and no look downloads anything.
 
 <div align="center">
   <img src="doc/img/storage-dark.png" alt="Where the disk space went" width="285">
@@ -440,7 +440,7 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-fans`, `--check-radar`, `--check-speed` | Fans and sensors; the devices on the network; a real speed measurement       |
 | `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again                   |
 | `--check-windows`, `--check-windows-move`       | Displays and windows within reach; sends one window to a half and back        |
-| `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what could be cleaned, timed  |
+| `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what Storage reads, timed     |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

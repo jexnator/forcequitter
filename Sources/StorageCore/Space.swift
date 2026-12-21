@@ -12,15 +12,18 @@ public final class Node: Identifiable, @unchecked Sendable {
     public internal(set) var children: [Node] = []
     /// macOS did not let the look into it.
     public internal(set) var isShut = false
-    /// Somewhere below it is a folder macOS kept shut.
+    /// Somewhere below it is a folder the look did not get into, or stayed out of.
     public internal(set) var holdsShut = false
+    /// A cloud service's folder the look stayed out of: it is listed, what is in it is not counted.
+    public let isCloud: Bool
 
-    public init(name: String, isFolder: Bool, bytes: Int64 = 0, children: [Node] = [], isShut: Bool = false) {
+    public init(name: String, isFolder: Bool, bytes: Int64 = 0, children: [Node] = [], isShut: Bool = false, isCloud: Bool = false) {
         self.name = name
         self.isFolder = isFolder
         self.bytes = bytes
         self.children = children
         self.isShut = isShut
+        self.isCloud = isCloud
     }
 
     /// The room taken by what is too small for a line of its own.
@@ -37,12 +40,15 @@ public struct SpaceMap: Sendable {
     public let entries: Int
     /// Folders macOS kept shut, by their path below the root.
     public let shut: [String]
+    /// Folders of cloud services the look stayed out of, by their path below the root.
+    public let clouds: [String]
 
-    public init(root: Node, location: URL, entries: Int, shut: [String] = []) {
+    public init(root: Node, location: URL, entries: Int, shut: [String] = [], clouds: [String] = []) {
         self.root = root
         self.location = location
         self.entries = entries
         self.shut = shut
+        self.clouds = clouds
     }
 }
 
@@ -52,14 +58,24 @@ public enum SpaceScan {
     static let folderFloor: Int64 = 1_000_000
     static let fileFloor: Int64 = 16_000_000
 
+    /// The folders cloud services keep their files in, spelled as a look from `location` meets
+    /// them: on the data volume a home folder comes with the volume in front.
+    public static func clouds(of home: URL, seenFrom location: URL) -> [String] {
+        let home = home.path, root = location.path
+        let base = home == root || home.hasPrefix(root.hasSuffix("/") ? root : root + "/") ? home : root + home
+        return ["Library/CloudStorage", "Library/Mobile Documents"].map { base + "/" + $0 }
+    }
+
     /// Looks at everything below a folder. Only what is large is kept: a home folder has a
     /// million files, and a list of them would take more memory than it is worth.
     /// - Parameters:
+    ///   - clouds: Folders of cloud services to stay out of, as `clouds(of:seenFrom:)` spells them.
     ///   - progress: Called now and then with how many entries were seen and where the look is.
     ///   - isCancelled: Asked now and then; true ends the look and returns nil.
-    public static func look(at location: URL, progress: (Int, String) -> Void = { _, _ in }, isCancelled: () -> Bool = { false }) -> SpaceMap? {
-        var stack: [Node] = [], shut: [String] = [], entries = 0, steps = 0, root: Node?, isOver = false
-        Disk.walk(location) { step in
+    public static func look(at location: URL, passing clouds: [String] = [], progress: (Int, String) -> Void = { _, _ in },
+                            isCancelled: () -> Bool = { false }) -> SpaceMap? {
+        var stack: [Node] = [], shut: [String] = [], passed: [String] = [], entries = 0, steps = 0, root: Node?, isOver = false
+        Disk.walk(location, passing: clouds) { step in
             steps += 1
             if steps % 8192 == 0 {
                 if isCancelled() {
@@ -82,12 +98,22 @@ public enum SpaceScan {
                 }
                 folder.bytes += bytes
                 if bytes >= fileFloor { folder.children.append(Node(name: (String(cString: path) as NSString).lastPathComponent, isFolder: false, bytes: bytes)) }
+            case .pass(let path, _, let why, let bytes):
+                entries += 1
+                guard let folder = stack.last else { return true }
+                folder.bytes += bytes
+                // What a cloud never brought here takes no room and gets no line. A cloud
+                // folder that was stayed out of gets one: it explains what the sum lacks.
+                guard why == .cloud else { return true }
+                let name = (String(cString: path) as NSString).lastPathComponent
+                folder.children.append(Node(name: name, isFolder: true, bytes: bytes, isCloud: true))
+                passed.append((stack.dropFirst().map(\.name) + [name]).joined(separator: "/"))
             case .leave(let level, let isShut, let bytes):
                 guard let node = stack.popLast() else { return true }
                 node.bytes += bytes
                 node.isShut = isShut
                 node.children.sort { $0.bytes > $1.bytes }
-                node.holdsShut = node.children.contains { $0.isShut || $0.holdsShut }
+                node.holdsShut = node.children.contains { $0.isShut || $0.isCloud || $0.holdsShut }
                 if isShut, level > 0, shut.count < 40 { shut.append((stack.dropFirst().map(\.name) + [node.name]).joined(separator: "/")) }
                 guard let parent = stack.last else {
                     root = node
@@ -101,7 +127,7 @@ public enum SpaceScan {
             return true
         }
         guard !isOver, let root else { return nil }
-        return SpaceMap(root: root, location: location, entries: entries, shut: shut)
+        return SpaceMap(root: root, location: location, entries: entries, shut: shut, clouds: passed)
     }
 }
 

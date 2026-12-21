@@ -56,6 +56,9 @@ public struct Pile: Identifiable, Sendable {
 public enum Cleaner {
     /// Folders in the user's caches that belong to a source of their own.
     private static let packageCaches = ["Homebrew", "pnpm", "Yarn", "pip", "CocoaPods", "org.swift.swiftpm", "org.carthage.CarthageKit"]
+    /// Caches of macOS itself that do not carry Apple's prefix. Some of them only show once
+    /// Full Disk Access is on.
+    private static let systemCaches: Set<String> = ["cloudkit", "familycircle", "familycircled", "gamekit", "geoservices", "passkit"]
 
     public static let sources: [Source] = [
         Source(id: "xcode", title: "Xcode build data", detail: "Every project builds again what it needs", symbol: "hammer", isSuggested: true, isShownOnly: false,
@@ -132,8 +135,8 @@ public enum Cleaner {
     /// and so do those of apps that are running and of package managers, which have their own line.
     static func isAppCache(_ name: String, busy: Set<String>) -> Bool {
         let lowered = name.lowercased()
-        return !lowered.hasPrefix("com.apple.") && !name.hasPrefix(".") && !packageCaches.contains(name) && lowered != "ch.jexnator.forcequitter"
-            && !busy.contains { lowered.contains($0) }
+        return !lowered.hasPrefix("com.apple.") && !systemCaches.contains(lowered) && !name.hasPrefix(".") && !packageCaches.contains(name)
+            && lowered != "ch.jexnator.forcequitter" && !busy.contains { lowered.contains($0) }
     }
 
     private static func entries(of folder: URL) -> [URL] {

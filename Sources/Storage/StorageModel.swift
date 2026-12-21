@@ -25,6 +25,17 @@ public final class StorageModel {
     struct Settings: Codable, Equatable {
         /// Removes for good instead of moving to the Trash.
         var skipsTrash = false
+        /// A look goes into the folders of cloud services and counts what they keep on this Mac.
+        var countsClouds = false
+
+        init() {}
+
+        /// Settings an earlier version saved lack what came later, which takes its default then.
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            skipsTrash = try values.decodeIfPresent(Bool.self, forKey: .skipsTrash) ?? false
+            countsClouds = try values.decodeIfPresent(Bool.self, forKey: .countsClouds) ?? false
+        }
     }
 
     /// Everything the module touches outside of the app. Replaced in previews and tests.
@@ -34,6 +45,8 @@ public final class StorageModel {
         var disk = URL(fileURLWithPath: "/System/Volumes/Data")
         var appFolders = [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appending(path: "Applications")]
         var systemLibrary = URL(fileURLWithPath: "/Library")
+        /// Whether Full Disk Access is on.
+        var isWholeDiskOpen: @MainActor @Sendable () -> Bool = { Access.isWholeDiskOpen() }
         var volume: @Sendable (URL) -> (total: Int64, free: Int64)? = { Disk.volume(of: $0) }
         /// The apps that are running, by identifier and name.
         var running: @MainActor @Sendable () -> [(identifier: String, name: String)] = {
@@ -45,7 +58,8 @@ public final class StorageModel {
         var remove: @Sendable ([URL], Remover.Way, [URL]) -> [URL] = { Remover.remove($0, way: $1, within: $2) }
         /// Takes a job of the user out of launchd, by the name launchd knows it under.
         var unload: @Sendable (String) -> Void = { Launchd.unload(LaunchdService(domain: Launchd.domain, label: $0)) }
-        var scan: @Sendable (URL, (Int, String) -> Void, () -> Bool) -> SpaceMap? = { SpaceScan.look(at: $0, progress: $1, isCancelled: $2) }
+        /// A look at a folder that stays out of the cloud folders it is given.
+        var scan: @Sendable (URL, [String], (Int, String) -> Void, () -> Bool) -> SpaceMap? = { SpaceScan.look(at: $0, passing: $1, progress: $2, isCancelled: $3) }
         var survey: @Sendable (URL, Set<String>, () -> Bool) -> [Pile] = { Cleaner.survey(home: $0, busy: $1, isCancelled: $2) }
         var apps: @Sendable ([URL]) -> [AppBundle] = { Leftovers.apps(in: $0) }
         var leftovers: @Sendable (AppBundle, [AppBundle], URL, URL) -> [Leftover] = { Leftovers.find(for: $0, among: $1, library: $2, system: $3) }
@@ -67,6 +81,9 @@ public final class StorageModel {
 
     var area = Area.space
     private(set) var settings: Settings
+    /// Full Disk Access is on. Without it macOS asks for the data of every single app, so
+    /// nothing is looked at until it is; asked anew whenever the module comes on screen.
+    private(set) var isWholeDiskOpen = false
     /// The result of the last action, shown for a moment.
     private(set) var notice: Headline?
 
@@ -128,22 +145,35 @@ public final class StorageModel {
     public func start() {}
 
     /// Nothing runs by itself: a look is taken when the user asks for one. Coming on screen only
-    /// reads how full the disk is, which is one call.
+    /// reads how full the disk is and whether macOS opened it, which is two calls.
     public func attention(_ isOnScreen: Bool) {
         guard isOnScreen else {
             disarm()
             return clearNotice()
         }
         volume = world.volume(world.home)
-        if area == .apps { listApps() }
+        if canLook(), area == .apps { listApps() }
     }
 
     public func stop() {}
+
+    /// Asks macOS again whether the disk is open, and says so.
+    private func canLook() -> Bool {
+        isWholeDiskOpen = world.isWholeDiskOpen()
+        return isWholeDiskOpen
+    }
 
     func setSkipsTrash(_ isOn: Bool) {
         settings.skipsTrash = isOn
         try? preferences.save(settings)
         disarm()
+    }
+
+    /// Lets a look into the cloud folders or keeps it out, and shows the picture that way.
+    func setCountsClouds(_ isOn: Bool) {
+        settings.countsClouds = isOn
+        try? preferences.save(settings)
+        if let map, !isScanning { look(at: map.location) }
     }
 
     var way: Remover.Way { settings.skipsTrash ? .forGood : .trash }
@@ -164,14 +194,14 @@ public final class StorageModel {
     }
 
     func look(at location: URL) {
-        guard !isScanning else { return }
+        guard !isScanning, canLook() else { return }
         let flag = Flag()
         scan = (flag, context.hold("Looks at where the room on the disk went") { flag.set() })
         isScanning = true
         progress = (0, "")
-        let world = world
+        let world = world, clouds = settings.countsClouds ? [] : SpaceScan.clouds(of: world.home, seenFrom: location)
         Task.detached { [weak self] in
-            let map = world.scan(location, { entries, place in
+            let map = world.scan(location, clouds, { entries, place in
                 Task { @MainActor in if self?.isScanning == true { self?.progress = (entries, place) } }
             }, { flag.isSet })
             await self?.took(map, flag)
@@ -245,7 +275,7 @@ public final class StorageModel {
 
     /// Finds what can go and how much room it takes. Nothing is changed.
     func lookForJunk() {
-        guard !isSurveying else { return }
+        guard !isSurveying, canLook() else { return }
         let flag = Flag(), world = world, busy = Cleaner.busy(world.running())
         survey = flag
         isSurveying = true
@@ -349,7 +379,7 @@ public final class StorageModel {
     /// - Parameter sizes: Also add up their sizes.
     func listApps(sizes: Bool = true) {
         let needsList = !hasListedApps, needsSizes = sizes && !hasSizedApps
-        guard needsList || needsSizes else { return }
+        guard needsList || needsSizes, canLook() else { return }
         hasListedApps = true
         if needsSizes { hasSizedApps = true }
         let world = world, flag = Flag(), known = apps
