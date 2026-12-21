@@ -9,6 +9,7 @@ import ModuleKit
 import Processes
 import Radar
 import Sound
+import Storage
 import Telemetry
 import Tools
 import Windows
@@ -28,6 +29,7 @@ enum Roster {
         CaptureModule.manifest,
         RadarModule.manifest,
         LockdownModule.manifest,
+        StorageModule.manifest,
         ToolsModule.manifest,
         LauncherModule.manifest,
     ]

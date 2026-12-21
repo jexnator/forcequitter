@@ -21,6 +21,7 @@ let modules: [(name: String, core: [Target.Dependency], privileged: Bool)] = [
     ("Lockdown", ["Hardware", "ToolsCore"], true),
     ("Sound", [], false),
     ("Windows", [], false),
+    ("Storage", [], false),
 ]
 
 let package = Package(

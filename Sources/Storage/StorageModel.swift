@@ -1,0 +1,447 @@
+import AppKit
+import ForcequitterKit
+import ModuleKit
+import Observation
+import StorageCore
+
+/// State and behaviour behind Storage: where the room on the disk went, what can go without
+/// being missed, and apps that go together with what they left behind.
+@MainActor
+@Observable
+public final class StorageModel {
+    enum Area: String, CaseIterable {
+        case space, clean, apps
+
+        var title: String {
+            switch self {
+            case .space: "Space"
+            case .clean: "Clean"
+            case .apps: "Apps"
+            }
+        }
+    }
+
+    struct Settings: Codable, Equatable {
+        /// Removes for good instead of moving to the Trash.
+        var skipsTrash = false
+    }
+
+    /// Everything the module touches outside of the app. Replaced in previews and tests.
+    struct World: Sendable {
+        var home = FileManager.default.homeDirectoryForCurrentUser
+        /// The volume the user's files are on. `/` itself is the sealed system, which nobody fills.
+        var disk = URL(fileURLWithPath: "/System/Volumes/Data")
+        var appFolders = [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appending(path: "Applications")]
+        var systemLibrary = URL(fileURLWithPath: "/Library")
+        var volume: @Sendable (URL) -> (total: Int64, free: Int64)? = { Disk.volume(of: $0) }
+        /// The apps that are running, by identifier and name.
+        var running: @MainActor @Sendable () -> [(identifier: String, name: String)] = {
+            NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, app.localizedName ?? "") } }
+        }
+        var quit: @MainActor @Sendable (String) -> Void = { identifier in
+            NSRunningApplication.runningApplications(withBundleIdentifier: identifier).forEach { $0.terminate() }
+        }
+        var remove: @Sendable ([URL], Remover.Way, [URL]) -> [URL] = { Remover.remove($0, way: $1, within: $2) }
+        var scan: @Sendable (URL, (Int, String) -> Void, () -> Bool) -> SpaceMap? = { SpaceScan.look(at: $0, progress: $1, isCancelled: $2) }
+        var survey: @Sendable (URL, Set<String>, () -> Bool) -> [Pile] = { Cleaner.survey(home: $0, busy: $1, isCancelled: $2) }
+        var apps: @Sendable ([URL]) -> [AppBundle] = { Leftovers.apps(in: $0) }
+        var leftovers: @Sendable (AppBundle, [AppBundle], URL, URL) -> [Leftover] = { Leftovers.find(for: $0, among: $1, library: $2, system: $3) }
+        var size: @Sendable (URL, () -> Bool) -> Int64 = { Disk.size(of: $0, isCancelled: $1) }
+        var reveal: @MainActor @Sendable (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        var openSettings: @MainActor @Sendable () -> Void = {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
+        }
+    }
+
+    /// Says to work on another thread that it is no longer wanted.
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+
+        var isSet: Bool { lock.withLock { value } }
+        func set() { lock.withLock { value = true } }
+    }
+
+    var area = Area.space
+    private(set) var settings: Settings
+    /// The result of the last action, shown for a moment.
+    private(set) var notice: Headline?
+
+    // Space
+    private(set) var volume: (total: Int64, free: Int64)?
+    private(set) var map: SpaceMap?
+    /// The way from the folder that was looked at to the one that is shown.
+    private(set) var trail: [Node] = []
+    private(set) var isScanning = false
+    /// How far the look is: how many files and folders, and where.
+    private(set) var progress: (entries: Int, place: String) = (0, "")
+
+    // Clean
+    /// What the last look found; nil before the first one.
+    private(set) var piles: [Pile]?
+    private(set) var ticked: Set<String> = []
+    private(set) var opened: Set<String> = []
+    private(set) var isSurveying = false
+    /// The next press cleans: the one before it only asked.
+    private(set) var isArmed = false
+
+    // Apps
+    private(set) var apps: [AppBundle] = []
+    private(set) var sizes: [String: Int64] = [:]
+    var search = ""
+    private(set) var chosen: AppBundle.ID?
+    private(set) var leftovers: [Leftover] = []
+    /// Leftovers the user wants to keep.
+    private(set) var kept: Set<String> = []
+    private(set) var isLookingForLeftovers = false
+
+    @ObservationIgnored private let world: World
+    @ObservationIgnored private let context: ModuleContext
+    @ObservationIgnored private let preferences: Store<Settings>
+    @ObservationIgnored private var noticeEnd: Hold?
+    @ObservationIgnored private var armedEnd: Hold?
+    @ObservationIgnored private var scan: (flag: Flag, hold: Hold)?
+    @ObservationIgnored private var survey: Flag?
+    @ObservationIgnored private var hasListedApps = false
+
+    public convenience init(context: ModuleContext) {
+        self.init(context: context, world: World())
+    }
+
+    init(context: ModuleContext, world: World) {
+        self.context = context
+        self.world = world
+        preferences = Store(file: context.directory.appending(path: "storage.json"))
+        settings = preferences.load() ?? Settings()
+    }
+
+    // MARK: Lifecycle
+
+    public func start() {}
+
+    /// Nothing runs by itself: a look is taken when the user asks for one. Coming on screen only
+    /// reads how full the disk is, which is one call.
+    public func attention(_ isOnScreen: Bool) {
+        guard isOnScreen else {
+            disarm()
+            return clearNotice()
+        }
+        volume = world.volume(world.home)
+        if area == .apps { listApps() }
+    }
+
+    public func stop() {}
+
+    func setSkipsTrash(_ isOn: Bool) {
+        settings.skipsTrash = isOn
+        try? preferences.save(settings)
+        disarm()
+    }
+
+    var way: Remover.Way { settings.skipsTrash ? .forGood : .trash }
+
+    // MARK: Space
+
+    var homeFolder: URL { world.home }
+    var diskFolder: URL { world.disk }
+
+    /// The folder that is shown.
+    var shown: Node? { trail.last }
+
+    /// Where the folder that is shown, or something in it, lies on disk.
+    func location(of node: Node? = nil) -> URL? {
+        guard let map else { return nil }
+        let folder = trail.dropFirst().reduce(map.location) { $0.appending(path: $1.name) }
+        return node.map { folder.appending(path: $0.name) } ?? folder
+    }
+
+    func look(at location: URL) {
+        guard !isScanning else { return }
+        let flag = Flag()
+        scan = (flag, context.hold("Looks at where the room on the disk went") { flag.set() })
+        isScanning = true
+        progress = (0, "")
+        let world = world
+        Task.detached { [weak self] in
+            let map = world.scan(location, { entries, place in
+                Task { @MainActor in if self?.isScanning == true { self?.progress = (entries, place) } }
+            }, { flag.isSet })
+            await self?.took(map, flag)
+        }
+    }
+
+    private func took(_ map: SpaceMap?, _ flag: Flag) {
+        guard scan?.flag === flag else { return }
+        let hold = scan?.hold
+        scan = nil
+        hold?.release()
+        isScanning = false
+        guard let map else { return }
+        self.map = map
+        trail = [map.root]
+        volume = world.volume(world.home)
+    }
+
+    func stopLooking() {
+        guard let scan else { return }
+        self.scan = nil
+        scan.hold.release()
+        isScanning = false
+    }
+
+    /// Goes into a folder of the one that is shown.
+    func enter(_ node: Node) {
+        guard node.isFolder, !node.children.isEmpty, shown?.children.contains(where: { $0 === node }) == true else { return }
+        trail.append(node)
+    }
+
+    /// Goes back up to a folder of the trail.
+    func leave(to depth: Int) {
+        guard depth >= 0, depth < trail.count - 1 else { return }
+        trail.removeSubrange((depth + 1)...)
+    }
+
+    func reveal(_ node: Node) {
+        if let url = location(of: node) { world.reveal(url) }
+    }
+
+    /// Moves something the map shows to the Trash, from where it can be brought back.
+    func trash(_ node: Node) {
+        guard let map, let url = location(of: node), shown?.children.contains(where: { $0 === node }) == true else { return }
+        guard world.remove([url], .trash, [map.location]).isEmpty else {
+            return show(Headline(title: "\(node.name) stayed where it is.", detail: "macOS holds it, or it is in use.", isAlert: true))
+        }
+        // The map is put right instead of looked at again; setting the trail anew shows it.
+        SpaceScan.drop(node, from: trail)
+        trail = Array(trail)
+        volume = world.volume(world.home)
+        show(Headline(title: "\(node.name) is in the Trash.", detail: "\(Bytes.text(node.bytes)) are free once the Trash is emptied."))
+    }
+
+    func openSettings() {
+        world.openSettings()
+    }
+
+    // MARK: Clean
+
+    /// Finds what can go and how much room it takes. Nothing is changed.
+    func lookForJunk() {
+        guard !isSurveying else { return }
+        let flag = Flag(), world = world, busy = Cleaner.busy(world.running())
+        survey = flag
+        isSurveying = true
+        disarm()
+        let hold = context.hold("Adds up what could be cleaned") { flag.set() }
+        Task.detached { [weak self] in
+            let piles = world.survey(world.home, busy) { flag.isSet }
+            await self?.found(piles, flag, hold)
+        }
+    }
+
+    private func found(_ piles: [Pile], _ flag: Flag, _ hold: Hold) {
+        // Asked before the hold is let go, which sets the flag like a stop does.
+        let wasCalledOff = flag.isSet
+        hold.release()
+        guard survey === flag else { return }
+        survey = nil
+        isSurveying = false
+        guard !wasCalledOff else { return }
+        // What was ticked stays ticked across looks; a first look ticks what is suggested.
+        if self.piles == nil { ticked = Set(piles.filter { $0.source.isSuggested && !$0.source.isShownOnly }.map(\.id)) }
+        ticked.formIntersection(piles.filter { !$0.source.isShownOnly }.map(\.id))
+        self.piles = piles
+    }
+
+    func toggle(_ pile: Pile) {
+        guard !pile.source.isShownOnly else { return }
+        ticked.formSymmetricDifference([pile.id])
+        disarm()
+    }
+
+    func toggleOpen(_ pile: Pile) {
+        opened.formSymmetricDifference([pile.id])
+    }
+
+    /// The room that is freed by what is ticked.
+    var selectedBytes: Int64 {
+        (piles ?? []).filter { ticked.contains($0.id) }.reduce(0) { $0 + $1.bytes }
+    }
+
+    /// The first press asks, the second one cleans.
+    func clean() {
+        guard let piles, selectedBytes > 0, !isSurveying else { return }
+        guard isArmed else { return arm() }
+        disarm()
+        let chosen = piles.filter { ticked.contains($0.id) }, bytes = selectedBytes, way = way, world = world
+        let urls = chosen.flatMap { $0.items.map(\.url) }, roots = chosen.flatMap { Cleaner.roots(of: $0.source, home: world.home) }
+        isSurveying = true
+        let hold = context.hold("Cleans what was ticked") {}
+        Task.detached { [weak self] in
+            let stayed = world.remove(urls, way, roots)
+            let left = stayed.reduce(Int64(0)) { $0 + world.size($1) { false } }
+            await self?.cleaned(bytes - left, stayed.count, way, hold)
+        }
+    }
+
+    private func cleaned(_ bytes: Int64, _ stayed: Int, _ way: Remover.Way, _ hold: Hold) {
+        hold.release()
+        isSurveying = false
+        volume = world.volume(world.home)
+        let rest = stayed == 0 ? "" : stayed == 1 ? " 1 thing stayed: it is in use." : " \(stayed) things stayed: they are in use."
+        show(Headline(title: way == .trash ? "\(Bytes.text(bytes)) moved to the Trash." : "\(Bytes.text(bytes)) freed.",
+                      detail: (way == .trash ? "The room is free once the Trash is emptied." : "Gone for good.") + rest, isAlert: bytes <= 0))
+        if bytes > 0 { context.host.acknowledge() }
+        lookForJunk()
+    }
+
+    private func arm() {
+        // The question takes the place of whatever was said before.
+        clearNotice()
+        isArmed = true
+        armedEnd?.release()
+        armedEnd = context.after(6) { [weak self] in self?.isArmed = false }
+    }
+
+    private func disarm() {
+        armedEnd?.release()
+        armedEnd = nil
+        isArmed = false
+    }
+
+    // MARK: Apps
+
+    /// The apps to show: all of them, or those whose name holds what was typed.
+    var listed: [AppBundle] {
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty ? apps : apps.filter { $0.name.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+
+    var chosenApp: AppBundle? { apps.first { $0.id == chosen } }
+
+    /// Leftovers that go with the app: those in the user's Library that are not kept.
+    var going: [Leftover] { leftovers.filter { !$0.isSystemWide && !kept.contains($0.id) } }
+
+    func isRunning(_ app: AppBundle) -> Bool {
+        world.running().contains { $0.identifier == app.identifier }
+    }
+
+    /// Lists the apps once, and adds up how much room each takes while the list is already shown.
+    func listApps() {
+        guard !hasListedApps else { return }
+        hasListedApps = true
+        let world = world, flag = Flag()
+        let hold = context.hold("Lists the apps and their sizes") { flag.set() }
+        Task.detached { [weak self] in
+            let apps = world.apps(world.appFolders)
+            await self?.listed(apps)
+            for app in apps where !flag.isSet {
+                let bytes = world.size(app.url) { flag.isSet }
+                await self?.sized(app, bytes)
+            }
+            await MainActor.run { hold.release() }
+        }
+    }
+
+    private func listed(_ apps: [AppBundle]) {
+        self.apps = apps
+    }
+
+    private func sized(_ app: AppBundle, _ bytes: Int64) {
+        sizes[app.id] = bytes
+    }
+
+    /// Picks an app and looks for what it left in the Library.
+    func choose(_ app: AppBundle?) {
+        disarm()
+        guard let app, app.id != chosen else {
+            chosen = nil
+            return leftovers = []
+        }
+        chosen = app.id
+        leftovers = []
+        kept = []
+        isLookingForLeftovers = true
+        let world = world, apps = apps
+        Task.detached { [weak self] in
+            let found = world.leftovers(app, apps, world.home.appending(path: "Library"), world.systemLibrary).map { leftover in
+                var leftover = leftover
+                // A size that came with it is taken as it is; otherwise it is added up now.
+                if leftover.bytes == 0 { leftover.bytes = world.size(leftover.url) { false } }
+                return leftover
+            }.sorted { ($0.isSystemWide ? 1 : 0, $1.bytes) < ($1.isSystemWide ? 1 : 0, $0.bytes) }
+            await self?.found(found, for: app)
+        }
+    }
+
+    private func found(_ leftovers: [Leftover], for app: AppBundle) {
+        guard chosen == app.id else { return }
+        self.leftovers = leftovers
+        isLookingForLeftovers = false
+    }
+
+    func toggle(_ leftover: Leftover) {
+        guard !leftover.isSystemWide else { return }
+        kept.formSymmetricDifference([leftover.id])
+        disarm()
+    }
+
+    func reveal(_ url: URL) {
+        world.reveal(url)
+    }
+
+    func quit(_ app: AppBundle) {
+        world.quit(app.identifier)
+        show(Headline(title: "\(app.name) was asked to quit.", detail: "Once it is closed, it can go."))
+    }
+
+    /// Removes the app and what goes with it. The first press asks, the second one removes.
+    func uninstall() {
+        guard let app = chosenApp, !isLookingForLeftovers else { return }
+        guard !isRunning(app) else {
+            return show(Headline(title: "\(app.name) is running.", detail: "Quit it first: an app that runs writes its files right back.", isAlert: true,
+                                 offer: .init("Quit it") { [weak self] in self?.quit(app) }))
+        }
+        guard isArmed else { return arm() }
+        disarm()
+        let going = going, way = way, world = world
+        let library = world.home.appending(path: "Library")
+        // Only where apps live and in the places of the Library the leftovers were found in.
+        let roots = [app.url.deletingLastPathComponent()] + Set(going.map(\.place)).map { library.appending(path: $0) }
+        let bytes = (sizes[app.id] ?? 0) + going.reduce(0) { $0 + $1.bytes }
+        Task.detached { [weak self] in
+            let stayed = world.remove([app.url] + going.map(\.url), way, roots)
+            await self?.uninstalled(app, bytes, going.count, stayed, way)
+        }
+    }
+
+    private func uninstalled(_ app: AppBundle, _ bytes: Int64, _ count: Int, _ stayed: [URL], _ way: Remover.Way) {
+        volume = world.volume(world.home)
+        guard !stayed.contains(app.url) else {
+            // Nothing else is said to be gone when the app itself is still there.
+            return show(Headline(title: "\(app.name) itself stayed.", detail: "It belongs to the administrator. The Finder removes it with your password.", isAlert: true,
+                                 offer: .init("Show") { [weak self] in self?.world.reveal(app.url) }))
+        }
+        apps.removeAll { $0.id == app.id }
+        sizes[app.id] = nil
+        chosen = nil
+        leftovers = []
+        let with = count == 0 ? "" : count == 1 ? " with 1 leftover" : " with \(count) leftovers"
+        show(Headline(title: way == .trash ? "\(app.name) is in the Trash." : "\(app.name) is gone.",
+                      detail: Bytes.text(bytes) + with + (stayed.isEmpty ? "." : ". \(stayed.count) of them stayed: macOS holds them.")))
+        context.host.acknowledge()
+    }
+
+    // MARK: Notices
+
+    private func show(_ headline: Headline) {
+        notice = headline
+        noticeEnd?.release()
+        noticeEnd = context.after(headline.isAlert || headline.offer != nil ? 10 : 6) { [weak self] in self?.notice = nil }
+    }
+
+    private func clearNotice() {
+        noticeEnd?.release()
+        noticeEnd = nil
+        notice = nil
+    }
+}

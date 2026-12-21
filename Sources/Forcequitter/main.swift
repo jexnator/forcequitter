@@ -5,6 +5,7 @@ import DisplaysCore
 import FansCore
 import RadarCore
 import SoundCore
+import StorageCore
 import ForcequitterKit
 import ModuleKit
 import ScreenCaptureKit
@@ -43,6 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--check-fence") {
             let report = checkFence()
+            if CommandLine.arguments.indices.contains(flag + 1) {
+                try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
+            } else {
+                print(report)
+            }
+            exit(EXIT_SUCCESS)
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-storage") {
+            let report = checkStorage()
             if CommandLine.arguments.indices.contains(flag + 1) {
                 try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
             } else {
@@ -158,6 +168,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Measures the connection once, the short way, and says everything the measurement says:
+    /// What Storage reads on this Mac, with how long each look took: `Forcequitter --check-storage`.
+    /// Reads only, and only where macOS asks no question: the apps, the caches and what the
+    /// cleaner looks at. A look at the whole home folder is left to the user, who is asked by
+    /// macOS for Documents, Desktop and Downloads the first time.
+    private func checkStorage() -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        func timed<Result>(_ work: () -> Result) -> (Result, String) {
+            let start = Date(), result = work()
+            return (result, String(format: "%.1f s", Date().timeIntervalSince(start)))
+        }
+        var lines = [Disk.volume(of: home).map { "Disk: \(Bytes.text($0.free)) free of \(Bytes.text($0.total))" } ?? "Disk: not readable"]
+        let busy = Cleaner.busy(NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, app.localizedName ?? "") } })
+        let (piles, surveyed) = timed { Cleaner.survey(home: home, busy: busy) }
+        lines.append("What could be cleaned, added up in \(surveyed): \(Bytes.text(piles.filter { !$0.source.isShownOnly }.reduce(0) { $0 + $1.bytes }))")
+        for pile in piles {
+            lines.append("  \(pile.source.title): \(Bytes.text(pile.bytes)) in \(pile.items.count) \(pile.items.count == 1 ? "thing" : "things")\(pile.source.isShownOnly ? ", shown only" : ""); largest: "
+                + pile.items.prefix(3).map { "\($0.url.lastPathComponent) \(Bytes.text($0.bytes))" }.joined(separator: ", "))
+        }
+        let (apps, listed) = timed { Leftovers.apps(in: [URL(fileURLWithPath: "/Applications"), home.appending(path: "Applications")]) }
+        lines.append("Apps that can go: \(apps.count), listed in \(listed)")
+        if let app = apps.first(where: { $0.identifier == "com.brave.Browser" }) ?? apps.first {
+            let found = Leftovers.find(for: app, among: apps, library: home.appending(path: "Library"))
+            lines.append("  \(app.name) left \(found.count) things: " + found.map { "\($0.place)/\($0.url.lastPathComponent)\($0.isSystemWide ? " (whole Mac)" : "")" }.joined(separator: ", "))
+        }
+        for folder in [URL(fileURLWithPath: "/Applications"), home.appending(path: "Library/Caches")] {
+            let (map, looked) = timed { SpaceScan.look(at: folder) }
+            guard let map else { continue }
+            lines.append("\(folder.path): \(Bytes.text(map.root.bytes)), \(map.entries) files and folders in \(looked), \(map.shut.count) kept shut; largest: "
+                + map.root.children.prefix(4).map { "\($0.name) \(Bytes.text($0.bytes))" }.joined(separator: ", "))
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// Records the main display with its sound for three seconds into a file of its own, reads
     /// the movie back and removes it: `Forcequitter --check-record`.
     private func checkRecord() -> String {
