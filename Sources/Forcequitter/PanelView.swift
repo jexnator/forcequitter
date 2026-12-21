@@ -189,14 +189,18 @@ private struct AreaBar: View {
     static let height: CGFloat = 44
 
     var body: some View {
-        HStack(spacing: 10) {
+        // Five areas stand closer together than two: every title stays whole and on one line.
+        let isTight = module.scopes.count > 4
+        HStack(spacing: isTight ? 2 : 10) {
             ForEach(module.scopes) { scope in
                 let isOn = module.scope == scope.id
                 Button { module.scope = scope.id } label: {
                     Text(scope.title)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
-                        .padding(.horizontal, 16)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, isTight ? 10 : 16)
                         .frame(height: 34)
                         .background(isOn ? Theme.canvas : .clear, in: Tab(grows: .top))
                         .contentShape(Rectangle())

@@ -250,7 +250,9 @@ enum Preview {
         // Every shortcut the modules offer, as the list of shortcuts holds them.
         let keys = shell([processes, CaptureModule.manifest, WindowsModule.manifest, SoundModule.manifest])
         keys.openShortcuts()
-        return [("modules", modules), ("palette", palette), ("palette-all", paletteEmpty), ("palette-sum", sum), ("palette-complete", completing),
+        // The module with the most areas next to the rail, where its tabs have the least room.
+        let tabs = shell([processes, standIn(planned[0])])
+        return [("check-tabs", tabs), ("modules", modules), ("palette", palette), ("palette-all", paletteEmpty), ("palette-sum", sum), ("palette-complete", completing),
                 ("check-dock", dock), ("check-dock-full", full), ("check-roster", roster), ("check-roster-modules", rosterList), ("check-roster-off", rosterOff), ("check-shortcuts", keys),
                 ("check-chips", chips), ("check-chips-many", manyChips), ("check-modules", sheet), ("check-nothing-on", nothing)]
     }
