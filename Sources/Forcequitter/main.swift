@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(EXIT_SUCCESS)
         }
+        #if DEBUG
         if let flag = CommandLine.arguments.firstIndex(of: "--check-slip") {
             let report = CapturePreview.checkSlip()
             if CommandLine.arguments.indices.contains(flag + 1) {
@@ -71,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(EXIT_SUCCESS)
         }
+        #endif
         if let flag = CommandLine.arguments.firstIndex(of: "--check-record") {
             let report = checkRecord()
             if CommandLine.arguments.indices.contains(flag + 1) {

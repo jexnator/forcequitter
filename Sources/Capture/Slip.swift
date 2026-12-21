@@ -58,8 +58,9 @@ enum SlipWindow {
         return close
     }
 
+    #if DEBUG
     /// Shows a slip on the real display for a moment and says where it came to rest:
-    /// `Forcequitter --check-slip`.
+    /// `Forcequitter --check-slip`, in a debug build, which has a picture to show.
     static func check() -> String {
         guard let image = CapturePreview.sample(width: 320, height: 200) else { return "No picture to show." }
         let before = Set(NSApp.windows.map(ObjectIdentifier.init))
@@ -73,6 +74,7 @@ enum SlipWindow {
                 "Slip rests at \(Int(rest.width)) × \(Int(rest.height)), \(Int(area.maxX - rest.maxX)) from the right edge and \(Int(rest.minY - area.minY)) from the lower edge",
                 "Visible: \(panel.isVisible ? "yes" : "no"), takes the keyboard: \(panel.isKeyWindow ? "yes" : "no")"].joined(separator: "\n") + "\n"
     }
+    #endif
 
     /// As wide as a slip is, and as high as the picture then needs, within limits.
     static func size(of shot: Shot) -> CGSize {
