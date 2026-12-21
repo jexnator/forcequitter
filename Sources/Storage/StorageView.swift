@@ -74,6 +74,15 @@ struct StorageView: View {
         } trailing: {
             PillButton("Look") { model.look(at: model.diskFolder) }
         }
+        if !again {
+            // Said before it happens: the first look brings up questions of macOS.
+            Text("macOS asks before it lets an app into Documents, Desktop and Downloads. A folder it keeps shut is named, not passed over.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+        }
     }
 
     // MARK: Clean
