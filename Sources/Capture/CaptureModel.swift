@@ -178,6 +178,7 @@ public final class CaptureModel {
             return notice = nil
         }
         displays = world.displays()
+        tick()
         look()
     }
 
@@ -353,8 +354,10 @@ public final class CaptureModel {
         tick()
         // Switching the module off ends the recording and still finishes its file.
         reelHold = context.hold(started.count == 1 ? "Records the screen" : "Records \(started.count) displays") { [weak self] in self?.stopRecording() }
-        // Shown in the menu bar, so it counts on while the panel is closed.
-        reelClock = context.sample(every: 1, "Counts the seconds of the recording", always: true) { [weak self] in self?.tick() }
+        // Counted only while somebody looks at them. The menu bar says that a recording runs,
+        // not for how long: a number that changes every second there would cost more than the
+        // recording can spare.
+        reelClock = context.sample(every: 1, "Counts the seconds of the recording") { [weak self] in self?.tick() }
         context.host.flash()
     }
 

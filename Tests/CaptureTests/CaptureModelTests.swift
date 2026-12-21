@@ -745,12 +745,22 @@ struct RecordingTests {
         // The panel went away first, and the display under the pointer is recorded without sound.
         #expect(bench.order.first == "dismiss" && bench.deck.takes == [Take(.display(2))])
         #expect(bench.deck.urls.map(\.lastPathComponent) == ["Recording 2026-12-20 at \(Self.hour).10.12.mp4"])
-        #expect(context.notes == ["Records the screen", "Counts the seconds of the recording"])
+        #expect(context.notes == ["Records the screen"], "with the panel closed nothing ticks")
         #expect(model.headline == Headline(title: "Recording.", detail: "0:00 so far. ⌃⌥⇧⌘A ends it from any app.", isAlert: true, offer: .init("Stop") {}))
-        // The seconds are counted for the menu bar, where a recording shows for as long as it runs.
+        // The menu bar says that a recording runs for as long as it does, and no more than that:
+        // it is not drawn again every second.
         bench.clock.addTimeInterval(75)
         bench.pulse.beat()
-        #expect(model.states.map(\.title) == ["Recording 1:15"] && model.indicators == [Indicator(id: "capture.recording", text: "1:15", gauge: .ring(1), isAlert: true)])
+        #expect(model.indicators == [Indicator(id: "capture.recording", text: "REC", gauge: .ring(1), isAlert: true)] && model.states.map(\.title) == ["Recording 0:00"])
+        // The seconds are counted while the panel is open, from the moment it opens.
+        context.watch(true)
+        model.attention(true)
+        #expect(model.states.map(\.title) == ["Recording 1:15"])
+        bench.clock.addTimeInterval(2)
+        bench.pulse.beat()
+        #expect(model.states.map(\.title) == ["Recording 1:17"] && model.headline.detail == "1:17 so far. ⌃⌥⇧⌘A ends it from any app.")
+        context.watch(false)
+        model.attention(false)
         #expect(model.commands(matching: "").first?.title == "End the recording")
         // A second recording does not start on top of the first.
         model.record(.everything)

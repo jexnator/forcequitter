@@ -57,7 +57,7 @@ extension CaptureModel: ForcequitterModule {
     /// A recording shows in the menu bar for as long as it runs: nobody should be recorded
     /// without seeing it, least of all the one who started it.
     public var indicators: [Indicator] {
-        isRecording ? [Indicator(id: "capture.recording", text: Movie.clock(elapsed), gauge: .ring(1), isAlert: true)] : []
+        isRecording ? [Indicator(id: "capture.recording", text: "REC", gauge: .ring(1), isAlert: true)] : []
     }
 
     public func view() -> AnyView {
