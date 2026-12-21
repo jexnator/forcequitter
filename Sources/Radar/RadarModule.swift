@@ -8,7 +8,7 @@ import SwiftUI
 public enum RadarModule {
     public static let manifest = ModuleManifest(
         id: "radar", title: "Radar", symbol: "dot.radiowaves.left.and.right",
-        summary: "The devices on your network, and which ones are new"
+        summary: "Who is on your network, and its speed"
     ) { RadarModel(context: $0) }
 }
 
@@ -28,7 +28,7 @@ extension RadarModel: ForcequitterModule {
         case .offline:
             return Headline(title: "This Mac is on no network.", detail: "Nothing to look at.")
         case .blocked:
-            return Headline(title: "macOS keeps the network to itself.", detail: "Allow it when macOS asks, or under Privacy & Security › Local Network.", isAlert: true,
+            return Headline(title: "macOS keeps the network to itself.", detail: "Radar needs the Local Network permission.", isAlert: true,
                             offer: .init("Open settings") { [weak self] in self?.openSettings() })
         case .unread:
             return Headline(title: "macOS keeps the list to itself.", detail: "You allowed the network, yet the list of neighbours stays shut. With root access on, the helper reads it.",
@@ -140,7 +140,7 @@ extension RadarModel: ForcequitterModule {
 
     public var states: [ActiveState] {
         var states: [ActiveState] = []
-        if isMeasuring { states.append(ActiveState(id: "radar.speed", symbol: "speedometer", title: "Measuring") { [weak self] in self?.cancelMeasure() }) }
+        if isMeasuring { states.append(ActiveState(id: "radar.speed", symbol: "gauge.with.dots.needle.67percent", title: "Measuring") { [weak self] in self?.cancelMeasure() }) }
         if isFenced {
             states.append(ActiveState(id: "radar.fence", symbol: "nosign", title: barredCount == 1 ? "1 device shut out" : "\(barredCount) devices shut out") { [weak self] in self?.letAllIn() })
         }
@@ -160,7 +160,7 @@ extension RadarModel: ForcequitterModule {
             commands.append(Command(id: "radar.copy", title: "Copy the list of devices", detail: "As a table to paste", icon: .symbol("doc.on.doc")) { [weak self] in self?.copyList() })
         }
         if canMeasure {
-            commands.append(Command(id: "radar.speed", title: "Measure the internet speed", detail: "Down, up and how it answers under load", icon: .symbol("speedometer"), opensModule: true) { [weak self] in
+            commands.append(Command(id: "radar.speed", title: "Measure the internet speed", detail: "Down, up and how it answers under load", icon: .symbol("gauge.with.dots.needle.67percent"), opensModule: true) { [weak self] in
                 self?.area = .speed
                 self?.measure()
             })

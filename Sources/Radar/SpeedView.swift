@@ -68,11 +68,12 @@ struct SpeedView: View {
         return Card {
             VStack(spacing: 6) {
                 ZStack {
-                    DialFace(top: top, usual: model.usual.map { $0 / 1_000_000 }, peakDown: isLive ? peak.down / 1_000_000 : nil, peakUp: isLive ? peak.up / 1_000_000 : nil)
+                    DialFace(top: top, usual: model.usual.map { $0 / 1_000_000 })
                     DialArc(share: 1).stroke(Theme.control, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     DialArc(share: SpeedScale.share(of: shown.down / 1_000_000, top: top)).stroke(Theme.signal, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     DialArc(share: 1).stroke(Theme.control, style: StrokeStyle(lineWidth: 5, lineCap: .round)).padding(17)
                     DialArc(share: SpeedScale.share(of: shown.up / 1_000_000, top: top)).stroke(Theme.accent.opacity(0.8), style: StrokeStyle(lineWidth: 5, lineCap: .round)).padding(17)
+                    if isLive { DialPeaks(top: top, down: peak.down / 1_000_000, up: peak.up / 1_000_000) }
                     VStack(spacing: 0) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             Image(systemName: isSending ? "arrow.up" : "arrow.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(isSending ? Theme.accent : Theme.signal)
@@ -208,7 +209,7 @@ struct SpeedView: View {
     }
 
     private func caption(_ text: String, lines: Int = 1) -> some View {
-        Text(text).font(.system(size: 10.5)).foregroundStyle(Theme.tertiary).lineLimit(lines)
+        Text(text.holdingUnits).font(.system(size: 10.5)).foregroundStyle(Theme.tertiary).lineLimit(lines)
     }
 }
 
@@ -241,13 +242,11 @@ private struct DialArc: Shape {
 }
 
 /// What does not move on the dial: a mark at every speed that has one, a figure at every
-/// tenfold, where the line usually stands, and how high it got in this run.
+/// tenfold, and where the line usually stands.
 private struct DialFace: View {
     let top: Double
     /// Megabits per second.
     let usual: Double?
-    let peakDown: Double?
-    let peakUp: Double?
 
     var body: some View {
         Canvas { context, size in
@@ -271,16 +270,36 @@ private struct DialFace: View {
                 let at = point(SpeedScale.share(of: usual, top: top), frame.radius - 9)
                 context.fill(Path(ellipseIn: CGRect(x: at.x - 2, y: at.y - 2, width: 4, height: 4)), with: .color(Theme.primary.opacity(0.55)))
             }
-            // How high each way got while it was measured.
-            for (peak, radius, half) in [(peakDown, frame.radius, CGFloat(7)), (peakUp, frame.radius - 17, CGFloat(4.5))] {
-                guard let peak, peak > 1 else { continue }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// How high each way got while it is measured: a bar across its arc, laid over it, that stays
+/// where the arc reached its farthest while the arc itself follows the moment.
+private struct DialPeaks: View {
+    let top: Double
+    /// Megabits per second.
+    let down: Double
+    let up: Double
+
+    var body: some View {
+        Canvas { context, size in
+            let frame = DialArc.frame(in: CGRect(origin: .zero, size: size))
+            func point(_ share: Double, _ radius: CGFloat) -> CGPoint {
+                let angle = DialArc.angle(at: share) * .pi / 180
+                return CGPoint(x: frame.center.x + cos(angle) * radius, y: frame.center.y + sin(angle) * radius)
+            }
+            // Each bar a little longer than its arc is wide, so that it reads as a mark on it.
+            for (peak, radius, half) in [(down, frame.radius, CGFloat(7)), (up, frame.radius - 17, CGFloat(4.5))] where peak > 1 {
                 let share = SpeedScale.share(of: peak, top: top)
                 var line = Path()
                 line.move(to: point(share, radius - half))
                 line.addLine(to: point(share, radius + half))
-                context.stroke(line, with: .color(Theme.primary.opacity(0.9)), lineWidth: 1.5)
+                context.stroke(line, with: .color(Theme.primary.opacity(0.85)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }

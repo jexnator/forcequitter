@@ -7,16 +7,30 @@ import SwiftUI
 struct DevicesView: View {
     let model: RadarModel
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let devices = model.devices
-        if devices.isEmpty {
+        if case .blocked = model.look, devices.isEmpty {
+            // The first look on a new Mac ends here: the way to the switch, step by step.
+            ScrollView {
+                GuideCard(symbol: "network", title: "Radar asks the devices around you", subtitle: "Local Network",
+                          text: "It asks each one, and macOS lets an app do that only with your yes. The answers stay on this Mac.",
+                          steps: ["Open Privacy & Security › Local Network", "Turn on Forcequitter", "Press ↻ below to look again"])
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            }
+        } else if devices.isEmpty {
             EmptyState(text)
         } else {
             VStack(spacing: 0) {
                 // The scope stays where it is; the list moves under it. What is picked on the
                 // scope is brought into view in the list, with what can be done with it.
+                // While a device is picked the scope steps back a little: what can be done with
+                // the device then fits under its row without scrolling.
                 ScopeView(model: model, devices: devices)
-                    .frame(height: ScopeView.height)
+                    .frame(height: model.selected == nil ? ScopeView.height : ScopeView.compactHeight)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.selected == nil)
                     .padding(.horizontal, 8)
                     .padding(.top, 4)
                 ScrollViewReader { proxy in
@@ -67,6 +81,7 @@ struct ScopeView: View {
     let devices: [Device]
 
     static let height: CGFloat = 236
+    static let compactHeight: CGFloat = 192
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The rings, by how long an answer takes in milliseconds.
@@ -117,7 +132,8 @@ struct ScopeView: View {
             Text("Nearer answers faster.\nThe outer ring keeps silent.")
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.tertiary.opacity(0.85))
-                .padding(.leading, 4)
+                // In line with what the rows below begin with.
+                .padding(.leading, 10)
                 .padding(.top, 2)
                 .accessibilityHidden(true)
         }
@@ -229,7 +245,8 @@ struct ScopeView: View {
                 .scaleEffect(0.68)
                 .frame(width: 32, height: 20)
         }
-        .padding(.trailing, 2)
+        // The switch ends where the rows below end.
+        .padding(.trailing, 6)
         .help("Addresses, makers and since when each device is known")
     }
 }
@@ -256,7 +273,7 @@ private struct Blip: View {
                 }
                 if device.isBarred {
                     // Shut out: struck through, the way a sign says no.
-                    Capsule().fill(isPicked ? Theme.onSignal : Theme.accent).frame(width: size * 1.05, height: 1.5).rotationEffect(.degrees(-45))
+                    Capsule(style: .circular).fill(isPicked ? Theme.onSignal : Theme.accent).frame(width: size * 1.05, height: 1.5).rotationEffect(.degrees(-45))
                 }
             }
             .frame(width: size, height: size)
@@ -408,7 +425,7 @@ private struct Echoes: View {
             ForEach(0..<5, id: \.self) { index in
                 let answer = answers.indices.contains(index) ? answers[index] : nil
                 let isMissing = answers.indices.contains(index) && answer == nil
-                Capsule()
+                Capsule(style: .circular)
                     .fill(answer == nil ? Theme.tertiary.opacity(isMissing ? 0.5 : 0.18) : Theme.accent)
                     .frame(width: 4, height: answer.map { 5 + 13 * CGFloat($0 / slowest) } ?? 4)
             }
