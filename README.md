@@ -243,6 +243,7 @@ Shortcuts that work in every app, each of which can be given other keys or none 
 | **⌃⌥ U I J K** and **D F G E T** | Window to a quarter, to a third, to two thirds                    |
 | **⌃⌥↩** and **⌃⌥C**              | Window fills its display, window to the centre                    |
 | **⌃⌥⌘ ← →**                      | Window to the previous or the next display                        |
+| **⌃⌥⌫**                          | Window back where it was before it was sent to a place            |
 | **None until you set them**      | The palette, mute sound, mute the microphone, one per window profile |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

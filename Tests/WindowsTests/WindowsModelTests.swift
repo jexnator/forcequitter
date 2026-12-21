@@ -80,6 +80,9 @@ private final class Office: WindowSystem, @unchecked Sendable {
     /// Puts windows on another desktop without a word, as if they had always been there.
     func hide(_ tickets: Int...) { lock.withLock { away.formUnion(tickets) } }
 
+    /// Brings windows back to the desktop in front, as quietly as they left.
+    func bring(_ tickets: Int...) { lock.withLock { away.subtract(tickets) } }
+
     /// The user goes to the other desktop: what was there is in front, and macOS says so.
     func swipe() {
         lock.withLock {
@@ -162,11 +165,11 @@ struct WindowsModelTests {
     @Test func nothingRunsUntilSomebodyLooks() async {
         let office = Office(), (model, context, _) = model(office)
         model.start()
-        // Seventeen shortcuts on offer, each with keys of its own, and nothing that listens or ticks.
+        // Eighteen shortcuts on offer, each with keys of its own, and nothing that listens or ticks.
         let entries = context.host.shortcuts.entries
-        #expect(entries.count == 17 && entries.allSatisfy { $0.group == "Windows" && $0.missed == nil })
+        #expect(entries.count == 18 && entries.allSatisfy { $0.group == "Windows" && $0.missed == nil })
         #expect(entries.prefix(2).map(\.title) == ["Window: left half", "Window: right half"] && entries.prefix(2).map(\.shortcut?.label) == ["⌃⌥←", "⌃⌥→"])
-        #expect(entries.suffix(2).map(\.shortcut?.label) == ["⌃⌥⌘→", "⌃⌥⌘←"] && Set(entries.compactMap(\.shortcut?.label)).count == 17)
+        #expect(entries.suffix(3).map(\.shortcut?.label) == ["⌃⌥⌘→", "⌃⌥⌘←", "⌃⌥⌫"] && Set(entries.compactMap(\.shortcut?.label)).count == 18)
         #expect(office.watchCount == 0 && context.notes.isEmpty && model.windows.isEmpty)
 
         model.attention(true)
@@ -387,6 +390,28 @@ struct WindowsModelTests {
         #expect(office.frame(1) == wide.visible)
         model.hopFront(-1)
         #expect(office.frame(1) == lid.visible)
+        // One key takes a window back to where it was before it was sent to places, however many in a row.
+        let start = try #require(office.frame(2))
+        office.hide(1)
+        model.tileFront(.leftHalf)
+        model.tileFront(.leftHalf)
+        model.tileFront(.topRight)
+        #expect(office.frame(2) == CGRect(x: 1720, y: 25, width: 1720, height: 708))
+        model.takeBackFront()
+        #expect(office.frame(2) == start)
+        // Nothing more to take back, and that is said instead of moving anything.
+        office.forget()
+        model.takeBackFront()
+        #expect(office.events.isEmpty && said().last == Headline(title: "Terminal is where you put it.", detail: "There is no place to take it back from."))
+        // A window moved by hand in between starts anew from where it is then.
+        model.tileFront(.leftHalf)
+        _ = office.move(2, to: CGRect(x: 300, y: 200, width: 900, height: 600))
+        office.forget()
+        model.tileFront(.maximize)
+        model.takeBackFront()
+        #expect(office.frame(2) == CGRect(x: 300, y: 200, width: 900, height: 600))
+        office.bring(1)
+
         // A window that does not take the move: said, not passed over.
         office.fix(1)
         model.tileFront(.leftHalf)
@@ -469,7 +494,7 @@ struct WindowsModelTests {
 
         // The palette puts a profile in place, and offers the places once somebody types.
         #expect(model.commands(matching: "").map(\.title) == ["Arrange: Work", "Arrange: Meeting"])
-        #expect(model.commands(matching: "left").count == 2 + 15 + 1)
+        #expect(model.commands(matching: "left").count == 2 + 15 + 2)
         office.scatter()
         try #require(model.commands(matching: "left").first { $0.title == "Window: left half" }).run()
         #expect(office.frame(30) == CGRect(x: 0, y: 25, width: 1720, height: 1415))

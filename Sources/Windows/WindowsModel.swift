@@ -92,6 +92,8 @@ public final class WindowsModel {
     @ObservationIgnored private var noticeEnd: Hold?
     @ObservationIgnored private var offered: [Hold] = []
     @ObservationIgnored private var looks = 0
+    /// Where a window was before it was sent to a place, and where it was sent last: the way back.
+    @ObservationIgnored private var origins: [Int: (from: CGRect, to: CGRect)] = [:]
     @ObservationIgnored private var run: Run?
     @ObservationIgnored private var runHold: Hold?
     @ObservationIgnored private var runStep: Hold?
@@ -120,6 +122,7 @@ public final class WindowsModel {
         }
         context.shortcut("windows.next", "Window: next display", fallback: .controlOption(124, "→", command: true)) { [weak self] in self?.hopFront(1) }
         context.shortcut("windows.previous", "Window: previous display", fallback: .controlOption(123, "←", command: true)) { [weak self] in self?.hopFront(-1) }
+        context.shortcut("windows.back", "Window: back where it was", fallback: .controlOption(51, "⌫")) { [weak self] in self?.takeBackFront() }
         offerProfiles()
     }
 
@@ -219,6 +222,18 @@ public final class WindowsModel {
         move(window) { desk in self.setup.desk(after: desk, step: step).map { Arranger.hop(window.frame, from: desk, to: $0) } }
     }
 
+    /// Puts the window the user is working in back where it was before it was sent to a place.
+    func takeBackFront() {
+        guard let window = front() else { return }
+        guard let origin = origins[window.ticket] else {
+            return context.host.announce("\(window.appName) is where you put it.", detail: "There is no place to take it back from.")
+        }
+        guard world.system.move(window.ticket, to: origin.from) else { return }
+        origins[window.ticket] = nil
+        if let index = windows.firstIndex(where: { $0.ticket == window.ticket }) { windows[index].frame = origin.from }
+        if isOnScreen { look() }
+    }
+
     private func front() -> OpenWindow? {
         guard world.system.isAllowed else {
             refuse()
@@ -238,9 +253,21 @@ public final class WindowsModel {
         guard world.system.move(window.ticket, to: frame) else {
             return say(Headline(title: "\(window.appName) keeps its window where it is.", detail: "It did not take the move.", isAlert: true))
         }
+        // The way back leads to where the window was before the first of several places in a
+        // row. A window the user moved by hand since then starts anew from where it is now.
+        if let origin = origins[window.ticket], Self.isNear(origin.to, window.frame) {
+            origins[window.ticket] = (origin.from, frame)
+        } else {
+            origins[window.ticket] = (window.frame, frame)
+        }
         // Shown at once where it was sent; the look right after says where it really came to rest.
         if let index = windows.firstIndex(where: { $0.ticket == window.ticket }) { windows[index].frame = frame }
         if isOnScreen { look() }
+    }
+
+    /// Whether a window still is where it was sent, give or take what apps round to.
+    private static func isNear(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        abs(lhs.minX - rhs.minX) <= 12 && abs(lhs.minY - rhs.minY) <= 12 && abs(lhs.width - rhs.width) <= 12 && abs(lhs.height - rhs.height) <= 12
     }
 
     // MARK: Profiles

@@ -131,6 +131,7 @@ extension WindowsModel: ForcequitterModule {
             Command(id: "windows.\(tile.rawValue)", title: "Window: \(tile.title.lowercased())", icon: .symbol("macwindow")) { [weak self] in self?.tileFront(tile) }
         }
         commands.append(Command(id: "windows.next", title: "Window: to the next display", icon: .symbol("macwindow")) { [weak self] in self?.hopFront(1) })
+        commands.append(Command(id: "windows.back", title: "Window: back where it was", icon: .symbol("arrow.uturn.backward")) { [weak self] in self?.takeBackFront() })
         return commands
     }
 }
