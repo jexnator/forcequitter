@@ -38,36 +38,9 @@ struct StorageView: View {
     /// to the one switch. The button is in the headline above and under Return.
     @ViewBuilder private var gate: some View {
         fill
-        Card {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 11) {
-                    SymbolIcon("lock.shield")
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("One switch instead of many questions").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.primary)
-                        Text("Full Disk Access").font(.system(size: 11.5)).foregroundStyle(Theme.tertiary)
-                    }
-                }
-                Text("Storage reads what every app keeps, and Desktop, Documents and Downloads. macOS would ask for each of them, app by app. So Storage looks at nothing until the one switch is on that covers them all.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 7) {
-                    step(1, "Open Privacy & Security › Full Disk Access")
-                    step(2, "Turn on Forcequitter")
-                    step(3, "Let macOS reopen it")
-                }
-            }
-            .padding(4)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func step(_ number: Int, _ text: String) -> some View {
-        HStack(spacing: 9) {
-            Text("\(number)").font(.system(size: 10.5, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.secondary)
-                .frame(width: 19, height: 19).background(Theme.control, in: Circle())
-            Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.primary)
-        }
+        GuideCard(symbol: "lock.shield", title: "One switch instead of many questions", subtitle: "Full Disk Access",
+                  text: "Storage reads what every app keeps, and Desktop, Documents and Downloads. macOS would ask for each of them, app by app. So Storage looks at nothing until the one switch is on that covers them all.",
+                  steps: ["Open Privacy & Security › Full Disk Access", "Turn on Forcequitter", "Let macOS reopen it"])
     }
 
     // MARK: Space
