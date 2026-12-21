@@ -65,8 +65,8 @@ public struct MenuGlyph: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Capsule().frame(width: 17, height: 2)
-            Capsule().frame(width: 11, height: 2)
+            Capsule(style: .circular).frame(width: 17, height: 2)
+            Capsule(style: .circular).frame(width: 11, height: 2)
         }
     }
 }
@@ -112,31 +112,37 @@ public struct Tag: View {
             .fixedSize()
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .overlay(Capsule().strokeBorder(Theme.tertiary.opacity(0.4), lineWidth: 1))
+            .overlay(Capsule(style: .circular).strokeBorder(Theme.tertiary.opacity(0.4), lineWidth: 1))
     }
 }
 
 /// A small text button for the trailing edge of a row.
 public struct PillButton: View {
     private let title: String
+    private let symbol: String?
     private let action: () -> Void
 
-    public init(_ title: String, action: @escaping () -> Void) {
+    /// - Parameter symbol: A sign in front of the word, where the word alone would not say enough.
+    public init(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
         self.title = title
+        self.symbol = symbol
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
-            Text(title)
+            HStack(spacing: 4) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondary) }
+                Text(title)
+            }
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.primary)
                 // A button says what it does in full; where room is short, the text beside it gives way.
                 .fixedSize()
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .background(Theme.control, in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
+                .background(Theme.control, in: Capsule(style: .circular))
+                .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
         }
         .buttonStyle(Pressable())
         .keyTarget(activate: action)
@@ -155,25 +161,38 @@ public struct Choice<Value: Hashable>: View {
         self.onSelect = onSelect
     }
 
+    /// The thumb slides from one word to the next instead of jumping.
+    @Namespace private var thumb
+
     public var body: some View {
         HStack(spacing: 1) {
             ForEach(options, id: \.value) { option in
+                let isOn = option.value == selection
                 Button { onSelect(option.value) } label: {
                     Text(option.title)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(option.value == selection ? Theme.primary : Theme.tertiary)
+                        .font(.system(size: 11.5, weight: isOn ? .semibold : .medium))
+                        .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
                         .padding(.horizontal, 9)
                         .frame(height: 24)
-                        .background(option.value == selection ? Theme.chrome : .clear, in: Capsule())
-                        .contentShape(Capsule())
+                        .background {
+                            if isOn {
+                                // Raised like a key, so the choice reads at a glance on either canvas.
+                                Capsule(style: .circular).fill(Theme.thumb)
+                                    .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
+                                    .shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5)
+                                    .matchedGeometryEffect(id: "thumb", in: thumb)
+                            }
+                        }
+                        .contentShape(Capsule(style: .circular))
                 }
                 .buttonStyle(.plain)
                 .keyTarget(activate: { onSelect(option.value) })
-                .accessibilityAddTraits(option.value == selection ? .isSelected : [])
+                .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
         .padding(2)
-        .background(Theme.control.opacity(0.55), in: Capsule())
+        .background(Theme.control, in: Capsule(style: .circular))
+        .animation(.easeOut(duration: 0.16), value: selection)
         .fixedSize()
     }
 }
@@ -184,15 +203,15 @@ public struct SwitchStyle: ToggleStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
-            Capsule()
+            Capsule(style: .circular)
                 .fill(configuration.isOn ? Theme.signal : Theme.control)
                 .frame(width: 34, height: 20)
-                .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
+                .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
                 .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                     Circle().fill(.white).frame(width: 16, height: 16).padding(2).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
                 }
                 .animation(.easeOut(duration: 0.14), value: configuration.isOn)
-                .contentShape(Capsule())
+                .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(.plain)
         .keyTarget(activate: { configuration.isOn.toggle() })
@@ -247,8 +266,8 @@ public struct KeyRecorder: View {
                 .accessibilityLabel("Take the keys away")
             }
         }
-        .background(Theme.control, in: Capsule())
-        .overlay(Capsule().strokeBorder(isWaiting ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.rim), lineWidth: 1))
+        .background(Theme.control, in: Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(isWaiting ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.rim), lineWidth: 1))
     }
 }
 
@@ -302,8 +321,8 @@ public struct Fader: View {
             GeometryReader { box in
                 let travel = max(box.size.width - 16, 1)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.highlight).frame(height: 6)
-                    Capsule().fill(Theme.signal).frame(width: 8 + travel * value, height: 6)
+                    Capsule(style: .circular).fill(Theme.highlight).frame(height: 6)
+                    Capsule(style: .circular).fill(Theme.signal).frame(width: 8 + travel * value, height: 6)
                     Circle().fill(.white).frame(width: 16, height: 16).shadow(color: .black.opacity(0.25), radius: 2, y: 1).offset(x: travel * value)
                 }
                 .frame(height: 16)

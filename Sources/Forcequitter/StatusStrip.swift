@@ -93,8 +93,8 @@ struct StatusStrip: View {
             // A thermometer: a bulb that is always full, and a stem that fills with the reading.
             let stem = height - 4
             VStack(spacing: -1.5) {
-                Capsule().fill(tint.opacity(0.26))
-                    .overlay(alignment: .bottom) { Capsule().fill(tint).frame(height: max(snapped(stem * min(max(share, 0), 1)), snapped(1.5))) }
+                Capsule(style: .circular).fill(tint.opacity(0.26))
+                    .overlay(alignment: .bottom) { Capsule(style: .circular).fill(tint).frame(height: max(snapped(stem * min(max(share, 0), 1)), snapped(1.5))) }
                     .frame(width: 3, height: stem)
                 Circle().fill(tint).frame(width: 5.5, height: 5.5)
             }

@@ -129,7 +129,7 @@ struct Toolbar: View {
             .fixedSize()
             .padding(.horizontal, 11)
             .frame(height: 30)
-            .background(Theme.signal, in: Capsule())
+            .background(Theme.signal, in: Capsule(style: .circular))
         }
         .buttonStyle(Pressable())
         .help("Copy (⌘C)")
@@ -250,9 +250,9 @@ private struct Strip: View {
         GeometryReader { geometry in
             let run = max(geometry.size.width - Self.knob, 1)
             ZStack(alignment: .leading) {
-                Capsule().fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                Capsule(style: .circular).fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
                     .frame(height: 10)
-                    .overlay(Capsule().strokeBorder(Theme.primary.opacity(0.18), lineWidth: 1))
+                    .overlay(Capsule(style: .circular).strokeBorder(Theme.primary.opacity(0.18), lineWidth: 1))
                     .padding(.horizontal, 2)
                 Circle().fill(.white)
                     .overlay(Circle().strokeBorder(.black.opacity(0.22), lineWidth: 0.5))

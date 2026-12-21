@@ -46,8 +46,8 @@ struct Composer: View {
         }
         .padding(.horizontal, 11)
         .frame(height: 58)
-        .background(Theme.surface, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
+        .background(Theme.surface, in: Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
         .padding(.horizontal, 12)
         .onAppear { isFocused = true }
         // Whatever comes up over the module, what is typed next goes here.
@@ -71,7 +71,7 @@ struct Composer: View {
                         .foregroundStyle(Theme.onSignal)
                         .padding(.horizontal, 5)
                         .frame(minWidth: 16, minHeight: 16)
-                        .background(Theme.signal, in: Capsule())
+                        .background(Theme.signal, in: Capsule(style: .circular))
                         .offset(x: 5, y: -5)
                         .accessibilityHidden(true)
                 }

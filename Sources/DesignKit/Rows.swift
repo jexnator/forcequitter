@@ -30,7 +30,7 @@ public struct ListRow<Icon: View, Trailing: View>: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.primary).lineLimit(1)
                 if !detail.isEmpty {
-                    Text(detail).font(.system(size: 11.5)).foregroundStyle(detailTint).lineLimit(detailLines)
+                    Text(detailLines > 1 ? detail.holdingUnits : detail).font(.system(size: 11.5)).foregroundStyle(detailTint).lineLimit(detailLines)
                         .truncationMode(detailLines > 1 ? .tail : .middle).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -76,6 +76,64 @@ public struct SymbolIcon: View {
     }
 }
 
+/// A display in small with the part a window takes filled in, in the box of a row icon.
+public struct ShareIcon: View {
+    private let share: CGRect
+
+    public init(_ share: CGRect) {
+        self.share = share
+    }
+
+    public var body: some View {
+        TileGlyph(share: share, size: CGSize(width: 20, height: 14))
+            .frame(width: 30, height: 30)
+            .background(Theme.control, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+}
+
+/// A display in small: with the part a place takes filled in, or with a sign in it.
+public struct TileGlyph: View {
+    private let share: CGRect?
+    private let sign: String?
+    private let size: CGSize
+
+    /// - Parameter share: The part, in shares of the display's width and height.
+    public init(share: CGRect, size: CGSize = CGSize(width: 28, height: 19)) {
+        self.share = share
+        sign = nil
+        self.size = size
+    }
+
+    /// - Parameter sign: An SF Symbol, drawn in the middle.
+    public init(sign: String, size: CGSize = CGSize(width: 28, height: 19)) {
+        share = nil
+        self.sign = sign
+        self.size = size
+    }
+
+    public var body: some View {
+        let corner = size.height / 4.75, inset = size.height / 7.6
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(Theme.control)
+            RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Theme.tertiary.opacity(0.5), lineWidth: 1)
+            if let share {
+                let room = CGSize(width: size.width - 2 * inset, height: size.height - 2 * inset)
+                RoundedRectangle(cornerRadius: corner / 2, style: .continuous)
+                    .fill(Theme.accent)
+                    .frame(width: max(room.width * share.width - 1, 2), height: max(room.height * share.height - 1, 2))
+                    .offset(x: inset + 0.5 + room.width * share.minX, y: inset + 0.5 + room.height * share.minY)
+            }
+            if let sign {
+                Image(systemName: sign)
+                    .font(.system(size: size.height * 0.5, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: size.width, height: size.height)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+}
+
 public struct SectionTitle: View {
     private let title: String
 
@@ -110,6 +168,56 @@ public struct EmptyState: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The way through something that is done once, the same in every module: a sign, what it is
+/// about, why, and the steps in order.
+public struct GuideCard: View {
+    private let symbol: String
+    private let title: String
+    private let subtitle: String?
+    private let text: String?
+    private let steps: [String]
+
+    public init(symbol: String, title: String, subtitle: String? = nil, text: String? = nil, steps: [String]) {
+        self.symbol = symbol
+        self.title = title
+        self.subtitle = subtitle
+        self.text = text
+        self.steps = steps
+    }
+
+    public var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 11) {
+                    SymbolIcon(symbol)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.primary)
+                        if let subtitle { Text(subtitle).font(.system(size: 11.5)).foregroundStyle(Theme.tertiary) }
+                    }
+                }
+                if let text {
+                    Text(text.holdingUnits)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .firstTextBaseline, spacing: 9) {
+                            Text("\(index + 1)").font(.system(size: 10.5, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.secondary)
+                                .frame(width: 19, height: 19).background(Theme.control, in: Circle())
+                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                            Text(step).font(.system(size: 12.5)).foregroundStyle(Theme.primary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .padding(4)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -169,9 +277,9 @@ public struct Meter: View {
 
     public var body: some View {
         GeometryReader { box in
-            Capsule().fill(Theme.control)
+            Capsule(style: .circular).fill(Theme.control)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(tint).frame(width: max(box.size.width * min(max(share, 0), 1), share > 0 ? 4 : 0))
+                    Capsule(style: .circular).fill(tint).frame(width: max(box.size.width * min(max(share, 0), 1), share > 0 ? 4 : 0))
                 }
         }
         .frame(height: 4)

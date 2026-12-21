@@ -157,7 +157,7 @@ private struct KeyTarget: ViewModifier {
         if focus?.current == id {
             switch ring {
             case .capsule:
-                Capsule().strokeBorder(Theme.accent, lineWidth: 2).padding(-4)
+                Capsule(style: .circular).strokeBorder(Theme.accent, lineWidth: 2).padding(-4)
             case .rounded(let radius):
                 RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2).padding(-6)
             }

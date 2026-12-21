@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Design tokens. Layout, controls and the neutral colours follow the Claude iOS app (the dark
 /// values are sampled from it). Signal colour and typeface are Forcequitter's own. Every text
@@ -17,6 +18,8 @@ public enum Theme {
     public static let chrome = Color(dark: 0x373737, light: 0xE8E6DD)
     /// Hovered and ticked rows, the active tab.
     public static let highlight = Color(dark: 0x2A2A2A, light: 0xEFEDE5)
+    /// What stands raised on a track: the chosen word of a choice.
+    public static let thumb = Color(dark: 0x4A4A4A, light: 0xFFFFFF)
 
     public static let primary = Color(dark: 0xF1F1F1, light: 0x1A1918)
     public static let secondary = Color(dark: 0xC2C2C2, light: 0x3D3D3A)
@@ -64,6 +67,14 @@ public extension Color {
     }
 }
 
+public extension String {
+    /// The same text with each number held to the word after it, so that "220 MB" or "3 processes"
+    /// never breaks between the two when a line wraps.
+    var holdingUnits: String {
+        replacingOccurrences(of: #"(?<=\d) (?=[A-Za-z%°µ])"#, with: "\u{00A0}", options: .regularExpression)
+    }
+}
+
 /// Finder icons by path. The cache empties itself under memory pressure.
 @MainActor
 public enum Icons {
@@ -71,7 +82,12 @@ public enum Icons {
 
     public static func icon(for path: String) -> NSImage {
         if let icon = cache.object(forKey: path as NSString) { return icon }
-        let icon = NSWorkspace.shared.icon(forFile: path)
+        // A link (Safari in /Applications, a tool in /opt/homebrew/bin) would wear the alias arrow:
+        // the icon is the one of what it points to.
+        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        // What is no longer there, or was never seen, is drawn as the program it most likely was
+        // rather than as a blank page.
+        let icon = FileManager.default.fileExists(atPath: target) ? NSWorkspace.shared.icon(forFile: target) : NSWorkspace.shared.icon(for: .unixExecutable)
         cache.setObject(icon, forKey: path as NSString)
         return icon
     }

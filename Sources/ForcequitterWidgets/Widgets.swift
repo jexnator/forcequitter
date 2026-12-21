@@ -83,8 +83,8 @@ struct MachineView: View {
                 Text(value).font(.system(size: family == .systemSmall ? 15 : 20, weight: .light, design: .rounded).monospacedDigit())
             }
             GeometryReader { box in
-                Capsule().fill(.quaternary)
-                    .overlay(alignment: .leading) { Capsule().fill(Self.signal).frame(width: max(box.size.width * min(max(fraction, 0), 1), 4)) }
+                Capsule(style: .circular).fill(.quaternary)
+                    .overlay(alignment: .leading) { Capsule(style: .circular).fill(Self.signal).frame(width: max(box.size.width * min(max(fraction, 0), 1), 4)) }
             }
             .frame(height: 4)
         }

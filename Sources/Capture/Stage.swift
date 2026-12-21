@@ -674,7 +674,7 @@ private struct ConfirmBar: View {
                 .foregroundStyle(Theme.onSignal)
                 .padding(.horizontal, 13)
                 .frame(height: 28)
-                .background(Theme.signal, in: Capsule())
+                .background(Theme.signal, in: Capsule(style: .circular))
             }
             .buttonStyle(Pressable())
             .help("Take this frame (Return, or double click inside it)")
@@ -688,8 +688,8 @@ private struct ConfirmBar: View {
         }
         .padding(3)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(Theme.canvas, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1))
+        .background(Theme.canvas, in: Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(Theme.hairline, lineWidth: 1))
         .fontDesign(.rounded)
     }
 }

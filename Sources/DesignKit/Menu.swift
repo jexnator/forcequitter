@@ -68,7 +68,8 @@ public struct OptionMenu: View {
                     }
                 }
                 .padding(.horizontal, 9)
-                .frame(height: 30)
+                // Side by side the lines stand where room is short: a little closer together.
+                .frame(height: isNarrow ? 28 : 30)
                 .background(isHovered ? Theme.highlight : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
                 .opacity(isEnabled ? 1 : 0.4)

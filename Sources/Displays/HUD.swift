@@ -48,13 +48,13 @@ private struct Gauge: View {
             Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.primary).frame(width: 20)
             HStack(spacing: 3) {
                 ForEach(0..<16, id: \.self) { index in
-                    Capsule().fill(Double(index) + 0.5 < fraction * 16 ? Theme.signal : Theme.highlight).frame(width: 7, height: 12)
+                    Capsule(style: .circular).fill(Double(index) + 0.5 < fraction * 16 ? Theme.signal : Theme.highlight).frame(width: 7, height: 12)
                 }
             }
         }
         .padding(.horizontal, 16)
         .frame(width: 232, height: 48)
-        .background(Theme.canvas, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1))
+        .background(Theme.canvas, in: Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 }
