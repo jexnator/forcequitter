@@ -188,10 +188,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let (apps, listed) = timed { Leftovers.apps(in: [URL(fileURLWithPath: "/Applications"), home.appending(path: "Applications")]) }
         lines.append("Apps that can go: \(apps.count), listed in \(listed)")
-        if let app = apps.first(where: { $0.identifier == "com.brave.Browser" }) ?? apps.first {
+        // What every app left behind, by place and name: the way to see whether the rules claim too much or too little.
+        var claimed: [String: [String]] = [:]
+        for app in apps {
             let found = Leftovers.find(for: app, among: apps, library: home.appending(path: "Library"))
-            lines.append("  \(app.name) left \(found.count) things: " + found.map { "\($0.place)/\($0.url.lastPathComponent)\($0.isSystemWide ? " (whole Mac)" : "")" }.joined(separator: ", "))
+            for leftover in found { claimed[leftover.url.path, default: []].append(app.name) }
+            guard !found.isEmpty else { continue }
+            lines.append("  \(app.name) left \(found.count): " + found.map { "\($0.place)/\($0.url.lastPathComponent)\($0.isSystemWide ? " (whole Mac)" : "")" }.joined(separator: ", "))
         }
+        let shared = claimed.filter { $0.value.count > 1 }
+        lines.append(shared.isEmpty ? "Nothing is claimed by two apps." : "Claimed by more than one app: " + shared.map { "\($0.key) by \($0.value.joined(separator: " and "))" }.joined(separator: "; "))
         for folder in [URL(fileURLWithPath: "/Applications"), home.appending(path: "Library/Caches")] {
             let (map, looked) = timed { SpaceScan.look(at: folder) }
             guard let map else { continue }

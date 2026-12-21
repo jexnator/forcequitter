@@ -185,6 +185,11 @@ struct LeftoverTests {
         let apps = Leftovers.apps(in: [tree.root.appending(path: "Applications"), tree.root.appending(path: "missing")])
         #expect(apps.map(\.name) == ["alpha", "Maker"] && apps[1].identifier == maker.identifier && apps[1].version == "2.1")
         #expect(Leftovers.apps(in: [tree.root.appending(path: "Applications")], except: "org.alpha.tool").map(\.name) == ["Maker"], "the app that asks is not on its own list")
+        // A bundle whose name is there but empty is called by its file.
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.blank.app", "CFBundleDisplayName": "", "CFBundleName": " "], format: .xml, options: 0)
+        try FileManager.default.createDirectory(at: tree.root.appending(path: "Applications/Blank Sheet.app/Contents"), withIntermediateDirectories: true)
+        try plist.write(to: tree.root.appending(path: "Applications/Blank Sheet.app/Contents/Info.plist"))
+        #expect(Leftovers.apps(in: [tree.root.appending(path: "Applications")]).map(\.name) == ["alpha", "Blank Sheet", "Maker"])
         #expect(apps[1].url.lastPathComponent == "Maker.app")
     }
 
@@ -218,6 +223,10 @@ struct LeftoverTests {
         let chrome = AppBundle(url: URL(fileURLWithPath: "/Applications/Google Chrome.app"), name: "Google Chrome", identifier: "com.google.Chrome")
         #expect(Leftovers.isMaker("Google", of: chrome) && Leftovers.isPart("Chrome", of: chrome, in: "Google") && !Leftovers.isPart("Drive", of: chrome, in: "Google"))
         #expect(!Leftovers.isMaker("Elsewhere", of: maker) && !Leftovers.isMaker("Common", of: AppBundle(url: chrome.url, name: "X", identifier: "com.x.app")))
+        // The word that names the app is not the maker's: another browser's folder is not Brave's.
+        let brave = AppBundle(url: URL(fileURLWithPath: "/Applications/Brave Browser.app"), name: "Brave Browser", identifier: "com.brave.Browser")
+        #expect(Leftovers.isMaker("BraveSoftware", of: brave) && !Leftovers.isMaker("TorBrowser-Data", of: brave) && Leftovers.isPart("Brave-Browser", of: brave, in: "BraveSoftware"))
+        #expect(!Leftovers.isMaker("Maker", of: AppBundle(url: chrome.url, name: "Maker", identifier: "maker.app")), "two words name no maker")
         // With the other one not installed, its settings count as this app's: they begin with its identifier.
         #expect(Leftovers.find(for: maker, among: [maker], library: library, system: system).contains { $0.url.lastPathComponent == "com.maker.app.pro.plist" })
         #expect(Leftovers.isOwned("COM.Maker.App.plist", by: "com.maker.app") && !Leftovers.isOwned("com.maker.application", by: "com.maker.app"))

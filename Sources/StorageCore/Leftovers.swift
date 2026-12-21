@@ -55,7 +55,9 @@ public enum Leftovers {
                 guard url.pathExtension == "app", let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier, !identifier.hasPrefix("com.apple."),
                       identifier != own else { return nil }
                 let info = bundle.infoDictionary ?? [:]
-                let name = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? url.deletingPathExtension().lastPathComponent
+                // Some bundles carry a name that is empty: the next one counts then, at last the file's.
+                let names = [info["CFBundleDisplayName"] as? String, info["CFBundleName"] as? String, url.deletingPathExtension().lastPathComponent]
+                let name = names.compactMap { $0?.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? identifier
                 return AppBundle(url: url, name: name, identifier: identifier, version: info["CFBundleShortVersionString"] as? String ?? "")
             }
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -114,12 +116,14 @@ public enum Leftovers {
         String(name.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains))
     }
 
-    /// Whether a folder is the maker's: its name holds a word of the app's identifier that says
-    /// who made it. The words every identifier has say nothing.
+    /// Whether a folder is the maker's: its name holds the word of the app's identifier that
+    /// says who made it, which is the second one ("com.google.Chrome"). The last word names the
+    /// app and says nothing about the maker: "Browser" would make every browser's folder Brave's.
     static func isMaker(_ folder: String, of app: AppBundle) -> Bool {
-        let common: Set<String> = ["com", "org", "net", "app", "apps", "mac", "macos", "desktop", "client", "www"]
-        let words = app.identifier.lowercased().split(separator: ".").map(String.init).filter { $0.count >= 3 && !common.contains($0) }
-        return words.contains { plain(folder).contains(plain($0)) }
+        let words = app.identifier.split(separator: ".")
+        guard words.count >= 3 else { return false }
+        let maker = plain(String(words[1]))
+        return maker.count >= 3 && plain(folder).contains(maker)
     }
 
     /// Whether a folder inside the maker's is this app's: it is called like the app, or like
