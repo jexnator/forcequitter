@@ -24,6 +24,8 @@ public final class SoundModel {
     /// Everything the module touches outside of the app. Replaced in previews and tests.
     struct World: Sendable {
         var system: any SoundSystem = SystemSound()
+        /// What a program that takes sound in is called. Nil for one without a name worth showing.
+        var name: @MainActor @Sendable (Listener) -> String? = { NSRunningApplication(processIdentifier: $0.pid)?.localizedName }
         /// Opens the page of System Settings where the user says which apps may use something.
         var openPrivacy: @MainActor @Sendable (String) -> Void = { page in
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(page)") { NSWorkspace.shared.open(url) }
@@ -33,6 +35,8 @@ public final class SoundModel {
     private(set) var outputs: [SoundDevice] = []
     private(set) var inputs: [SoundDevice] = []
     private(set) var cameras: [Camera] = []
+    /// The apps that take sound in right now, by name.
+    private(set) var listening: [String] = []
     var area = Area.output
     /// The result of the last action, shown for a moment.
     private(set) var notice: Headline?
@@ -82,7 +86,17 @@ public final class SoundModel {
     public func stop() {}
 
     private func load() {
-        let outputs = world.system.devices(.output), inputs = world.system.devices(.input), cameras = world.system.cameras()
+        let outputs = world.system.devices(.output), cameras = world.system.cameras()
+        var listening: [String] = []
+        for name in world.system.listeners().compactMap(world.name) where !listening.contains(name) { listening.append(name) }
+        // A device only says that it runs. One that plays as well as listens runs while it
+        // plays, so it counts as listened through only while a program really takes sound in.
+        let inputs = world.system.devices(.input).map { device in
+            var device = device
+            device.isInUse = device.isInUse && !listening.isEmpty
+            return device
+        }
+        if listening != self.listening { self.listening = listening }
         if outputs != self.outputs { self.outputs = outputs }
         if inputs != self.inputs { self.inputs = inputs }
         if cameras != self.cameras { self.cameras = cameras }

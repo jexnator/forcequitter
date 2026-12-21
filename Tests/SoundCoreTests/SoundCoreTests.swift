@@ -38,6 +38,8 @@ struct RealSoundTests {
             #expect(Set(devices.map(\.id)).count == devices.count)
         }
         #expect(system.cameras().allSatisfy { !$0.name.isEmpty })
+        // Who takes sound in is asked of Core Audio, which answers without any permission as well.
+        #expect(system.listeners().allSatisfy { $0.pid > 0 })
         // A device that does not exist is not chosen, set or muted.
         #expect(!system.setVolume(0.5, of: 0xFFFF_FFF0, .output) && !system.setMuted(true, of: 0xFFFF_FFF0, .input))
     }

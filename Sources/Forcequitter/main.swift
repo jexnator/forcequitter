@@ -285,7 +285,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let mute = device.isMuted.map { $0 ? ", muted" : "" } ?? ", no mute"
             return "\(device.isDefault ? "*" : " ") \(device.name) (\(device.kindTitle)): \(level)\(mute)\(device.isInUse ? ", in use" : "")"
         }
+        let listeners = system.listeners().map { NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? ($0.bundle.isEmpty ? "process \($0.pid)" : $0.bundle) }
         return (["Output:"] + system.devices(.output).map(line) + ["Input:"] + system.devices(.input).map(line)
+            + ["Taking sound in right now: " + (listeners.isEmpty ? "nobody" : listeners.joined(separator: ", "))]
             + ["Cameras:"] + system.cameras().map { "  \($0.name)\($0.isInUse ? ", in use" : "")" }).joined(separator: "\n")
     }
 

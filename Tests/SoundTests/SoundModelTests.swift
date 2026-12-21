@@ -14,6 +14,7 @@ private final class Studio: SoundSystem, @unchecked Sendable {
     private var into = [SoundDevice(id: 4, name: "Built-in Mic", kind: .builtIn, volume: 0.8, isMuted: false, isDefault: true),
                         SoundDevice(id: 5, name: "Desk Mic", kind: .usb, volume: 0.6)]
     private var lenses = [Camera(id: 9, name: "Lid Camera")]
+    private var open: [Listener] = []
     private var changed: (@Sendable () -> Void)?
     private var watches = 0
     /// Devices that refuse to become the default.
@@ -24,6 +25,7 @@ private final class Studio: SoundSystem, @unchecked Sendable {
 
     func devices(_ direction: Direction) -> [SoundDevice] { lock.withLock { direction == .output ? out : into } }
     func cameras() -> [Camera] { lock.withLock { lenses } }
+    func listeners() -> [Listener] { lock.withLock { open } }
 
     func choose(_ device: UInt32, for direction: Direction) -> Bool {
         guard !stubborn.contains(device) else { return false }
@@ -60,8 +62,17 @@ private final class Studio: SoundSystem, @unchecked Sendable {
         lock.withLock {
             into[0].isInUse = true
             lenses[0].isInUse = true
+            open = [Listener(pid: 77, bundle: "us.huddle.app"), Listener(pid: 78), Listener(pid: 79, bundle: "us.huddle.app")]
             return changed
         }?()
+    }
+
+    /// A headset that plays music: its one device runs, and nobody takes sound in.
+    func playThroughHeadset() {
+        lock.withLock {
+            into[0].isInUse = true
+            open = []
+        }
     }
 
     /// The device sound goes to is replaced by one that can be neither muted nor turned down.
@@ -82,7 +93,9 @@ struct SoundModelTests {
     private func model(_ studio: Studio) -> (SoundModel, ModuleContext, () -> [String]) {
         final class Log: @unchecked Sendable { var pages: [String] = [] }
         let log = Log(), context = ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: Pulse(), name: "Sound")
-        let model = SoundModel(context: context, world: SoundModel.World(system: studio, openPrivacy: { log.pages.append($0) }))
+        // The helper of the call has no name worth showing, and its two processes are one app.
+        let world = SoundModel.World(system: studio, name: { $0.bundle.isEmpty ? nil : "Huddle" }, openPrivacy: { log.pages.append($0) })
+        let model = SoundModel(context: context, world: world)
         return (model, context, { log.pages })
     }
 
@@ -127,10 +140,17 @@ struct SoundModelTests {
         await settle { model.cameras.first?.isInUse == true }
         #expect(model.headline == Headline(title: "The camera is on.", detail: "Lid Camera is in use by an app.", isAlert: true))
         model.scope = "input"
-        #expect(model.headline == Headline(title: "An app is listening.", detail: "Through Built-in Mic.", isAlert: true))
+        #expect(model.headline == Headline(title: "Huddle is listening.", detail: "Through Built-in Mic.", isAlert: true) && model.listening == ["Huddle"])
+        #expect(SoundModel.who(["Huddle", "Notes"]) == "Huddle and Notes are listening." && SoundModel.who(["A", "B", "C"]) == "3 apps are listening.")
         // Muted, the open microphone hears nothing, and that is what is said.
         model.setSilent(true, model.inputs[0], .input)
-        #expect(model.headline == Headline(title: "The microphone is muted.", detail: "Built-in Mic, in use by an app."))
+        #expect(model.headline == Headline(title: "The microphone is muted.", detail: "Built-in Mic, open in Huddle."))
+        // A device that plays as well as listens runs while it plays. That alone is nobody listening.
+        model.setSilent(false, model.inputs[0], .input)
+        studio.playThroughHeadset()
+        model.attention(false)
+        model.attention(true)
+        #expect(model.headline == Headline(title: "Nobody is listening.", detail: "Built-in Mic.") && model.inputs[0].isInUse == false)
         model.scope = "nonsense"
         #expect(model.area == .output)
     }

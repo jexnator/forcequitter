@@ -78,11 +78,26 @@ public struct Camera: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A program that takes sound in right now.
+public struct Listener: Equatable, Sendable {
+    public let pid: Int32
+    /// The name macOS knows its app under; empty for a program that is no app.
+    public let bundle: String
+
+    public init(pid: Int32, bundle: String = "") {
+        self.pid = pid
+        self.bundle = bundle
+    }
+}
+
 /// The sound devices and cameras of this Mac. A seam, so that everything above it can be tested
 /// without touching a real device.
 public protocol SoundSystem: Sendable {
     func devices(_ direction: Direction) -> [SoundDevice]
     func cameras() -> [Camera]
+    /// The programs that take sound in right now, as Core Audio itself counts them. A device
+    /// only says that it runs, which for one that plays and listens says nothing about listening.
+    func listeners() -> [Listener]
     /// Makes a device the one sound goes to, or comes from.
     @discardableResult func choose(_ device: UInt32, for direction: Direction) -> Bool
     @discardableResult func setVolume(_ volume: Double, of device: UInt32, _ direction: Direction) -> Bool

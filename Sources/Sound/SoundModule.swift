@@ -22,13 +22,23 @@ extension SoundModel: ForcequitterModule {
             return Headline(title: "Sound goes to \(device.name).", detail: level + (device.isInUse ? ", and something is playing." : "."))
         case .input:
             guard let device = chosen(.input) else { return Headline(title: "Nothing to listen through.", detail: "No microphone is connected.") }
-            // An open microphone is an event, and is said as one.
-            if device.isInUse, !device.isSilent { return Headline(title: "An app is listening.", detail: "Through \(device.name).", isAlert: true) }
-            return Headline(title: device.isSilent ? "The microphone is muted." : "Nobody is listening.", detail: device.name + (device.isInUse ? ", in use by an app." : "."))
+            // An open microphone is an event, and is said as one, with who has it open.
+            if !listening.isEmpty, !device.isSilent { return Headline(title: Self.who(listening), detail: "Through \(device.name).", isAlert: true) }
+            return Headline(title: device.isSilent ? "The microphone is muted." : "Nobody is listening.",
+                            detail: device.name + (listening.isEmpty ? "." : ", open in \(listening.count == 1 ? listening[0] : "\(listening.count) apps")."))
         case .camera:
             guard !cameras.isEmpty else { return Headline(title: "No camera.", detail: "None is connected to this Mac.") }
             if let live = cameras.first(where: \.isInUse) { return Headline(title: "The camera is on.", detail: "\(live.name) is in use by an app.", isAlert: true) }
             return Headline(title: "The camera is off.", detail: "No app is using it.")
+        }
+    }
+
+    /// "Zoom is listening.", "Zoom and Teams are listening.", "3 apps are listening."
+    static func who(_ names: [String]) -> String {
+        switch names.count {
+        case 1: "\(names[0]) is listening."
+        case 2: "\(names[0]) and \(names[1]) are listening."
+        default: "\(names.count) apps are listening."
         }
     }
 
@@ -143,7 +153,8 @@ struct SoundView: View {
 
     /// How a device is attached, and whether something goes through it right now.
     private func state(_ device: SoundDevice, _ direction: Direction) -> String {
-        device.kindTitle + (device.isInUse ? (direction == .output ? " · playing" : " · an app is listening") : "")
+        guard device.isInUse else { return device.kindTitle }
+        return device.kindTitle + (direction == .output ? " · playing" : " · open in \(model.listening.first ?? "an app")")
     }
 
     private func privacy(_ title: String, _ detail: String, _ area: SoundModel.Area) -> some View {

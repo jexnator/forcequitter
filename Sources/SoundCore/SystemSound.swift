@@ -42,16 +42,27 @@ public struct SystemSound: SoundSystem {
         var ids = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size), used: UInt32 = 0
         guard CMIOObjectGetPropertyData(system, &address, 0, nil, size, &used, &ids) == noErr else { return [] }
         return ids.prefix(Int(used) / MemoryLayout<CMIOObjectID>.size).compactMap { id in
-            var name = "" as CFString, nameSize = UInt32(MemoryLayout<CFString>.size), nameUsed: UInt32 = 0
+            // Core Media I/O hands over a string that is the caller's to release.
+            var name: Unmanaged<CFString>?, taken: UInt32 = 0
             address.mSelector = CMIOObjectPropertySelector(kCMIOObjectPropertyName)
-            // Core Media I/O hands over a retained string, which this variable then owns.
-            guard withUnsafeMutablePointer(to: &name, { CMIOObjectGetPropertyData(id, &address, 0, nil, nameSize, &nameUsed, $0) }) == noErr else { return nil }
-            var running: UInt32 = 0, runningSize = UInt32(MemoryLayout<UInt32>.size), runningUsed: UInt32 = 0
+            guard CMIOObjectGetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<Unmanaged<CFString>?>.size), &taken, &name) == noErr,
+                  let title = name?.takeRetainedValue() else { return nil }
+            var running: UInt32 = 0
             address.mSelector = CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere)
-            let hasState = CMIOObjectGetPropertyData(id, &address, 0, nil, runningSize, &runningUsed, &running) == noErr
-            nameSize = 0
-            runningSize = 0
-            return Camera(id: id, name: name as String, isInUse: hasState && running != 0)
+            let hasState = CMIOObjectGetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &taken, &running) == noErr
+            return Camera(id: id, name: title as String, isInUse: hasState && running != 0)
+        }
+    }
+
+    public func listeners() -> [Listener] {
+        var address = Self.address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(Self.system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(Self.system, &address, 0, nil, &size, &processes) == noErr else { return [] }
+        return processes.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).compactMap { process in
+            let isListening: UInt32? = Self.value(of: process, kAudioProcessPropertyIsRunningInput)
+            guard isListening == 1, let pid: Int32 = Self.value(of: process, kAudioProcessPropertyPID) else { return nil }
+            return Listener(pid: pid, bundle: Self.text(of: process, kAudioProcessPropertyBundleID) ?? "")
         }
     }
 
@@ -105,7 +116,8 @@ public struct SystemSound: SoundSystem {
 
         func start() {
             queue.async { [self] in
-                for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice] {
+                for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice,
+                                 kAudioHardwarePropertyProcessObjectList] {
                     // A device came or went: the listeners on the devices are set anew.
                     ends.append(listen(SystemSound.system, SystemSound.address(selector)) { [weak self] in self?.attach() })
                 }
@@ -223,10 +235,13 @@ public struct SystemSound: SoundSystem {
     }
 
     private static func name(of object: AudioObjectID) -> String? {
-        // Core Audio hands over a retained string, which this variable then owns.
-        var name = "" as CFString
-        var address = address(kAudioObjectPropertyName), size = UInt32(MemoryLayout<CFString>.size)
-        let status = withUnsafeMutablePointer(to: &name) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) }
-        return status == noErr ? name as String : nil
+        text(of: object, kAudioObjectPropertyName)
+    }
+
+    /// A property that is text. Core Audio hands over a string that is the caller's to release.
+    private static func text(of object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+        var address = address(selector), size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size), text: Unmanaged<CFString>?
+        guard AudioObjectHasProperty(object, &address), AudioObjectGetPropertyData(object, &address, 0, nil, &size, &text) == noErr else { return nil }
+        return text?.takeRetainedValue() as String?
     }
 }
