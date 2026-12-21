@@ -245,6 +245,13 @@ struct RadarModelTests {
         model.ping(Bench.mac)
         #expect(model.pinging?.device == speaker.id)
 
+        // What a device announces can be opened before anybody looked closer: by the same doors,
+        // and only those that lead somewhere from here.
+        var sharing = Bench.guest
+        sharing.offers = ["AirPlay", "Screen sharing", "File sharing", "File sharing (older Macs)", "Remote login", "NFS", "Printing"]
+        #expect(model.doors(of: sharing).map(\.scheme) == ["ssh", "smb", "afp", "vnc"] && model.doors(of: speaker).isEmpty && model.doors(of: Bench.guest).isEmpty)
+        #expect(model.doors(of: sharing).first?.address(on: sharing.ip)?.absoluteString == "ssh://10.0.0.9")
+
         // A closer look says what it offers, and what can be opened is opened where it lives.
         bench.offered = Service.known.filter { [80, 445].contains($0.port) }
         model.lookCloser(at: speaker)
@@ -253,6 +260,8 @@ struct RadarModelTests {
         #expect(model.lookingCloser.isEmpty && model.headline == Headline(title: "kitchen offers 2 things.", detail: "Web page · File sharing"))
         model.open(try #require(model.services[speaker.id]?.last), on: speaker)
         #expect(bench.openedAddresses.map(\.absoluteString) == ["smb://10.0.0.56"])
+        // From then on the look counts, not the announcement.
+        #expect(model.doors(of: speaker).map(\.scheme) == ["http", "smb"])
         bench.offered = []
         model.lookCloser(at: Bench.guest)
         await settle { model.services[Bench.guest.id] != nil }

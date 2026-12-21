@@ -415,6 +415,9 @@ struct BonjourTests {
         #expect(kind(["_hap._tcp"], ["ci": "5"]) == .home && kind(["_hap._tcp"]) == .home && kind(["_hap._tcp"], ["ci": "nonsense"]) == .home)
         #expect(kind(["_esphomelib._tcp"]) == .home && kind(["_hue._tcp"]) == .home && kind(["_axis-video._tcp"]) == .camera && kind(["_airport._tcp"]) == .router)
         // Many things share files. Only what offers nothing else is storage.
+        #expect(Bonjour.gather([heard("_nfs._tcp", "x"), heard("_afpovertcp._tcp", "x"), heard("_smb._tcp", "x")])["10.0.0.7"]?.says == ["File sharing", "File sharing (older Macs)", "NFS"])
+        // What is announced goes by the words a closer look uses for the same thing.
+        #expect(Set(["File sharing", "File sharing (older Macs)", "Screen sharing", "Remote login", "Printing", "AirPlay"]).isSubset(of: Set(Service.known.map(\.title))))
         #expect(kind(["_smb._tcp", "_afpovertcp._tcp"]) == .storage && kind(["_smb._tcp", "_adisk._tcp"]) == .storage && kind(["_smb._tcp", "_ssh._tcp"]) == .computer)
         #expect(kind(["_workstation._tcp"]) == .computer && kind(["_apple-mobdev2._tcp"]) == .phone && kind(["_companion-link._tcp"]) == nil)
         // KDE Connect says what the device is and what it is called; the name of its offer is a number.

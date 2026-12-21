@@ -360,7 +360,7 @@ private struct DeviceRow: View {
                 PillButton(model.lookingCloser.contains(device.id) ? "Looking…" : "Look closer") { model.lookCloser(at: device) }
                     .help("Finds out what it offers: a web page, file sharing, printing")
             }
-            ForEach(model.services[device.id]?.filter { $0.scheme != nil } ?? [], id: \.port) { service in
+            ForEach(model.doors(of: device), id: \.port) { service in
                 PillButton("Open \(service.title.lowercased())") { model.open(service, on: device) }
                     .help(service.address(on: device.ip)?.absoluteString ?? "")
             }

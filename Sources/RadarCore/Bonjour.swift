@@ -42,14 +42,15 @@ struct Heard: Equatable, Sendable {
 /// Listens to what the devices on the network announce. Nothing is asked of a device and nothing
 /// is connected to: the questions go to the whole network, as they do from every Mac all day.
 public enum Bonjour {
-    /// The kinds of service that are listened for, and what each is in words anybody understands.
-    /// Nil for one that only tells what a device is. Asked for by name: macOS hands an app only
+    /// The kinds of service that are listened for, and what each is in words anybody understands:
+    /// the same words a closer look uses, so that what is announced can be opened like what is
+    /// found. Nil for one that only tells what a device is. Asked for by name: macOS hands an app only
     /// the kinds it has declared, so the same list stands in the app's Info.plist under
     /// NSBonjourServices.
     private static let known: [(type: String, title: String?)] = [
         ("_airplay._tcp", "AirPlay"), ("_raop._tcp", "AirPlay"), ("_googlecast._tcp", "Google Cast"), ("_spotify-connect._tcp", "Spotify Connect"),
-        ("_sonos._tcp", "Sonos"), ("_rfb._tcp", "Screen sharing"), ("_smb._tcp", "File sharing"), ("_afpovertcp._tcp", "File sharing"),
-        ("_nfs._tcp", "File sharing"), ("_ssh._tcp", "Remote login"), ("_adisk._tcp", "Time Machine"), ("_ipp._tcp", "Printing"),
+        ("_sonos._tcp", "Sonos"), ("_rfb._tcp", "Screen sharing"), ("_smb._tcp", "File sharing"), ("_afpovertcp._tcp", "File sharing (older Macs)"),
+        ("_nfs._tcp", "NFS"), ("_ssh._tcp", "Remote login"), ("_adisk._tcp", "Time Machine"), ("_ipp._tcp", "Printing"),
         ("_ipps._tcp", "Printing"), ("_printer._tcp", "Printing"), ("_pdl-datastream._tcp", "Printing"), ("_uscan._tcp", "Scanning"),
         ("_hap._tcp", "HomeKit"), ("_hue._tcp", "Hue"), ("_matter._tcp", "Matter"), ("_esphomelib._tcp", "ESPHome"), ("_shelly._tcp", "Shelly"),
         ("_home-assistant._tcp", "Home Assistant"), ("_axis-video._tcp", "Video stream"), ("_kdeconnect._udp", "KDE Connect"),

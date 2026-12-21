@@ -390,6 +390,12 @@ public final class RadarModel {
         }
     }
 
+    /// What can be opened on a device from here: what a closer look found, and before there
+    /// was one, what the device announces itself.
+    func doors(of device: Device) -> [Service] {
+        (services[device.id] ?? Service.known.filter { device.offers.contains($0.title) }).filter { $0.scheme != nil }
+    }
+
     func open(_ service: Service, on device: Device) {
         if let address = service.address(on: device.ip) { world.open(address) }
     }
