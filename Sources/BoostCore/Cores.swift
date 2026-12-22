@@ -72,9 +72,9 @@ public actor CoreMeter {
     /// - Parameter heads: The apps to tell apart. What belongs to none of them is only in the sum.
     public func look(at heads: [Family.Head]) -> CoreLoad? {
         let families = Family.sort(ProcessTable.snapshot(), to: heads)
-        let isMixed = processor.isEfficiency.contains(true), cores = processor.load()
+        let isMixed = processor.isSlower.contains(true), cores = processor.load()
         let times = FastTime.read(families.values.joined(), isMixed: isMixed), now = ProcessInfo.processInfo.systemUptime
-        let fast = zip(cores, processor.isEfficiency).filter { !$0.1 }.map(\.0)
+        let fast = zip(cores, processor.isSlower).filter { !$0.1 }.map(\.0)
         return tally.add(times, families: families, busy: fast.reduce(0, +), of: fast.count, isMixed: isMixed, at: now)
     }
 }

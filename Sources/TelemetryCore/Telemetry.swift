@@ -53,7 +53,8 @@ public final class Telemetry: @unchecked Sendable {
         var snapshot = Snapshot()
         snapshot.at = ProcessInfo.processInfo.systemUptime
         snapshot.cores = processor.load()
-        snapshot.isEfficiency = processor.isEfficiency
+        snapshot.isSlower = processor.isSlower
+        snapshot.coreKinds = processor.kinds
         let memory = MemoryMeter.read()
         snapshot.memoryUsed = memory.used
         snapshot.memoryTotal = MemoryMeter.total

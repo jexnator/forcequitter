@@ -10,8 +10,10 @@ public enum Pressure: Int, Sendable {
 public struct Snapshot: Equatable, Sendable {
     /// Load per logical core between 0 and 1, in the kernel's order.
     public var cores: [Double] = []
-    /// True for the cores that are efficiency cores, in the same order. All false on a Mac that has one kind.
-    public var isEfficiency: [Bool] = []
+    /// True for the cores of the slower kind, in the same order. All false on a Mac that has one kind.
+    public var isSlower: [Bool] = []
+    /// What the system calls the two kinds, the faster one first. Empty on a Mac that has one kind.
+    public var coreKinds: [String] = []
     public var memoryUsed: UInt64 = 0
     public var memoryTotal: UInt64 = 0
     public var pressure = Pressure.normal

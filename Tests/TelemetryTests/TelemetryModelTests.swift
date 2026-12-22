@@ -289,7 +289,7 @@ struct TelemetryModelTests {
         model.take(reading(load: 0.04) { $0.memoryUsed = 9 << 30; $0.temperatures = Temperatures(processor: 38); $0.received = 84_000 })
         #expect(model.indicators.map(\.text) == ["\u{2007}4%", "\u{2007}9.0G", "38°", "↓\u{2007}82K"])
         // Each reading brings a gauge of its own kind, and says when it is out of the ordinary.
-        model.take(reading(load: 0.95) { $0.memoryUsed = 12 << 30; $0.pressure = .warning; $0.temperatures = Temperatures(processor: 93); $0.isEfficiency = [true, false] })
+        model.take(reading(load: 0.95) { $0.memoryUsed = 12 << 30; $0.pressure = .warning; $0.temperatures = Temperatures(processor: 93); $0.isSlower = [true, false] })
         #expect(model.indicators.map(\.isAlert) == [true, true, true, false])
         #expect(model.indicators[0].gauge == .bars([0.95, 0.95], isMinor: [true, false]) && model.indicators[1].gauge == .ring(0.75))
         #expect(model.indicators[2].gauge == .column(0.9))
@@ -354,7 +354,7 @@ struct TelemetryModelTests {
         // macOS starts it anew within a moment: then the port is not free, and that is said.
         machine.ports = Self.ports.map { $0.port == 3000 ? ListeningPort(port: 3000, pid: 99, path: $0.path, isLocal: true) : $0 }
         for _ in 0..<600 where !model.headline.isAlert { try? await Task.sleep(for: .milliseconds(5)) }
-        #expect(model.headline.title == "Port 3000 is taken again." && model.ports?.count == 4)
+        #expect(model.headline.title == "node is back on port 3000." && model.ports?.count == 4)
         try #require(model.headline.offer).run()
         #expect(ways.taken == ["processes name/opt/homebrew/bin/node"])
 

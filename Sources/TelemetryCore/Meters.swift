@@ -9,10 +9,17 @@ private let machine = mach_host_self()
 /// Processor load, from the kernel's tick counters per core.
 public struct ProcessorMeter: Sendable {
     private var before: [[UInt32]] = []
-    public let isEfficiency: [Bool]
+    /// Which logical cores are of the slower kind.
+    public let isSlower: [Bool]
+    /// What the system calls the two kinds, the faster one first: performance and efficiency on
+    /// most chips, super and performance on others. Empty on a Mac that has one kind.
+    public let kinds: [String]
 
     public init() {
-        isEfficiency = Self.kinds()
+        let slower = sysctl("hw.nperflevels", as: Int32.self) == 2 ? sysctl("hw.perflevel1.logicalcpu", as: Int32.self).map(Int.init) : nil
+        isSlower = Self.slower(clusters: Self.clusters(), count: slower)
+        let names = ["hw.perflevel0.name", "hw.perflevel1.name"].compactMap(sysctlText)
+        kinds = isSlower.contains(true) ? names.count == 2 ? names : ["Performance", "Efficiency"] : []
     }
 
     /// Load per core since the last call. The first call has nothing to compare with and reports zero.
@@ -32,28 +39,30 @@ public struct ProcessorMeter: Sendable {
         }
     }
 
-    /// Which logical cores are efficiency cores. The device tree says so per core; where it does
-    /// not, the kernel's count of each kind does, with the efficiency cores numbered first.
-    private static func kinds() -> [Bool] {
-        let count = Int(sysctl("hw.logicalcpu", as: Int32.self) ?? 0)
-        var kinds = [Bool](repeating: false, count: count)
-        var iterator: io_iterator_t = 0
-        if IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOPlatformDevice"), &iterator) == KERN_SUCCESS {
-            defer { IOObjectRelease(iterator) }
-            var found = false
-            while case let entry = IOIteratorNext(iterator), entry != 0 {
-                defer { IOObjectRelease(entry) }
-                guard let type = property(entry, "cluster-type") as? Data, let index = property(entry, "logical-cpu-id") as? Int,
-                      kinds.indices.contains(index) else { continue }
-                kinds[index] = type.first == UInt8(ascii: "E")
-                found = true
-            }
-            if found { return kinds }
+    /// The letter the device tree gives the cluster of each logical core, where it gives one.
+    private static func clusters() -> [Character?] {
+        var clusters = [Character?](repeating: nil, count: Int(sysctl("hw.logicalcpu", as: Int32.self) ?? 0)), iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOPlatformDevice"), &iterator) == KERN_SUCCESS else { return clusters }
+        defer { IOObjectRelease(iterator) }
+        while case let entry = IOIteratorNext(iterator), entry != 0 {
+            defer { IOObjectRelease(entry) }
+            guard let type = property(entry, "cluster-type") as? Data, let letter = type.first, let index = property(entry, "logical-cpu-id") as? Int,
+                  clusters.indices.contains(index) else { continue }
+            clusters[index] = Character(UnicodeScalar(letter))
         }
-        if sysctl("hw.nperflevels", as: Int32.self) == 2, let efficient = sysctl("hw.perflevel1.logicalcpu", as: Int32.self) {
-            for index in 0..<min(Int(efficient), count) { kinds[index] = true }
-        }
-        return kinds
+        return clusters
+    }
+
+    /// Which cores are of the slower kind: the ones marked E for efficiency. Chips whose slower
+    /// cores go by another letter are read by number: the kernel says how many there are.
+    /// - Parameter count: How many the kernel counts on its second level; nil if it knows one only.
+    static func slower(clusters: [Character?], count: Int?) -> [Bool] {
+        if clusters.contains("E") { return clusters.map { $0 == "E" } }
+        guard let count, count > 0, count < clusters.count else { return clusters.map { _ in false } }
+        let letters = Set(clusters.compactMap { $0 }), fitting = letters.filter { letter in clusters.count { $0 == letter } == count }
+        if letters.count == 2, fitting.count == 1 { return clusters.map { $0 == fitting.first } }
+        // Not told apart at all: so far the slower ones were always numbered first.
+        return clusters.indices.map { $0 < count }
     }
 
     private static func property(_ entry: io_registry_entry_t, _ name: String) -> Any? {
@@ -173,6 +182,14 @@ public struct NetworkMeter: Sendable {
 }
 
 /// Reads one value by name from the kernel. Nil if the Mac has no such value.
+func sysctlText(_ name: String) -> String? {
+    var size = 0
+    guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 1 else { return nil }
+    var bytes = [UInt8](repeating: 0, count: size)
+    guard sysctlbyname(name, &bytes, &size, nil, 0) == 0 else { return nil }
+    return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+}
+
 func sysctl<Value>(_ name: String, as type: Value.Type) -> Value? {
     var size = MemoryLayout<Value>.stride
     return withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in

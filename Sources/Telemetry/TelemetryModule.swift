@@ -85,7 +85,7 @@ extension TelemetryModel: ForcequitterModule {
             // not twitch. Room is not kept for the rare third digit: that would be a gap all day.
             switch reading {
             case .processor:
-                let cores = Self.bars(bar.cores, isMinor: bar.isEfficiency)
+                let cores = Self.bars(bar.cores, isMinor: bar.isSlower)
                 return Indicator(id: id, text: Format.padded("\(Int((bar.load * 100).rounded()))", to: 2) + "%", gauge: .bars(cores.values, isMinor: cores.isMinor),
                                  isAlert: bar.load >= 0.9)
             case .memory:
@@ -191,7 +191,7 @@ private struct Overview: View {
                         HStack(alignment: .bottom, spacing: 3) {
                             ForEach(Array(now.cores.enumerated()), id: \.offset) { index, load in
                                 // Efficiency cores stand apart from the performance cores by their colour.
-                                Capsule(style: .circular).fill(now.isEfficiency.indices.contains(index) && now.isEfficiency[index] ? Theme.tertiary : Theme.signal)
+                                Capsule(style: .circular).fill(now.isSlower.indices.contains(index) && now.isSlower[index] ? Theme.tertiary : Theme.signal)
                                     .frame(width: 6, height: 6 + 22 * load)
                             }
                         }
@@ -256,8 +256,8 @@ private struct Overview: View {
     }
 
     private var cores: String {
-        let efficient = model.now.isEfficiency.filter { $0 }.count, total = model.now.cores.count
-        return efficient == 0 ? "\(total) cores" : "\(total - efficient) performance · \(efficient) efficiency cores"
+        let total = model.now.cores.count, slower = model.now.isSlower.count { $0 }, kinds = model.now.coreKinds.map { $0.lowercased() }
+        return slower == 0 || kinds.count != 2 ? "\(total) cores" : "\(total - slower) \(kinds[0]) · \(slower) \(kinds[1]) cores"
     }
 
     /// How much there is, and whether the Mac has to make do.

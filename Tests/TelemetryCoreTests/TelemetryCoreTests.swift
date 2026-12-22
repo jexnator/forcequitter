@@ -146,7 +146,7 @@ import TestSupport
 
         #expect(snapshot.cores.count == ProcessInfo.processInfo.activeProcessorCount)
         #expect(snapshot.cores.allSatisfy { (0...1).contains($0) } && (0...1).contains(snapshot.load))
-        #expect(snapshot.isEfficiency.count == snapshot.cores.count)
+        #expect(snapshot.isSlower.count == snapshot.cores.count)
         #expect(snapshot.memoryTotal == ProcessInfo.processInfo.physicalMemory)
         #expect(snapshot.memoryUsed > 0 && snapshot.memoryUsed < snapshot.memoryTotal)
         #expect(snapshot.received >= 0 && snapshot.sent >= 0)
@@ -155,6 +155,23 @@ import TestSupport
         if let graphics = snapshot.graphics { #expect((0...1).contains(graphics)) }
         // Without a sensor controller there are no temperatures and no fans, and everything else still stands.
         #expect(snapshot.temperatures.isEmpty && snapshot.fans.isEmpty)
+    }
+
+    @Test func theSlowerCoresAreFoundOnEveryChip() {
+        // Marked in the device tree: two efficiency cores, eight performance cores.
+        let marked: [Character?] = ["E", "E"] + [Character?](repeating: "P", count: 8)
+        #expect(ProcessorMeter.slower(clusters: marked, count: 2) == [true, true] + [Bool](repeating: false, count: 8))
+        #expect(ProcessorMeter.slower(clusters: marked, count: nil).count { $0 } == 2, "the mark alone is enough")
+        // Under other letters, and with the slower cores in the majority: the kernel's number decides.
+        let other: [Character?] = [Character?](repeating: "P", count: 6) + [Character?](repeating: "M", count: 12)
+        #expect(ProcessorMeter.slower(clusters: other, count: 12) == [Bool](repeating: false, count: 6) + [Bool](repeating: true, count: 12))
+        // No letters at all: by number, the first ones.
+        #expect(ProcessorMeter.slower(clusters: [nil, nil, nil], count: 1) == [true, false, false])
+        // One kind only.
+        #expect(ProcessorMeter.slower(clusters: [nil, nil], count: nil) == [false, false] && ProcessorMeter.slower(clusters: ["P", "P"], count: 2) == [false, false])
+        // Whatever this Mac has: names go with kinds.
+        let meter = ProcessorMeter()
+        #expect(meter.kinds.count == (meter.isSlower.contains(true) ? 2 : 0))
     }
 
     @Test func ratesAreDifferencesOverTime() {

@@ -220,11 +220,6 @@ public final class TelemetryModel {
         lookAtPorts()
     }
 
-    /// Another module or a link leads here: to the ports, the menu bar or the overview.
-    public func visit(_ place: String) {
-        if let area = Area(rawValue: place) { self.area = area }
-    }
-
     private func lookAtPorts() {
         Task { [weak self, world] in
             let listening = await Task.detached { world.ports() }.value
@@ -243,7 +238,7 @@ public final class TelemetryModel {
                 return show(Headline(title: "\(port.name) holds on to port \(port.port).", detail: "It belongs to another user or is gone already.", isAlert: true))
             }
             show(Headline(title: "Port \(port.port) is free.", detail: "\(port.name) was ended."))
-            // A service that macOS keeps alive is back within moments, and then the port is not free at all.
+            // What macOS or another program keeps alive is back within moments, and then the port is not free at all.
             context.after(1.5) { [weak self] in self?.lookAgain(for: port) }
         }
     }
@@ -254,7 +249,7 @@ public final class TelemetryModel {
             guard let self, isOnScreen else { return }
             ports = left
             guard let back = left.first(where: { $0.port == port.port && $0.path == port.path }) else { return }
-            show(Headline(title: "Port \(port.port) is taken again.", detail: "macOS keeps \(back.name) alive. Force quit keeps it out.", isAlert: true,
+            show(Headline(title: "\(back.name) is back on port \(port.port).", detail: "Something starts it again. Quit or block it in Processes.", isAlert: true,
                           offer: way("name", back.path).map { Headline.Offer("Show it", run: $0) }))
         }
     }

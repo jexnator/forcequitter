@@ -15,7 +15,8 @@ public enum TelemetryPreview {
     static let calm: Snapshot = {
         var snapshot = Snapshot()
         snapshot.cores = [0.35, 0.28, 0.3, 0.22, 0.5, 0.14, 0.1, 0.08, 0.06, 0.04]
-        snapshot.isEfficiency = [true, true] + [Bool](repeating: false, count: 8)
+        snapshot.isSlower = [true, true] + [Bool](repeating: false, count: 8)
+        snapshot.coreKinds = ["Performance", "Efficiency"]
         snapshot.memoryUsed = 19_756_849_561
         snapshot.memoryTotal = 34_359_738_368
         snapshot.graphics = 0.07
