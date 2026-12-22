@@ -40,6 +40,9 @@ public struct Program: Identifiable, Equatable, Sendable {
     public var runsAsRoot: Bool { processes.contains { $0.uid == 0 } }
     /// It stands still because somebody told it to, as Boost does.
     public var isFrozen: Bool { processes.contains(where: \.isStopped) }
+    /// The processes that run from its own files. What macOS runs on its behalf is counted with
+    /// it, and says nothing about who it is.
+    public var own: [ProcessEntry] { processes.filter { target.contains($0.path) } }
     /// Started and supervised by macOS; it can only be switched off in System Settings.
     public var isSystemExtension: Bool { Location.isSystemExtension(id) }
 
@@ -54,12 +57,22 @@ public struct Program: Identifiable, Equatable, Sendable {
     /// - Parameters:
     ///   - frontends: Window server knowledge per pid, used to tell apps and agents from plain processes.
     ///   - own: Root of the calling app, which never lists itself.
-    public static func group(_ entries: [ProcessEntry], frontends: [pid_t: Frontend] = [:], excluding own: String? = nil) -> [Program] {
-        Dictionary(grouping: entries) { Location.root(of: $0.path) }
+    ///   - patron: Tells which process another one works for.
+    public static func group(_ entries: [ProcessEntry], frontends: [pid_t: Frontend] = [:], excluding own: String? = nil,
+                             patron: (pid_t) -> pid_t? = { _ in nil }) -> [Program] {
+        let paths = Dictionary(entries.map { ($0.pid, $0.path) }) { first, _ in first }
+        func root(of entry: ProcessEntry) -> String {
+            let root = Location.root(of: entry.path)
+            // What macOS starts to work for an app, such as the process that draws its web pages,
+            // counts as part of that app: by its own name it would tell nobody anything.
+            guard Location.isService(root), let app = patron(entry.pid).flatMap({ paths[$0] }).map(Location.root), app.hasSuffix(".app") else { return root }
+            return app
+        }
+        return Dictionary(grouping: entries, by: root)
             .compactMap { root, members -> Program? in
                 guard root != own else { return nil }
                 // The main executable sits closest to the bundle root, so its name wins over helper names.
-                let fronts = members.sorted { $0.path.count < $1.path.count }.compactMap { frontends[$0.pid] }
+                let fronts = members.filter { $0.path.hasPrefix(root) }.sorted { $0.path.count < $1.path.count }.compactMap { frontends[$0.pid] }
                 let roles = fronts.map(\.role)
                 let kind: Kind = roles.contains(.regular) ? .app
                     : Location.isSystem(root) ? .system

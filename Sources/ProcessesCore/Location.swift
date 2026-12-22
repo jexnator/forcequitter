@@ -34,6 +34,11 @@ public enum Location {
         systemPrefixes.contains { path.hasPrefix($0) } && !path.hasPrefix("/usr/local/")
     }
 
+    /// A helper that ships with macOS and works for whoever asks for it.
+    static func isService(_ root: String) -> Bool {
+        isSystem(root) && (root.hasSuffix(".xpc") || root.hasSuffix(".appex"))
+    }
+
     public static func isCritical(_ path: String) -> Bool {
         isSystem(path) && critical.contains(path[...].split(separator: "/").last ?? "")
     }

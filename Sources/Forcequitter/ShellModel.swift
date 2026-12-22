@@ -9,16 +9,18 @@ import Observation
 @MainActor
 @Observable
 final class ShellModel {
-    /// What a `forcequitter://` link asks for: `show`, `show/<module>`, `modules`, `palette`, `hide`.
-    /// Links only ever lead somewhere. Nothing a link can name ends a program or changes a
-    /// setting, because any web page can open one.
+    /// What a `forcequitter://` link asks for: `show`, `show/<module>`, `show/<module>/<place>`,
+    /// `modules`, `palette`, `hide`. Links only ever lead somewhere. Nothing a link can name ends
+    /// a program or changes a setting, because any web page can open one.
     enum Link: Equatable {
-        case show(ModuleID?), modules, shortcuts, palette, hide
+        case show(ModuleID?, at: String? = nil), modules, shortcuts, palette, hide
 
         init?(_ url: URL) {
             guard url.scheme == "forcequitter" else { return nil }
             switch url.host() {
-            case "show": self = .show(url.pathComponents.dropFirst().first.map(ModuleID.init(rawValue:)))
+            case "show":
+                let path = url.pathComponents.dropFirst()
+                self = .show(path.first.map(ModuleID.init(rawValue:)), at: path.dropFirst().first)
             case "modules": self = .modules
             case "shortcuts": self = .shortcuts
             case "palette": self = .palette
@@ -85,6 +87,10 @@ final class ShellModel {
         host.onAnnounce = { [weak self] in self?.show($0) }
         host.onShortcuts = { [weak self] in self?.openShortcuts() }
         host.onUnlock = { [weak self] in if self?.host.root != .on { self?.switchRoot() } }
+        host.onWay = { [weak self] id, place in
+            guard let self, registry.dock.contains(where: { $0.id == id }) else { return nil }
+            return { [weak self] in self?.open(id, at: place) }
+        }
     }
 
     /// Undoes everything Forcequitter changed on this Mac: `Forcequitter --reset`, used by `make uninstall`.
@@ -129,10 +135,12 @@ final class ShellModel {
     }
 
     /// Brings a module on screen.
-    func open(_ id: ModuleID) {
+    /// - Parameter place: What to show there, in words the module understands.
+    func open(_ id: ModuleID, at place: String? = nil) {
         overlay = nil
         search = ""
         registry.show(id)
+        if let place { registry.module(id)?.visit(place) }
     }
 
     func toggleModules() {

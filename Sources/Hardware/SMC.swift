@@ -205,11 +205,14 @@ public struct Fan: Equatable, Sendable {
     public let speed: Double
     public let minimum: Double
     public let maximum: Double
+    /// Somebody other than macOS decides on its speed.
+    public let isHeld: Bool
 
-    public init(speed: Double, minimum: Double, maximum: Double) {
+    public init(speed: Double, minimum: Double, maximum: Double, isHeld: Bool = false) {
         self.speed = speed
         self.minimum = minimum
         self.maximum = maximum
+        self.isHeld = isHeld
     }
 }
 
@@ -274,7 +277,8 @@ public struct Thermometer: Sendable {
     public func fans() -> [Fan] {
         (0..<fanCount).compactMap { index in
             guard let speed = bus.read("F\(index)Ac")?.number else { return nil }
-            return Fan(speed: max(speed, 0), minimum: bus.read("F\(index)Mn")?.number ?? 0, maximum: bus.read("F\(index)Mx")?.number ?? 0)
+            return Fan(speed: max(speed, 0), minimum: bus.read("F\(index)Mn")?.number ?? 0, maximum: bus.read("F\(index)Mx")?.number ?? 0,
+                       isHeld: bus.read("F\(index)Md")?.number == 1)
         }
     }
 

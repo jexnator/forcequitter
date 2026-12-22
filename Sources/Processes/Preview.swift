@@ -192,9 +192,6 @@ public enum ProcessesPreview {
             }
             Icons.seed(icon, for: path)
         }
-        let executable = NSWorkspace.shared.icon(for: .unixExecutable)
-        for program in running where program.kind == .process { Icons.seed(executable, for: program.id) }
-        for rule in rules where !Location.isBundle(rule.id) { Icons.seed(executable, for: rule.id) }
     }
 }
 #endif

@@ -218,6 +218,8 @@ public protocol ForcequitterModule: AnyObject {
     /// What the module wants shown in the menu bar right now. Empty unless the user asked for it.
     var indicators: [Indicator] { get }
 
+    /// Another module led here and names what it was about. See `ModuleHost.way(to:_:)`.
+    func visit(_ place: String)
     /// The content between header and composer.
     func view() -> AnyView
     /// What the module offers to the command palette for a query. Asked while the palette is drawn,
@@ -253,6 +255,7 @@ public extension ForcequitterModule {
     var states: [ActiveState] { [] }
     var indicators: [Indicator] { [] }
 
+    func visit(_ place: String) {}
     func view() -> AnyView { AnyView(EmptyView()) }
     func commands(matching query: String) -> [Command] { [] }
     var example: String? { nil }

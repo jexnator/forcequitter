@@ -124,13 +124,32 @@ Read every two seconds while the list is on screen, and never otherwise. The fig
 
 The question whether an app is in front costs it nothing. Asking for more would switch on the accessibility support of browsers, which slows them down.
 
+What macOS starts to work for an app, such as the process that draws its web pages, is counted as part of that app. The kernel notes for whom a process works. Ending or blocking a program still goes by its own files only.
+
+## Readings and Who Is Behind Them
+
+Telemetry says how the Mac is doing, and names the programs that take most of it. Both are read every two seconds while the overview is on screen. A reading in the menu bar alone takes one look every four seconds, without names.
+
+| **Reading**     | **The Mac as a whole**                                    | **Who takes it**                                                       |
+| --------------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **Processor**   | The kernel's ticks per core                               | Processor time per process, as in Processes                            |
+| **Memory**      | App memory, wired and compressed, as in Activity Monitor  | The footprint per process                                              |
+| **Graphics**    | The driver's own share of busy time                       | The driver's account per client, in the I/O registry                   |
+| **Network**     | Counters of Ethernet, Wi-Fi and cellular                  | Bytes per connection, by one look of `nettop`                          |
+| **Ports**       |                                                           | Listening sockets of every user, by one look of `nettop`               |
+| **Heat, fans**  | Sensors of the SMC                                        |                                                                        |
+
+`nettop` may see the sockets of every user, needs no root access and takes about 20 milliseconds. `netstat` hands an empty list to any program that does not ship with macOS.
+
+Before a listener is ended, the kernel is asked once more whether that process still holds that port. A service that macOS starts again is reported as back. For a service that belongs to macOS, such as the AirPlay receiver, the row leads to its switch in System Settings instead.
+
 ## The Other Modules
 
 Each module stands on what macOS offers for its job. Where that is not a documented interface, it sits behind a protocol in `Sources/Hardware`, is looked up at run time and has a fallback.
 
 | **Module**            | **Stands on**                                                                                                                                                                     |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Telemetry**         | Counters of the kernel for load, memory and traffic, the SMC for temperatures and fans, `proc_pidinfo` for who listens on which port                                              |
+| **Telemetry**         | Counters of the kernel for load, memory and traffic, the SMC for temperatures and fans, `nettop` for connections and ports                                              |
 | **Displays**          | DDC over the display's own channel for external displays, the system's brightness for the built-in one, a dimmer of its own for the rest                                          |
 | **Windows**           | The accessibility interface for position and size of windows, on every desktop; a display is told apart by maker, model and serial number; the window server for [desktops](#between-desktops) |
 | **Sound**             | Core Audio for devices, volume and mute, Core Media I/O for cameras; both say when something changes                                                                              |

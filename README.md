@@ -104,7 +104,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Module**    | **What It Does**                                                                                                          | **Asks For**                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | **Processes** | Who hangs or keeps the Mac busy; force quit, stop the restart, start again with its services, block for good               | Root access for daemons (optional)            |
-| **Telemetry** | Processor, memory, graphics, heat, fans, network; readings for the menu bar; open ports and who listens on them           | Nothing                                       |
+| **Telemetry** | How the Mac is doing and which program is behind it; every open port, who holds it and how to free it; readings for the menu bar | Nothing                                |
 | **Displays**  | Brightness, contrast and volume of external displays, a dimmer for those without a channel, the Mac's keys for every display | Accessibility, for the keys                |
 | **Windows**   | Profiles that open your apps and put the windows of every desktop back, per desk setup; halves and thirds by key or click   | Accessibility                                 |
 | **Sound**     | Which device plays and which listens, how loud, mute; says who has the microphone open and whether a camera is on         | Nothing                                       |
@@ -445,6 +445,7 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-windows-desktops`                      | Brings a small window of its own to another desktop and back                  |
 | `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what Storage reads, timed     |
 | `--check-processes`                             | Who uses the processor and the memory over three seconds, to hold against `top` |
+| `--check-telemetry`                             | The readings next to what `top`, `vm_stat` and `lsof` say about the same seconds |
 | `--check-restart`                               | What was force quit and waits to be started again; with a name, starts it     |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

@@ -24,6 +24,8 @@ public final class ModuleHost {
     @ObservationIgnored public var onShortcuts: @MainActor () -> Void = {}
     /// Switches root access on, the way the lock in the header does. Set by the shell.
     @ObservationIgnored public var onUnlock: @MainActor () -> Void = {}
+    /// Leads into another module. Set by the shell, which is the only one to know them all.
+    @ObservationIgnored public var onWay: @MainActor (ModuleID, String) -> (@MainActor () -> Void)? = { _, _ in nil }
 
     /// False for a host that keeps its state to itself and never touches the machine,
     /// as previews and tests use it.
@@ -69,6 +71,13 @@ public final class ModuleHost {
             self?.onUnlock()
             if self?.root == .on { work() }
         }
+    }
+
+    /// The way into another module, for a reading whose cause or remedy is found there. Nil while
+    /// that module is switched off.
+    /// - Parameter place: What to show there, in words that module understands.
+    public func way(to module: ModuleID, _ place: String = "") -> (@MainActor () -> Void)? {
+        onWay(module, place)
     }
 
     public func setLaunchesAtLogin(_ isOn: Bool) throws {

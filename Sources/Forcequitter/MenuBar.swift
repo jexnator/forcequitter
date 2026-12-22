@@ -199,9 +199,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         switch link {
         case .hide:
             close()
-        case .show(let module):
+        case .show(let module, let place):
             open()
-            if let module { shell.open(module) }
+            if let module { shell.open(module, at: place) }
         case .modules:
             open()
             if shell.overlay != .modules { shell.toggleModules() }

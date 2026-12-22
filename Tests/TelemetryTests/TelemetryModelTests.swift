@@ -13,7 +13,11 @@ private final class FakeMachine: @unchecked Sendable {
     private var listening: [ListeningPort] = []
     private var ended: [pid_t] = []
     private var looks: [Telemetry.Wanted] = []
+    private var busy = Takers()
+    private var opened: [String] = []
     var refusesToEnd = false
+    /// What macOS starts anew as soon as it is ended.
+    var keptAlive: ListeningPort?
 
     /// What each look was asked to bring.
     var wanted: [Telemetry.Wanted] { lock.withLock { looks } }
@@ -29,20 +33,26 @@ private final class FakeMachine: @unchecked Sendable {
         set { lock.withLock { listening = newValue } }
     }
 
+    var takers: Takers {
+        get { lock.withLock { busy } }
+        set { lock.withLock { busy = newValue } }
+    }
+
     var endedPids: [pid_t] { lock.withLock { ended } }
+    var pages: [String] { lock.withLock { opened } }
 
     var world: TelemetryModel.World {
         .init(snapshot: { wanted in
             self.asked(wanted)
             return self.snapshot
-        }, ports: { self.ports }, end: { pid in
+        }, takers: { _ in self.takers }, ports: { self.ports }, end: { listener in
             self.lock.withLock {
                 guard !self.refusesToEnd else { return false }
-                self.ended.append(pid)
-                self.listening.removeAll { $0.pid == pid }
+                self.ended.append(listener.pid)
+                self.listening.removeAll { $0.pid == listener.pid }
                 return true
             }
-        })
+        }, openSettings: { page in self.lock.withLock { self.opened.append(page) } })
     }
 }
 
@@ -52,12 +62,23 @@ struct TelemetryModelTests {
     private let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)", directoryHint: .isDirectory)
     private let pulse = Pulse()
 
-    private func context() -> ModuleContext {
-        ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: pulse)
+    /// Where a reading led to, in the order it was asked to.
+    private final class Ways {
+        var taken: [String] = []
     }
 
-    private func model(_ machine: FakeMachine, shown: Set<TelemetryModel.Reading> = [], isLive: Bool = false) -> TelemetryModel {
-        TelemetryModel(context: context(), world: machine.world, isLive: isLive, userName: "Ada", shown: shown)
+    private func context(_ ways: Ways? = nil) -> ModuleContext {
+        let host = ModuleHost(root: .off)
+        if let ways { host.onWay = { module, place in { ways.taken.append("\(module.rawValue) \(place)") } } }
+        return ModuleContext(host: host, directory: directory, pulse: pulse)
+    }
+
+    private func model(_ machine: FakeMachine, shown: Set<TelemetryModel.Reading> = [], isLive: Bool = false, ways: Ways? = nil) -> TelemetryModel {
+        TelemetryModel(context: context(ways), world: machine.world, isLive: isLive, userName: "Ada", shown: shown)
+    }
+
+    private func taker(_ name: String, _ amount: Double) -> Taker {
+        Taker(path: "/Applications/\(name).app", name: name, amount: amount)
     }
 
     private func reading(load: Double = 0.1, _ change: (inout Snapshot) -> Void = { _ in }) -> Snapshot {
@@ -89,9 +110,78 @@ struct TelemetryModelTests {
         #expect(model.headline == Headline(title: "All calm, Ada.", detail: nil))
 
         model.take(reading { $0.pressure = .warning; $0.swapUsed = 3 << 30 })
-        #expect(model.headline.title == "Memory is tight, Ada." && model.headline.isAlert && model.headline.detail == "3.0 GB are swapped out to disk.")
+        #expect(model.headline.title == "Memory is tight, Ada." && model.headline.isAlert && model.headline.detail == "3.0 GB are swapped out.")
         model.take(reading(load: 0.9) { $0.thermalState = .serious; $0.pressure = .critical })
         #expect(model.headline.title == "Running hot, Ada." && model.headline.isAlert)
+    }
+
+    @Test func whoIsBehindItIsNamedAndLeadsThere() throws {
+        let ways = Ways(), model = model(FakeMachine(), ways: ways)
+        var takers = Takers()
+        (takers.processor, takers.memory) = ([taker("Lanternfish", 1.52), taker("Paperboat", 0.3)], [taker("Paperboat", 3 * 1_073_741_824)])
+        model.take(takers)
+        model.take(reading())
+        // While all is calm the figures speak for themselves.
+        model.take(reading(load: 0.2))
+        #expect(model.headline == Headline(title: "All calm, Ada.", detail: nil))
+
+        model.take(reading(load: 0.8))
+        #expect(model.headline.title == "Hard at work, Ada." && model.headline.detail == "Lanternfish takes 1.5 of 2 cores." && !model.headline.isAlert)
+        try #require(model.headline.offer).run()
+        model.take(reading(load: 0.8) { $0.thermalState = .critical })
+        #expect(model.headline.title == "Running hot, Ada." && model.headline.detail == "Lanternfish takes 1.5 of 2 cores.")
+        // Memory has a cause of its own, and the list is sorted by it.
+        model.take(reading(load: 0.8) { $0.pressure = .warning; $0.swapUsed = 1 << 30 })
+        #expect(model.headline.detail == "Paperboat holds 3.0 GB. 1.0 GB are swapped out.")
+        try #require(model.headline.offer).run()
+        #expect(ways.taken == ["processes load/Applications/Lanternfish.app", "processes memory/Applications/Paperboat.app"])
+
+        // Nobody stands out, or the list of programs is switched off: it is said all the same, and leads nowhere.
+        model.take(Takers())
+        model.take(reading(load: 0.8) { $0.temperatures = Temperatures(processor: 88) })
+        #expect(model.headline == Headline(title: "Hard at work, Ada.", detail: "Hottest core 88°."))
+        let alone = self.model(FakeMachine())
+        alone.take(takers)
+        alone.take(reading())
+        alone.take(reading(load: 0.8))
+        #expect(alone.headline == Headline(title: "Hard at work, Ada.", detail: "Lanternfish takes 1.5 of 2 cores."))
+    }
+
+    @Test func whoIsBehindItIsAskedForOnTheOverviewOnly() async {
+        let machine = FakeMachine(), context = context(), model = TelemetryModel(context: context, world: machine.world, isLive: false, userName: "Ada", shown: [.processor])
+        machine.takers.processor = [taker("Lanternfish", 1.5)]
+        model.start()
+        pulse.beat()
+        await settle { machine.wanted.count == 1 }
+        #expect(model.takers == Takers(), "the menu bar needs nobody's name")
+        context.watch(true)
+        model.attention(true)
+        await settle { !model.takers.processor.isEmpty }
+        #expect(model.takers == machine.takers)
+        // On another page the readings go on for the menu bar, with no more than that needs.
+        await settle { machine.wanted.count == 2 }
+        model.area = .ports
+        await settle { machine.wanted.count == 3 }
+        #expect(machine.wanted == [[], .everything, []])
+        model.attention(false)
+        #expect(model.takers == Takers() && model.ports == nil, "nothing is kept that nobody sees")
+        context.revoke()
+    }
+
+    @Test func aVisitAfterALongTimeStartsItsLinesAnew() {
+        let machine = FakeMachine(), context = context(), model = TelemetryModel(context: context, world: machine.world, isLive: false, userName: "Ada")
+        let now = ProcessInfo.processInfo.systemUptime
+        for step in 0..<3 { model.take(reading(load: 0.3) { $0.at = now - 6 + 2 * Double(step) }) }
+        // Back within moments: the line goes on.
+        model.attention(true)
+        #expect(model.load.values.count == 2 && model.hasReadings)
+        model.attention(false)
+        // Back after an hour: what was seen then says nothing about now.
+        for step in 0..<3 { model.take(reading(load: 0.3) { $0.at = now - 3600 + 2 * Double(step) }) }
+        model.attention(true)
+        #expect(model.load.values.isEmpty && !model.hasReadings && model.headline.title == "One moment, Ada.")
+        model.attention(false)
+        context.revoke()
     }
 
     @Test func historiesFillWhileTheReadingsCome() {
@@ -213,60 +303,122 @@ struct TelemetryModelTests {
         #expect(TelemetryModel.bars([0.1, 0.2], isMinor: []).isMinor == [false, false])
     }
 
-    @Test func portsAreListedSearchedAndEnded() async {
-        let machine = FakeMachine()
-        machine.ports = [ListeningPort(port: 3000, pid: 10, path: "/opt/homebrew/bin/node", isLocal: true),
-                         ListeningPort(port: 5432, pid: 11, path: "/opt/homebrew/bin/postgres", isLocal: true),
-                         ListeningPort(port: 8080, pid: 12, path: "/usr/bin/python3", isLocal: false)]
-        let model = model(machine)
-        model.area = .ports
-        await settle { model.ports.count == 3 }
-        #expect(model.headline.title == "3 ports are open." && model.isSearchable && model.prompt == "Search ports")
-        model.query = "80"
-        #expect(model.visiblePorts.map(\.port) == [8080])
-        model.query = "NODE"
-        #expect(model.visiblePorts.map(\.port) == [3000])
-        model.query = ""
+    private static let ports = [
+        ListeningPort(port: 3000, pid: 10, path: "/opt/homebrew/bin/node", isLocal: true, folder: "/srv/shop"),
+        ListeningPort(port: 5000, pid: 9, path: "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter", isLocal: false),
+        ListeningPort(port: 5432, pid: 11, path: "/opt/homebrew/bin/postgres", isLocal: true, isOwn: false),
+        ListeningPort(port: 8080, pid: 12, path: "/usr/bin/python3", isLocal: false),
+    ]
 
-        model.end(machine.ports[0])
-        await settle { model.ports.count == 2 }
-        #expect(machine.endedPids == [10] && model.headline == Headline(title: "Port 3000 is free.", detail: "node was ended."))
-        machine.refusesToEnd = true
-        model.end(machine.ports[0])
-        await settle { model.headline.isAlert }
-        #expect(model.headline.title == "postgres holds on to port 5432." && model.ports.count == 2)
+    @Test func portsAreListedByWhatTheNetworkCanReach() async {
+        let machine = FakeMachine(), model = model(machine)
+        machine.ports = Self.ports
+        model.area = .ports
+        #expect(model.headline.title == "One moment, Ada.", "no list yet is not an empty list")
+        model.attention(true)
+        await settle { model.ports != nil }
+        #expect(model.headline == Headline(title: "2 ports open to the network.", detail: "2 more answer this Mac only."))
+        #expect(model.isSearchable && model.prompt == "Search ports")
+        #expect(model.portGroups.map(\.title) == ["Open to the network", "This Mac only"] && model.portGroups.map { $0.ports.map(\.port) } == [[5000, 8080], [3000, 5432]])
+        // By number, by name, by where it runs, and by what macOS calls it.
+        for (query, port) in [("80", 8080), ("NODE", 3000), ("shop", 3000), ("airplay", 5000)] as [(String, UInt16)] {
+            model.query = query
+            #expect(model.portGroups.flatMap(\.ports).map(\.port) == [port], "\(query)")
+        }
+        #expect(Self.ports.map(\.place) == ["in /srv/shop · pid 10", "ControlCenter, part of macOS", "pid 11 · another user's", "pid 12"])
+
+        for (open, local, title, detail) in [(0, 0, "Nothing is listening.", "No program on this Mac waits for connections."), (0, 1, "Closed to the network.", "1 port answers this Mac only."),
+                                             (1, 0, "1 port open to the network.", nil), (1, 2, "1 port open to the network.", "2 more answer this Mac only.")] as [(Int, Int, String, String?)] {
+            machine.ports = (0..<open + local).map { ListeningPort(port: UInt16(4000 + $0), pid: 20, path: "/usr/bin/nc", isLocal: $0 >= open) }
+            pulse.beat()
+            model.area = .overview
+            model.area = .ports
+            await settle { model.ports == machine.ports }
+            #expect(model.headline == Headline(title: title, detail: detail))
+        }
         // The overview has nothing to search; typing there goes to the palette.
         model.area = .overview
         #expect(!model.isSearchable)
+        model.attention(false)
     }
 
-    @Test func thePaletteEndsAListenerByItsPort() async throws {
+    @Test func aListenerIsEndedAndSomebodyWhoComesBackIsReported() async throws {
+        let ways = Ways(), machine = FakeMachine(), model = model(machine, ways: ways)
+        machine.ports = Self.ports
+        model.area = .ports
+        model.attention(true)
+        await settle { model.ports != nil }
+        model.end(Self.ports[0])
+        await settle { model.ports?.count == 3 }
+        #expect(machine.endedPids == [10] && model.headline == Headline(title: "Port 3000 is free.", detail: "node was ended."))
+        // macOS starts it anew within a moment: then the port is not free, and that is said.
+        machine.ports = Self.ports.map { $0.port == 3000 ? ListeningPort(port: 3000, pid: 99, path: $0.path, isLocal: true) : $0 }
+        for _ in 0..<600 where !model.headline.isAlert { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.headline.title == "Port 3000 is taken again." && model.ports?.count == 4)
+        try #require(model.headline.offer).run()
+        #expect(ways.taken == ["processes name/opt/homebrew/bin/node"])
+
+        machine.refusesToEnd = true
+        model.end(Self.ports[2])
+        await settle { model.headline.title.hasPrefix("postgres") }
+        #expect(model.headline.title == "postgres holds on to port 5432." && model.headline.isAlert && model.ports?.count == 4)
+        model.openSettings(try #require(Self.ports[1].service))
+        #expect(machine.pages == ["com.apple.AirDrop-Handoff-Settings.extension"])
+        model.attention(false)
+    }
+
+    @Test func thePaletteKnowsWhoHoldsAPortWhileAnotherModuleIsOnScreen() async throws {
         #expect(TelemetryModel.port(in: "port 3000") == 3000 && TelemetryModel.port(in: ":8080") == 8080 && TelemetryModel.port(in: " Port 22 ") == 22)
         for query in ["3000", "port", "port 99999", "port x", ":", "report 3000", "port 30 00"] {
             #expect(TelemetryModel.port(in: query) == nil, "\(query)")
         }
-        let machine = FakeMachine()
-        machine.ports = [ListeningPort(port: 3000, pid: 10, path: "/opt/homebrew/bin/node", isLocal: true)]
-        let model = model(machine)
-        model.area = .ports
-        await settle { !model.ports.isEmpty }
-        let answer = try #require(model.commands(matching: ":3000").first)
-        #expect(answer.isAnswer && answer.title == "End node on port 3000")
-        answer.run()
-        await settle { model.ports.isEmpty }
-        #expect(machine.endedPids == [10])
-        // A port nobody listens on is nobody's to end.
-        #expect(!model.commands(matching: "port 4000").contains { $0.isAnswer })
+        let machine = FakeMachine(), model = model(machine)
+        machine.ports = Self.ports
+        func answers(_ query: String) -> [Command] { model.commands(matching: query).filter(\.isAnswer) }
+        // The ports are read when one is asked for, once, and forgotten with the palette.
+        model.seek("")
+        model.seek("por")
+        #expect(model.ports == nil && answers("port 4000").isEmpty, "nothing is said before it is known")
+        model.seek(":3")
+        await settle { model.ports != nil }
+        machine.ports = []
+        model.seek(":3000")
+        #expect(answers(":3000").map(\.title) == ["End node on port 3000"] && answers(":3000").map(\.detail) == ["in /srv/shop · pid 10"])
+        // A service of macOS has a switch, and what belongs to somebody else is only shown.
+        #expect(answers("port 5000").map(\.title) == ["AirPlay Receiver holds port 5000"] && answers("port 5432").map(\.title) == ["postgres holds port 5432"])
+        #expect(answers("port 4000").map(\.title) == ["Port 4000 is free"])
+        try #require(answers(":5000").first).run()
+        #expect(machine.pages.count == 1 && machine.endedPids.isEmpty)
+        let end = try #require(answers(":3000").first)
+        #expect(end.opensModule, "how it went is told where the ports are")
+        end.run()
+        await settle { machine.endedPids == [10] }
+        #expect(model.area == .ports)
+        await settle { model.ports?.isEmpty == true }
+        model.seek(nil)
+        #expect(model.ports == nil)
 
         try #require(model.commands(matching: "").first { $0.title == "Show heat in the menu bar" }).run()
         #expect(model.shown == [.heat] && model.commands(matching: "").contains { $0.title == "Take heat out of the menu bar" })
+    }
+
+    @Test func theMenuBarHasAPageThatSaysWhatItCosts() {
+        let model = model(FakeMachine())
+        model.visit("bar")
+        #expect(model.area == .bar && model.headline.title == "Keep an eye on it.")
+        model.setShown(.memory, true)
+        #expect(model.headline == Headline(title: "1 reading in the menu bar.", detail: "Read every 4 s while the panel is closed."))
+        model.setShown(.network, true)
+        #expect(model.headline.title == "2 readings in the menu bar.")
+        model.visit("nowhere")
+        #expect(model.area == .bar)
     }
 
     @Test func numbersAreWrittenTheWayTheyAreRead() {
         #expect(Format.percent(0.214) == "21 %" && Format.degrees(67.6) == "68°")
         #expect(Format.size(0) == "0 B" && Format.size(999) == "999 B" && Format.size(86_016) == "84 KB")
         #expect(Format.size(1_258_291) == "1.2 MB" && Format.size(19_756_849_561) == "18.4 GB" && Format.size(150 * 1_048_576) == "150 MB")
-        #expect(Format.rate(1_258_291) == "1.2 MB/s")
+        #expect(Format.rate(1_258_291) == "1.2 MB/s" && [0.04, 0.6, 3.44, 9.96, 12.4].map(Format.cores) == ["0.0", "0.6", "3.4", "10", "12"])
         #expect(Format.padded("7", to: 3) == "\u{2007}\u{2007}7" && Format.padded("1234", to: 3) == "1234")
         // Four characters at most for the menu bar, always with a unit.
         #expect([0, 500, 86_016, 1_023_000, 1_258_291, 13_000_000, 1_600_000_000].map(Format.brief) == ["0K", "0K", "84K", "999K", "1.2M", "12M", "1.5G"])

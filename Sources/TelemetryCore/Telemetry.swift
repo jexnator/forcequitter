@@ -20,6 +20,10 @@ public final class Telemetry: @unchecked Sendable {
         public static let everything: Wanted = [.heat, .rest]
     }
 
+    /// Seconds after which a look has nothing to do with the next one any more: a load or a rate
+    /// over a longer stretch would be the average of a time nobody asked about.
+    public static let memory: TimeInterval = 20
+
     private let queue = DispatchQueue(label: "ch.jexnator.forcequitter.telemetry", qos: .utility)
     private var processor = ProcessorMeter()
     private var network = NetworkMeter()

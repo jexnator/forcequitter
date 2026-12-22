@@ -11,6 +11,7 @@ import RadarCore
 import ScreenCaptureKit
 import SoundCore
 import StorageCore
+import Telemetry
 import Windows
 
 /// What works on this very Mac, and what does not: each check runs with a flag instead of the
@@ -38,6 +39,7 @@ enum Checks {
             "--check-sound": { _ in sound() },
             "--check-speed": { _ in speed() },
             "--check-storage": { _ in storage() },
+            "--check-telemetry": { _ in TelemetryCheck.report() },
             "--check-windows": { _ in WindowsCheck.report(moves: false) },
             "--check-windows-move": { _ in WindowsCheck.report(moves: true) },
             "--check-windows-desktops": { _ in WindowsCheck.desktops() },

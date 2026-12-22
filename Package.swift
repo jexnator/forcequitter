@@ -8,11 +8,11 @@ import PackageDescription
 // ModuleKit. The app target is the only place that knows them all, and the root helper links
 // only the cores that have something to do as root.
 let modules: [(name: String, core: [Target.Dependency], privileged: Bool)] = [
-    ("Processes", [], true),
+    ("Processes", ["Hardware"], true),
     ("Displays", ["Hardware"], false),
     ("Launcher", [], false),
     ("Tools", ["Hardware"], true),
-    ("Telemetry", ["Hardware"], false),
+    ("Telemetry", ["Hardware", "ProcessesCore"], false),
     ("Boost", ["ProcessesCore"], true),
     ("Fans", ["Hardware"], true),
     ("Battery", ["Hardware"], true),

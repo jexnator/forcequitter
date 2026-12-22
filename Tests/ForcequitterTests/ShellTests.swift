@@ -2,11 +2,12 @@ import AppKit
 import ForcequitterKit
 import Foundation
 import Launcher
-import Processes
+import Telemetry
 import Testing
 @testable import DesignKit
 @testable import Forcequitter
 @testable import ModuleKit
+@testable import Processes
 
 /// Drives the shell the way the panel does: with key events and the composer's text.
 @MainActor
@@ -460,11 +461,34 @@ struct ShellTests {
         func link(_ text: String) -> ShellModel.Link? { URL(string: text).flatMap(ShellModel.Link.init) }
         #expect(link("forcequitter://show") == .show(nil))
         #expect(link("forcequitter://show/displays") == .show("displays"))
+        // A place within a module, and no more than that: a link does not point at a program.
+        #expect(link("forcequitter://show/telemetry/ports") == .show("telemetry", at: "ports"))
+        #expect(link("forcequitter://show/processes/load/Applications/Mail.app") == .show("processes", at: "load"))
         #expect(link("forcequitter://modules") == .modules && link("forcequitter://palette") == .palette && link("forcequitter://hide") == .hide)
         // Nothing but places: there is no link that quits, blocks or switches anything.
         for text in ["forcequitter://quit", "forcequitter://run/shell.quit", "forcequitter://block/Safari", "forcequitter://", "https://show", "forcequitter:show"] {
             #expect(link(text) == nil, "\(text) must not be understood")
         }
+    }
+
+    @Test func aReadingLeadsIntoTheModuleWhereItsCauseIsFound() throws {
+        let shell = Preview.shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest])
+        shell.open("telemetry")
+        let processes = try #require(shell.registry.module("processes") as? ProcessesModel), before = processes.order
+        #expect(before == .name)
+        let program = try #require(processes.programs.first { !$0.isProtected })
+        let way = try #require(shell.host.way(to: "processes", "load" + program.id))
+        way()
+        #expect(shell.registry.active == "processes" && processes.order == .load && processes.cursor == program.id)
+        // What it does not know leaves everything as it is.
+        shell.open("processes", at: "nowhere")
+        #expect(processes.order == .load && processes.cursor == program.id)
+        // Links lead to pages of a module the same way.
+        shell.open("telemetry", at: "ports")
+        #expect(shell.registry.active == "telemetry" && shell.registry.current?.scope == "ports")
+        // A module that is switched off is no place to lead to.
+        shell.setEnabled("processes", false)
+        #expect(shell.host.way(to: "processes", "load") == nil && shell.host.way(to: "nobody") == nil)
     }
 
     @Test func theShellSpeaksUpAboutRootAccess() {

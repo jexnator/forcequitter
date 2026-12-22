@@ -78,18 +78,36 @@ public extension String {
 /// Finder icons by path. The cache empties itself under memory pressure.
 @MainActor
 public enum Icons {
-    private static let cache = NSCache<NSString, NSImage>()
+    private final class Entry {
+        let icon: NSImage?
 
-    public static func icon(for path: String) -> NSImage {
-        if let icon = cache.object(forKey: path as NSString) { return icon }
+        init(_ icon: NSImage?) {
+            self.icon = icon
+        }
+    }
+
+    private static let cache = NSCache<NSString, Entry>()
+
+    /// The icon of a file or bundle. Nil for a bare executable: all macOS has for one is a black
+    /// tile that tells nothing and cannot be seen on a dark panel, see `sign(for:)`.
+    static func icon(for path: String) -> NSImage? {
+        if let entry = cache.object(forKey: path as NSString) { return entry.icon }
         // A link (Safari in /Applications, a tool in /opt/homebrew/bin) would wear the alias arrow:
         // the icon is the one of what it points to.
-        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        // What is no longer there, or was never seen, is drawn as the program it most likely was
-        // rather than as a blank page.
-        let icon = FileManager.default.fileExists(atPath: target) ? NSWorkspace.shared.icon(forFile: target) : NSWorkspace.shared.icon(for: .unixExecutable)
-        cache.setObject(icon, forKey: path as NSString)
+        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        let icon: NSImage? = switch (try? target.resourceValues(forKeys: [.contentTypeKey]))?.contentType {
+        case UTType.unixExecutable: nil
+        // What is no longer there, or was never seen, is drawn as the program it most likely was.
+        case nil: target.pathExtension.isEmpty ? nil : NSWorkspace.shared.icon(for: .applicationBundle)
+        default: NSWorkspace.shared.icon(forFile: target.path)
+        }
+        cache.setObject(Entry(icon), forKey: path as NSString)
         return icon
+    }
+
+    /// The symbol that stands for a bare executable: a tool somebody runs, or the machinery behind.
+    static func sign(for path: String) -> String {
+        ["/usr/bin/", "/bin/", "/usr/local/", "/opt/", "/Users/"].contains(where: path.hasPrefix) ? "terminal" : "gearshape"
     }
 
     public static func clear() {
@@ -99,7 +117,7 @@ public enum Icons {
     #if DEBUG
     /// Lets previews supply icons for programs that do not exist on disk.
     public static func seed(_ icon: NSImage, for path: String) {
-        cache.setObject(icon, forKey: path as NSString)
+        cache.setObject(Entry(icon), forKey: path as NSString)
     }
     #endif
 }

@@ -2,6 +2,10 @@ import Darwin
 import Foundation
 import IOKit
 
+/// Where the kernel is asked about the Mac as a whole. Asked for once: every call hands out a
+/// right of its own that would have to be given back.
+private let machine = mach_host_self()
+
 /// Processor load, from the kernel's tick counters per core.
 struct ProcessorMeter {
     private var before: [[UInt32]] = []
@@ -14,7 +18,7 @@ struct ProcessorMeter {
     /// Load per core since the last call. The first call has nothing to compare with and reports zero.
     mutating func load() -> [Double] {
         var count: natural_t = 0, info: processor_info_array_t?, size: mach_msg_type_number_t = 0
-        guard host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &count, &info, &size) == KERN_SUCCESS, let info else { return [] }
+        guard host_processor_info(machine, PROCESSOR_CPU_LOAD_INFO, &count, &info, &size) == KERN_SUCCESS, let info else { return [] }
         defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(size) * vm_size_t(MemoryLayout<integer_t>.stride)) }
         let states = Int(CPU_STATE_MAX)
         let now = (0..<Int(count)).map { core in (0..<states).map { UInt32(bitPattern: info[core * states + $0]) } }
@@ -64,7 +68,7 @@ enum MemoryMeter {
     static func read() -> (used: UInt64, pressure: Pressure, swap: UInt64) {
         var statistics = vm_statistics64(), count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.stride / MemoryLayout<integer_t>.stride)
         let status = withUnsafeMutablePointer(to: &statistics) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count) }
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(machine, HOST_VM_INFO64, $0, &count) }
         }
         var used: UInt64 = 0
         if status == KERN_SUCCESS {
@@ -94,6 +98,32 @@ enum GraphicsMeter {
             busiest = max(busiest ?? 0, min(max(percent / 100, 0), 1))
         }
         return busiest
+    }
+
+    /// How long the graphics processor has worked for each program that has a connection to it,
+    /// in nanoseconds. None on a Mac whose driver does not keep count.
+    static func clients() -> [Counter: UInt64] {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS else { return [:] }
+        defer { IOObjectRelease(iterator) }
+        var clients: [Counter: UInt64] = [:]
+        while case let entry = IOIteratorNext(iterator), entry != 0 {
+            defer { IOObjectRelease(entry) }
+            var children: io_iterator_t = 0
+            guard IORegistryEntryGetChildIterator(entry, kIOServicePlane, &children) == KERN_SUCCESS else { continue }
+            defer { IOObjectRelease(children) }
+            while case let child = IOIteratorNext(children), child != 0 {
+                defer { IOObjectRelease(child) }
+                func property(_ key: String) -> Any? { IORegistryEntryCreateCFProperty(child, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() }
+                var id: UInt64 = 0
+                // "pid 415, WindowServer", and a list with one entry for each queue of work.
+                guard IORegistryEntryGetRegistryEntryID(child, &id) == KERN_SUCCESS,
+                      let pid = (property("IOUserClientCreator") as? String)?.split(separator: ",").first?.split(separator: " ").last.flatMap({ pid_t($0) }),
+                      let queues = property("AppUsage") as? [[String: Any]] else { continue }
+                clients[Counter(pid: pid, name: String(id))] = queues.reduce(0) { $0 + (($1["accumulatedGPUTime"] as? NSNumber)?.uint64Value ?? 0) }
+            }
+        }
+        return clients
     }
 }
 

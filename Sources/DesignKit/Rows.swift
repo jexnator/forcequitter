@@ -46,7 +46,7 @@ public struct ListRow<Icon: View, Trailing: View>: View {
     }
 }
 
-/// The Finder icon of a file or bundle.
+/// The Finder icon of a file or bundle, or a sign on a tile for a bare executable. In any size.
 public struct FileIcon: View {
     private let path: String
 
@@ -55,7 +55,18 @@ public struct FileIcon: View {
     }
 
     public var body: some View {
-        Image(nsImage: Icons.icon(for: path)).resizable().interpolation(.high)
+        if let icon = Icons.icon(for: path) {
+            Image(nsImage: icon).resizable().interpolation(.high)
+        } else {
+            GeometryReader { box in
+                let side = min(box.size.width, box.size.height)
+                Text(Image(systemName: Icons.sign(for: path)))
+                    .font(.system(size: side * 0.45, weight: .medium))
+                    .foregroundStyle(Theme.primary)
+                    .frame(width: side, height: side)
+                    .background(Theme.control, in: RoundedRectangle(cornerRadius: side * 0.3, style: .continuous))
+            }
+        }
     }
 }
 
@@ -285,9 +296,23 @@ public struct Card<Content: View>: View {
     public var body: some View {
         content
             .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Next to a taller card it grows with it, see `CardRow`.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
+    }
+}
+
+/// Cards side by side, all as tall as the tallest.
+public struct CardRow<Content: View>: View {
+    private let content: Content
+
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) { content }.fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -295,19 +320,31 @@ public struct Card<Content: View>: View {
 public struct Readout<Content: View>: View {
     private let title: String
     private let value: String
+    private let way: (@MainActor () -> Void)?
     private let content: Content
 
-    public init(title: String, value: String, @ViewBuilder content: () -> Content) {
+    /// - Parameter way: Leads to where more is known about it. The whole card is the button then.
+    public init(title: String, value: String, way: (@MainActor () -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.value = value
+        self.way = way
         self.content = content()
     }
 
     public var body: some View {
+        if let way {
+            Button(action: way) { card.contentShape(Rectangle()) }.buttonStyle(Pressable()).keyTarget(.rounded(16), activate: way)
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         Card {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.tertiary).lineLimit(1)
+                    if way != nil { Image(systemName: "chevron.right").font(.system(size: 7.5, weight: .bold)).foregroundStyle(Theme.tertiary) }
                     Spacer(minLength: 4)
                     Text(value).font(.system(size: 19, weight: .light).monospacedDigit()).foregroundStyle(Theme.primary).lineLimit(1).fixedSize()
                 }
@@ -353,16 +390,20 @@ public struct Meter: View {
 /// A line through values between 0 and 1, oldest on the left.
 public struct Sparkline: Shape {
     private let values: [Double]
+    private let room: Int
 
-    public init(_ values: [Double]) {
+    /// - Parameter room: How many values the whole width stands for. The latest one is always at
+    ///   the right edge, so that a line which has only begun does not pass for a long one.
+    public init(_ values: [Double], room: Int = 0) {
         self.values = values
+        self.room = max(room, values.count)
     }
 
     public func path(in rect: CGRect) -> Path {
         var path = Path()
         guard values.count > 1 else { return path }
         for (index, value) in values.enumerated() {
-            let point = CGPoint(x: rect.minX + rect.width * CGFloat(index) / CGFloat(values.count - 1),
+            let point = CGPoint(x: rect.maxX - rect.width * CGFloat(values.count - 1 - index) / CGFloat(room - 1),
                                 y: rect.maxY - rect.height * CGFloat(min(max(value, 0), 1)))
             if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }

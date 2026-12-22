@@ -15,14 +15,6 @@ enum Engine {
         }
     }
 
-    /// One look at the Mac.
-    struct Look: Sendable {
-        let programs: [Program]
-        /// What each process has used so far, as far as it may be read.
-        let usages: [pid_t: Usage]
-        let at: TimeInterval
-    }
-
     /// How far a look reaches into what belongs to other users.
     enum Reach: Sendable {
         /// Not at all, which takes a few milliseconds.
@@ -35,14 +27,11 @@ enum Engine {
 
     /// What runs, and what it has used so far.
     static func look(_ frontends: [pid_t: Frontend], excluding own: String?, reach: Reach) -> Look {
-        let table = ProcessTable.snapshot()
-        let now = ProcessInfo.processInfo.systemUptime, user = getuid()
-        var usages = Usage.read(table.lazy.map(\.pid))
-        if reach != .own {
+        Look.take(frontends, excluding: own) { user in
+            guard reach != .own else { return [:] }
             let told = reach == .all ? try? RootAccess.send(UsageCall(reader: user)).get() : nil
-            usages.merge(told ?? Usage.overheard(by: user)) { own, _ in own }
+            return told ?? Usage.overheard(by: user)
         }
-        return Look(programs: Program.group(table, frontends: frontends, excluding: own), usages: usages, at: now)
     }
 
     /// Ends a target with the user's privileges first. Only what belongs to another user goes to

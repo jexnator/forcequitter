@@ -27,12 +27,12 @@ import TestSupport
             "Tx00": FakeSensors.float(90), "TaLP": SensorValue(type: "ch8*", bytes: [1, 2]),
             "FNum": SensorValue(type: "ui8 ", bytes: [2]),
             "F0Ac": FakeSensors.float(0), "F0Mn": FakeSensors.float(1200), "F0Mx": FakeSensors.float(5779),
-            "F1Ac": FakeSensors.float(2400), "F1Mn": FakeSensors.float(1200), "F1Mx": FakeSensors.float(6241),
+            "F1Ac": FakeSensors.float(2400), "F1Mn": FakeSensors.float(1200), "F1Mx": FakeSensors.float(6241), "F1Md": SensorValue(type: "ui8 ", bytes: [1]),
         ])
         let thermometer = Thermometer(bus: bus)
         #expect(thermometer.hasSensors && thermometer.fanCount == 2)
         #expect(thermometer.temperatures() == Temperatures(processor: 68.25, graphics: 51.25, battery: 28.75, storage: 33.25))
-        #expect(thermometer.fans() == [Fan(speed: 0, minimum: 1200, maximum: 5779), Fan(speed: 2400, minimum: 1200, maximum: 6241)])
+        #expect(thermometer.fans() == [Fan(speed: 0, minimum: 1200, maximum: 5779), Fan(speed: 2400, minimum: 1200, maximum: 6241, isHeld: true)])
 
         // A core heats up: the next reading shows it, without looking for the sensors again.
         let before = bus.reads
@@ -194,9 +194,13 @@ import TestSupport
         defer { close(open.socket) }
         let listening = Ports.listening()
         let mine = try #require(listening.first { $0.port == local.port })
-        #expect(mine.pid == getpid() && mine.isLocal && !mine.name.isEmpty && mine.path.hasPrefix("/"))
+        #expect(mine.pid == getpid() && mine.isLocal && mine.isOwn && !mine.name.isEmpty && mine.path.hasPrefix("/"))
         // Bound to every address, it can be reached from the network, and the row says so.
         #expect(listening.first { $0.port == open.port }?.isLocal == false)
+        // The same socket by the way that is there if the tool should ever be gone or change.
+        #expect(Ports.sockets(of: getpid()).contains { $0.port == local.port && $0.isLocal } && Ports.sockets(of: getpid()).contains { $0.port == open.port && !$0.isLocal })
+        // One line per port and process, however many addresses it listens on.
+        #expect(Set(listening.map(\.id)).count == listening.count)
         // A socket that only connects, or one that is closed, is no listener.
         close(local.socket)
         #expect(!Ports.listening().contains { $0.port == local.port })
@@ -209,6 +213,7 @@ import TestSupport
         let server = Process()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
         server.arguments = ["-l", "127.0.0.1", "\(probe.port)"]
+        server.currentDirectoryURL = URL(fileURLWithPath: "/usr/share")
         server.standardInput = Pipe()
         server.standardOutput = FileHandle.nullDevice
         server.standardError = FileHandle.nullDevice
@@ -221,12 +226,15 @@ import TestSupport
             if holder == nil { usleep(20_000) }
         }
         let found = try #require(holder)
-        #expect(found.pid == server.processIdentifier && found.name == "nc")
-        #expect(Ports.end(found.pid))
+        #expect(found.pid == server.processIdentifier && found.name == "nc" && found.folder == "/usr/share")
+        // The number of a process that does not hold that port says that it is not the one that was meant.
+        #expect(!Ports.end(ListeningPort(port: probe.port &+ 1, pid: found.pid, path: found.path, isLocal: true)) && server.isRunning)
+        #expect(Ports.end(found))
         server.waitUntilExit()
         #expect(!Ports.listening().contains { $0.port == probe.port })
 
         // What is gone, what is not ours and what must never be ended is refused.
-        #expect(!Ports.end(found.pid) && !Ports.end(1) && !Ports.end(getpid()) && !Ports.end(0))
+        #expect(!Ports.end(found))
+        for pid in [0, 1, getpid()] { #expect(!Ports.end(ListeningPort(port: probe.port, pid: pid, path: "/sbin/launchd", isLocal: true))) }
     }
 }

@@ -37,6 +37,8 @@ struct ProgramList: View {
                 .onChange(of: model.cursor) { _, cursor in
                     if let cursor { proxy.scrollTo(cursor) }
                 }
+                // Somebody led here: the program it is about may be far down.
+                .onAppear { if let cursor = model.cursor { proxy.scrollTo(cursor) } }
             }
         }
     }

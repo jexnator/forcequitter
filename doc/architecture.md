@@ -42,7 +42,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | Module    | Core builds on          | Calls to the helper                         | Runs while the panel is closed                     |
 | --------- | ----------------------- | ------------------------------------------- | -------------------------------------------------- |
 | Processes | sysctl, libproc, kqueue | Terminate, restore and load launchd jobs, read usage | The block list watch, set off by process events    |
-| Telemetry | `Hardware`              | None                                        | A look every 4 s, only for readings in the menu bar |
+| Telemetry | `Hardware`, `ProcessesCore`, `nettop` | Read usage                    | A look every 4 s, only for readings in the menu bar |
 | Displays  | `Hardware`              | None                                        | The key routing, set off by key presses            |
 | Windows   | Accessibility, `Hardware` | None                                        | Nothing; a profile waits three minutes for windows to come       |
 | Sound     | Core Audio, Core Media I/O | None                                     | Nothing                                            |
@@ -72,6 +72,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | `commands(matching:)`   | Entries for the command palette. A command can be the answer to the query itself, as a sum or `bri 40` |
 | `example`               | Something the palette understands thanks to the module, shown while nothing is typed |
 | `seek(_:)`              | The palette's text changed. Modules whose answers take time start looking here |
+| `visit(_:)`             | Another module or a link leads here and names a place, such as `ports`     |
 | `view()`                | The content between header and composer                                    |
 
 ## Zero Idle Cost

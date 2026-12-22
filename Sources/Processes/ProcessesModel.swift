@@ -176,7 +176,7 @@ public final class ProcessesModel {
         let name = fixture?.userName ?? NSFullUserName().split(separator: " ").first.map(String.init)
         greeting = name.map { "Who has to go, \($0)?" } ?? "Who has to go?"
         rules = fixture?.rules ?? blocklist.load()
-        order = fixture?.order ?? UserDefaults.standard.string(forKey: "processOrder").flatMap(Order.init) ?? .name
+        order = fixture?.order ?? Self.usualOrder
         if let fixture {
             loads = fixture.loads
             hung = fixture.hung
@@ -227,7 +227,7 @@ public final class ProcessesModel {
         isOpen = isOnScreen
         if isOnScreen {
             guard isLive else { return }
-            isUnsorted = true
+            (order, isUnsorted) = (Self.usualOrder, true)
             (meter, strains, lapses) = (LoadMeter(), Streak(), Streak())
             // Synchronous on purpose (a few milliseconds): the first frame already shows the real list.
             let first = Engine.look(Self.frontends(), excluding: Self.ownRoot, reach: .own)
@@ -396,12 +396,23 @@ public final class ProcessesModel {
         programs.contains { $0.id == rule.id }
     }
 
-    func sort(by order: Order) {
+    /// How the user wants the list to be sorted.
+    private static var usualOrder: Order { UserDefaults.standard.string(forKey: "processOrder").flatMap(Order.init) ?? .name }
+
+    func sort(by order: Order, isKept: Bool = true) {
         guard order != self.order else { return }
         self.order = order
-        if isLive { UserDefaults.standard.set(order.rawValue, forKey: "processOrder") }
+        if isLive, isKept { UserDefaults.standard.set(order.rawValue, forKey: "processOrder") }
         isUnsorted = true
         programs = arranged(found)
+    }
+
+    /// "load/Applications/Xcode.app": the list sorted by that, for this once, and the program
+    /// under the highlight.
+    public func visit(_ place: String) {
+        let parts = place.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        if let order = parts.first.flatMap(Order.init) { sort(by: order, isKept: false) }
+        if parts.count == 2, let program = programs.first(where: { $0.id == "/" + parts[1] }) { focus(program) }
     }
 
     // MARK: Selection
@@ -729,7 +740,7 @@ public final class ProcessesModel {
     }
 
     /// Works out what the programs take of the Mac, and who has been at it for a while.
-    private func weigh(_ look: Engine.Look) {
+    private func weigh(_ look: Look) {
         let loads = meter.loads(of: look.programs, from: look.usages, at: look.at)
         if loads != self.loads { self.loads = loads }
         let busy = strains.note(strained)
@@ -769,7 +780,7 @@ public final class ProcessesModel {
         }
         func share(_ program: Program) -> Double {
             let load = loads[program.id]
-            return (order == .load ? load?.cores : load?.memory.map(Double.init)) ?? -1
+            return (order == .load ? load?.cores : load?.memory.map { Double($0) }) ?? -1
         }
         // Loads are not known before the second look.
         isUnsorted = order == .load && loads.values.allSatisfy { $0.cores == nil }
@@ -827,7 +838,7 @@ public final class ProcessesModel {
 
     /// Identifier of the bundle's main executable, read from the running app so no file has to be opened.
     private static func bundleID(of program: Program) -> String? {
-        program.processes.sorted { $0.path.count < $1.path.count }.lazy
+        program.own.sorted { $0.path.count < $1.path.count }.lazy
             .compactMap { NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier }.first
     }
 

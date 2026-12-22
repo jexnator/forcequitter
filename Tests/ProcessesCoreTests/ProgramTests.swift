@@ -44,6 +44,22 @@ import Testing
         #expect(programs.map(\.name) == ["Chat (localised)"])
     }
 
+    @Test func whatMacOSStartsForAnAppCountsAsPartOfIt() {
+        let web = "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc"
+        let programs = Program.group([
+            entry(10, "/Applications/Reader.app/Contents/MacOS/Reader"), entry(11, web + "/Contents/MacOS/com.apple.WebKit.WebContent"),
+            // Works for a daemon, and for an app that is gone: both stand for themselves.
+            entry(20, "/usr/libexec/newsd"), entry(21, web + "/Contents/MacOS/com.apple.WebKit.WebContent"), entry(31, web + "/Contents/MacOS/com.apple.WebKit.WebContent"),
+            // Not a helper of macOS: a tool that was started from a terminal is a program of its own.
+            entry(40, "/Applications/Shell.app/Contents/MacOS/Shell"), entry(41, "/opt/homebrew/bin/node"),
+        ], frontends: [10: Frontend(role: .accessory, name: "Reader"), 11: Frontend(role: .accessory, name: "Web Content")],
+            patron: { [11: 10, 21: 20, 31: 30, 41: 40][$0] })
+        #expect(programs.map(\.name) == ["com.apple.WebKit.WebContent", "newsd", "node", "Reader", "Shell"])
+        #expect(programs[3].processes.map(\.pid) == [10, 11] && programs[3].kind == .agent && programs[0].processes.map(\.pid) == [21, 31])
+        // Whoever is ended, blocked or recognised is still found by its own files alone.
+        #expect(!programs[3].target.contains(web + "/Contents/MacOS/com.apple.WebKit.WebContent") && programs[3].own.map(\.pid) == [10])
+    }
+
     @Test func criticalProgramsAreProtected() {
         let programs = Program.group([entry(1, "/sbin/launchd", uid: 0, parent: 0), entry(2, "/usr/libexec/logd", uid: 0)])
         #expect(programs.first { $0.name == "launchd" }?.isProtected == true)
