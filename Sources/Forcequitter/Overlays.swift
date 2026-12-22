@@ -38,7 +38,7 @@ struct ModulesSheet: View {
                 ListRow(title: "Quit Forcequitter", detail: version) {
                     SymbolIcon("xmark")
                 } trailing: {
-                    PillButton("Quit") { NSApp.terminate(nil) }
+                    PillButton("Quit") { NSApplication.quit() }
                 }
             }
             .padding(.horizontal, 8)

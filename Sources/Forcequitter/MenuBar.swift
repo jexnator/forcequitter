@@ -282,7 +282,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         let about = NSMenuItem(title: "Forcequitter \(version)", action: nil, keyEquivalent: "")
         about.isEnabled = false
         menu.addItem(about)
-        menu.addItem(ActionItem("Quit Forcequitter", key: "q") { NSApp.terminate(nil) })
+        menu.addItem(ActionItem("Quit Forcequitter", key: "q") { NSApplication.quit() })
         return menu
     }
 

@@ -31,6 +31,9 @@ public final class ModuleHost {
     /// as previews and tests use it.
     @ObservationIgnored private let isLive: Bool
 
+    @ObservationIgnored private var unfinished: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var nextWork = 0
+
     /// The host of the running app.
     public init() {
         isLive = true
@@ -105,6 +108,28 @@ public final class ModuleHost {
 
     public func announce(_ headline: Headline) {
         onAnnounce(headline)
+    }
+
+    /// Runs `work` to its end, also if the module is switched off or the app told to quit
+    /// meanwhile: quitting waits for it. For what must not be left half done, such as a movie
+    /// whose file is still open, or a setting of the Mac that has to be put back.
+    @discardableResult
+    public func finish(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let id = nextWork
+        nextWork += 1
+        let task = Task {
+            await work()
+            unfinished[id] = nil
+        }
+        unfinished[id] = task
+        return task
+    }
+
+    public var isFinished: Bool { unfinished.isEmpty }
+
+    /// Returns once nothing is left to finish, what was begun meanwhile included.
+    public func finished() async {
+        while let next = unfinished.values.first { await next.value }
     }
 
     /// Shows the list of all shortcuts, where each one can be given other keys.

@@ -262,7 +262,7 @@ final class ShellModel {
         }
         commands.append(Command(id: "shell.login", title: host.launchesAtLogin ? "Stop launching at login" : "Launch at login", detail: "Forcequitter",
                                 icon: .symbol("power")) { [weak self] in self?.toggleLaunchAtLogin() })
-        commands.append(Command(id: "shell.quit", title: "Quit Forcequitter", detail: "Forcequitter", icon: .symbol("xmark")) { NSApp.terminate(nil) })
+        commands.append(Command(id: "shell.quit", title: "Quit Forcequitter", detail: "Forcequitter", icon: .symbol("xmark")) { NSApplication.quit() })
         return commands
     }
 
@@ -376,7 +376,7 @@ final class ShellModel {
             case "k": togglePalette()
             case ",": toggleModules()
             case "/": if overlay == .shortcuts { closeShortcuts() } else { openShortcuts() }
-            case "q": NSApp.terminate(nil)
+            case "q": NSApplication.quit()
             case "a":
                 // In the palette ⌘A selects the typed text, as in any text field.
                 guard let module else { return false }

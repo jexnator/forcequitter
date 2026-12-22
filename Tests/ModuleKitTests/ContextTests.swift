@@ -108,6 +108,23 @@ import Testing
         #expect(seen == [1, 2] && context.isClear)
     }
 
+    @Test func whatMustBeFinishedOutlivesItsModuleAndQuittingWaitsForIt() async {
+        let context = context(), host = context.host
+        var steps: [String] = []
+        await host.finished()
+        #expect(host.isFinished, "with nothing to do there is nothing to wait for")
+        host.finish {
+            try? await Task.sleep(for: .milliseconds(30))
+            steps.append("file closed")
+            // One thing leads to another, and that counts as well.
+            host.finish { steps.append("setting put back") }
+        }
+        context.revoke()
+        #expect(!host.isFinished && steps.isEmpty)
+        await host.finished()
+        #expect(host.isFinished && steps == ["file closed", "setting put back"])
+    }
+
     @Test func aHoldCanBeGivenBackEarlyAndOnlyOnce() {
         let context = context()
         var released = 0

@@ -965,6 +965,19 @@ struct RecordingTests {
         #expect(bench.played.count == 1 && model.headline == Headline(title: "That recording is gone.", detail: "The file was moved or deleted.", isAlert: true))
     }
 
+    @Test func quittingWaitsUntilTheRecordingHasItsEnd() async {
+        let bench = Bench(), (model, context) = model(bench)
+        model.start()
+        model.toggleRecording()
+        await settle { model.isRecording }
+        // What the registry does when the app is told to quit.
+        model.stop()
+        context.revoke()
+        #expect(!model.isRecording && !context.host.isFinished)
+        await context.host.finished()
+        #expect(bench.deck.stops == 1 && context.host.isFinished)
+    }
+
     /// The hour of the test's moment where the tests run: file names carry local time.
     private static let hour: String = {
         let format = DateFormatter()

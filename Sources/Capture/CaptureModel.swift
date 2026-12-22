@@ -454,7 +454,7 @@ public final class CaptureModel {
         reelClock?.release()
         reelClock = nil
         hold?.release()
-        Task {
+        context.host.finish { [self] in
             var kept: [(url: URL, seconds: TimeInterval)] = []
             for (tape, url) in tapes {
                 if let seconds = await tape.stop() { kept.append((url, seconds)) }
