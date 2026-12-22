@@ -12,10 +12,14 @@ public final class Monitors: @unchecked Sendable {
         let control: Control
     }
 
-    private let queue = DispatchQueue(label: "ch.jexnator.forcequitter.displays", qos: .userInitiated)
+    /// One queue for whoever talks to displays: two questions at once garble each other on the wire.
+    private static let wire = DispatchQueue(label: "ch.jexnator.forcequitter.displays", qos: .userInitiated)
+
+    private let queue = Monitors.wire
     private let screens: @Sendable () -> [Screen]
     private let buses: @Sendable () -> [DisplayBuses.Found]
     private let probe: @Sendable (any DisplayBus) -> DDC?
+    private let backlight: Backlight
     /// Channels of the last survey. Only touched on the queue.
     private var channels: [CGDirectDisplayID: DDC] = [:]
     private let lock = NSLock()
@@ -25,18 +29,22 @@ public final class Monitors: @unchecked Sendable {
     ///   - screens: What is connected, as CoreGraphics sees it.
     ///   - buses: The control channels that can be reached on this Mac.
     ///   - probe: Finds out whether something on a channel speaks DDC/CI.
+    ///   - backlight: The way to the displays macOS looks after itself.
     public init(screens: @escaping @Sendable () -> [Screen] = Screen.connected,
                 buses: @escaping @Sendable () -> [DisplayBuses.Found] = DisplayBuses.connected,
-                probe: @escaping @Sendable (any DisplayBus) -> DDC? = { DDC(probing: $0) }) {
+                probe: @escaping @Sendable (any DisplayBus) -> DDC? = { DDC(probing: $0) },
+                backlight: Backlight = .system) {
         self.screens = screens
         self.buses = buses
         self.probe = probe
+        self.backlight = backlight
     }
 
-    /// Looks at what is connected and asks every display what it can do.
-    public func survey() async -> [Monitor] {
+    /// Looks at what is connected and asks every display where it stands.
+    /// - Parameter controls: The settings somebody wants to know. Each takes a display a moment.
+    public func survey(_ controls: [Control] = Control.allCases) async -> [Monitor] {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.look()) }
+            queue.async { continuation.resume(returning: self.look(controls)) }
         }
     }
 
@@ -60,19 +68,21 @@ public final class Monitors: @unchecked Sendable {
         }
     }
 
-    private func look() -> [Monitor] {
+    private func look(_ controls: [Control]) -> [Monitor] {
         let screens = self.screens()
         let found = buses()
         let pairs = Self.pair(screens, with: found)
         channels.removeAll()
         return screens.map { screen in
-            // What macOS controls itself is left to macOS, and never asked over its channel.
-            guard !screen.isNative else { return Monitor(screen: screen, reach: .native) }
+            // What macOS looks after itself is asked of macOS, and never over its channel.
+            guard !screen.isNative else {
+                return Monitor(screen: screen, reach: .native, readings: backlight.level(screen.id).map { [.brightness: .backlight($0)] } ?? [:])
+            }
             guard let index = pairs[screen.id], let channel = probe(found[index].bus) else {
                 return Monitor(screen: screen, reach: .shade)
             }
             channels[screen.id] = channel
-            let readings = Control.allCases.compactMap { control in channel.get(control).map { (control, $0) } }
+            let readings = controls.compactMap { control in channel.get(control).map { (control, $0) } }
             return Monitor(screen: screen, reach: .channel, readings: Dictionary(uniqueKeysWithValues: readings), name: found[index].name)
         }
     }

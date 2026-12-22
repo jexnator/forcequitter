@@ -30,17 +30,6 @@ struct ToolsSystemTests {
         #expect(!awake.isHeld && !assertions().contains("Forcequitter keeps this Mac awake"))
     }
 
-    @Test func theMicrophoneOfThisMacCanBeReadAndTheLockWouldHaveSomethingToHold() {
-        let microphones = SystemMicrophones()
-        let device = microphones.current
-        print("microphone: device \(device.map(String.init) ?? "none"), silent \(device.map(microphones.isSilent).map(String.init) ?? "-")")
-        // Listening for changes and letting go again leaves nothing behind.
-        var calls = 0
-        let end = microphones.watch { calls += 1 }
-        end()
-        #expect(calls == 0)
-    }
-
     @Test func whatThisMacOffersIsReported() {
         print("bluetooth switch: available \(Bluetooth.isAvailable), on \(Bluetooth.isOn.map(String.init) ?? "unknown")")
         print("removable volumes: \(Volume.removable().map(\.name))")

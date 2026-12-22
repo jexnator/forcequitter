@@ -18,21 +18,14 @@ public enum DisplaysModule {
 
 extension DisplaysModel: ForcequitterModule {
     public var headline: Headline {
-        if isLooking { return Headline(title: greeting, detail: "Asking your displays what they can do.") }
-        if keysNeedPermission {
-            return Headline(title: greeting, detail: "The Mac keys need the Accessibility permission.",
-                            offer: .init("Allow") { Permission.accessibility.request() })
+        func headline(_ detail: String, offer: Headline.Offer? = nil) -> Headline { Headline(title: greeting, detail: detail, offer: offer) }
+        if isLooking { return headline("Asking your displays what they can do.") }
+        if keysNeedPermission { return headline("The Mac keys need the Accessibility permission.", offer: .init("Allow") { Permission.accessibility.request() }) }
+        if !externals.isEmpty, !usesKeys {
+            return headline("The keys of your Mac can do this too.", offer: .init("Turn on") { [weak self] in self?.toggleKeys() })
         }
-        let channel = monitors.filter { $0.reach == .channel }, shaded = monitors.filter { $0.reach == .shade }
-        let detail = switch (channel.count, shaded.count) {
-        case (0, 0): "Extra dim goes below what macOS allows."
-        case (1, 0): "\(name(of: channel[0])) answers on its control channel."
-        case (_, 0): "\(channel.count) displays answer on their control channel."
-        case (0, 1): "\(name(of: shaded[0])) has no control channel. A shade dims it."
-        case (0, _): "\(shaded.count) displays have no control channel. A shade dims them."
-        default: "\(channel.count) of \(channel.count + shaded.count) external displays answer on their control channel."
-        }
-        return Headline(title: greeting, detail: detail)
+        // What the mark on the slider is about, which nobody would guess.
+        return headline("Left of the mark it gets darker than \(externals.isEmpty ? "macOS allows" : "a display can by itself").")
     }
 
     public var isSearchable: Bool { false }
@@ -41,61 +34,61 @@ extension DisplaysModel: ForcequitterModule {
     public var states: [ActiveState] {
         monitors.compactMap { monitor in
             guard let amount = shades[monitor.id] else { return nil }
-            return ActiveState(id: "displays.shade.\(monitor.id)", symbol: "moon.fill",
-                               title: "\(name(of: monitor)) dimmed \(Int((amount * 100).rounded())) %") { [weak self] in
+            return ActiveState(id: "displays.shade.\(monitor.id)", symbol: "moon.fill", title: "\(name(of: monitor)) dimmed \(Self.percent(amount))") { [weak self] in
                 self?.setShade(0, of: monitor)
             }
         }
     }
 
+    static func percent(_ share: Double) -> String { "\(Int((share * 100).rounded())) %" }
+
     public func view() -> AnyView {
         AnyView(DisplaysView(model: self))
     }
 
-    public var example: String? { monitors.contains { $0.reach == .channel } ? "brightness 40" : nil }
+    public var example: String? { monitors.contains { $0.readings[.brightness] != nil } ? "brightness 40" : nil }
 
     public func commands(matching query: String) -> [Command] {
         var commands: [Command] = []
         // "bri 40" or "brightness 40 %": a value to set, read straight out of what was typed.
-        if let percent = Self.brightness(in: query) {
-            for monitor in monitors where monitor.reach == .channel {
-                commands.append(Command(id: "displays.set.\(monitor.id)", title: "Set \(name(of: monitor)) to \(percent) %", detail: "Brightness",
-                                        icon: .symbol("sun.max"), isAnswer: true) { [weak self] in
-                    self?.set(.brightness, of: monitor, to: Double(percent) / 100)
-                })
+        if let percent = Command.percent(after: "brightness", in: query) {
+            let able = monitors.filter { $0.readings[.brightness] != nil }
+            func answer(_ id: String, _ what: String, _ displays: [Monitor]) -> Command {
+                Command(id: "displays.set.\(id)", title: "Set \(what) to \(percent) %", detail: "Brightness", icon: .symbol("sun.max"), isAnswer: true) { [weak self] in
+                    self?.set(displays, to: Double(percent) / 100)
+                }
             }
+            if able.count > 1 { commands.append(answer("all", "all displays", able)) }
+            commands += able.map { answer("\($0.id)", name(of: $0), [$0]) }
         }
-        for monitor in monitors where monitor.reach != .native {
-            commands.append(Command(id: "displays.up.\(monitor.id)", title: "Brighter: \(name(of: monitor))", icon: .symbol("sun.max")) { [weak self] in
-                self?.step(monitor, up: true)
-            })
-            commands.append(Command(id: "displays.down.\(monitor.id)", title: "Darker: \(name(of: monitor))", icon: .symbol("sun.min")) { [weak self] in
-                self?.step(monitor, up: false)
-            })
+        func steps(_ id: String, _ what: String, _ step: @escaping @MainActor (Bool) -> Void) {
+            commands.append(Command(id: "displays.up.\(id)", title: "Brighter: \(what)", icon: .symbol("sun.max")) { step(true) })
+            commands.append(Command(id: "displays.down.\(id)", title: "Darker: \(what)", icon: .symbol("sun.min")) { step(false) })
+        }
+        if monitors.count > 1 { steps("all", "all displays") { [weak self] up in self.map { $0.step($0.monitors, up: up) } } }
+        // While they move together, one is all.
+        if !movesTogether || monitors.count == 1 {
+            for monitor in monitors { steps("\(monitor.id)", name(of: monitor)) { [weak self] up in self?.nudge(monitor, up: up) } }
         }
         if !shades.isEmpty {
             commands.append(Command(id: "displays.undim", title: "Stop dimming", icon: .symbol("moon")) { [weak self] in self?.stopDimming() })
         }
+        guard !externals.isEmpty else { return commands }
         commands.append(Command(id: "displays.keys", title: usesKeys ? "Give the brightness keys back to macOS" : "Use the Mac keys for external displays",
                                 icon: .symbol("keyboard")) { [weak self] in self?.toggleKeys() })
-        if usesKeys {
-            commands.append(Command(id: "displays.together", title: movesTogether ? "Keys: one display at a time" : "Keys: all displays together",
+        if monitors.count > 1 {
+            commands.append(Command(id: "displays.together", title: movesTogether ? "Move displays one at a time" : "Move all displays together",
                                     icon: .symbol("rectangle.on.rectangle")) { [weak self] in self?.toggleTogether() })
+        }
+        if canFollowBacklight {
+            commands.append(Command(id: "displays.follow", title: followsBacklight ? "Stop following the built-in display" : "Follow the built-in display",
+                                    icon: .symbol("sun.haze")) { [weak self] in self?.toggleFollowing() })
         }
         return commands
     }
-
-    /// A brightness in percent, if the query asks for one: a number from 0 to 100 after a word
-    /// that "brightness" starts with. A bare number says too little about what it is meant for.
-    static func brightness(in query: String) -> Int? {
-        let words = query.lowercased().split(separator: " ").map(String.init)
-        guard words.count == 2 || (words.count == 3 && words[2] == "%"), words[0].count >= 2, "brightness".hasPrefix(words[0]),
-              let value = Int(words[1].hasSuffix("%") ? String(words[1].dropLast()) : words[1]), (0...100).contains(value) else { return nil }
-        return value
-    }
 }
 
-/// One card per display, with what can be set on it, and the switch for the Mac's keys.
+/// One card per display with one slider from dark to bright, and what else moves it.
 struct DisplaysView: View {
     let model: DisplaysModel
 
@@ -103,102 +96,95 @@ struct DisplaysView: View {
         ScrollView {
             VStack(spacing: 8) {
                 ForEach(model.monitors) { monitor in DisplayCard(model: model, monitor: monitor) }
-                ListRow(title: "Mac brightness and volume keys",
-                        detail: model.keysNeedPermission ? "Needs the Accessibility permission" : "Act on the display under the pointer",
-                        detailTint: model.keysNeedPermission ? Theme.accent : Theme.tertiary) {
-                    SymbolIcon("keyboard")
-                } trailing: {
-                    Toggle("Mac brightness and volume keys", isOn: Binding(get: { model.usesKeys }, set: { _ in model.toggleKeys() }))
-                        .toggleStyle(SwitchStyle())
+                if model.monitors.count > 1 {
+                    row("rectangle.on.rectangle", "Move all displays together", "Any slider and any key moves every display", model.movesTogether) { model.toggleTogether() }
                 }
-                if model.usesKeys {
-                    ListRow(title: "All displays together", detail: model.movesTogether ? "Brightness and volume keys move every display" : "A key moves the display under the pointer") {
-                        SymbolIcon("rectangle.on.rectangle")
-                    } trailing: {
-                        Toggle("All displays together", isOn: Binding(get: { model.movesTogether }, set: { _ in model.toggleTogether() }))
-                            .toggleStyle(SwitchStyle())
-                    }
+                if !model.externals.isEmpty {
+                    row("keyboard", "Brightness and volume keys",
+                        model.keysNeedPermission ? "Need the Accessibility permission" : model.movesTogether ? "Move every display" : "Move the display under the pointer",
+                        model.usesKeys, tint: model.keysNeedPermission ? Theme.accent : Theme.tertiary) { model.toggleKeys() }
+                }
+                if model.canFollowBacklight {
+                    row("sun.haze", "Follow the built-in display", "The others go along with the room light", model.followsBacklight) { model.toggleFollowing() }
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
         }
     }
+
+    private func row(_ symbol: String, _ title: String, _ detail: String, _ isOn: Bool, tint: Color = Theme.tertiary, toggle: @escaping () -> Void) -> some View {
+        ListRow(title: title, detail: detail, detailTint: tint) {
+            SymbolIcon(symbol)
+        } trailing: {
+            Toggle(title, isOn: Binding(get: { isOn }, set: { _ in toggle() })).toggleStyle(SwitchStyle())
+        }
+    }
 }
 
-private struct DisplayCard: View {
+struct DisplayCard: View {
     let model: DisplaysModel
     let monitor: Monitor
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+        let level = model.level(of: monitor), name = model.name(of: monitor)
+        let position = Binding(get: { level.position }, set: { model.move(monitor, to: $0) })
+        Card {
+            VStack(alignment: .leading, spacing: 9) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.name(of: monitor)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.primary).lineLimit(1)
-                    Text(detail).font(.system(size: 11.5)).foregroundStyle(Theme.tertiary).lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(name).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.primary).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(Self.text(level)).font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(Theme.primary).fixedSize()
+                    }
+                    if let remark { Text(remark).font(.system(size: 11.5)).foregroundStyle(Theme.tertiary).lineLimit(1) }
                 }
-                Spacer(minLength: 8)
-                Tag(tag).help(explanation)
-            }
-            if monitor.reach == .channel {
-                ForEach(Control.allCases.filter { monitor.readings[$0] != nil }, id: \.self) { control in
-                    let fraction = model.fraction(control, of: monitor)
-                    Fader(symbol: control.symbol, title: control.title, text: "\(Int((fraction * 100).rounded())) %",
-                          value: Binding(get: { fraction }, set: { model.set(control, of: monitor, to: $0) }))
+                HStack(spacing: 8) {
+                    sign("moon.fill", isOn: level.shade > 0)
+                    Track(value: position, zero: level.brightness == nil ? 0 : Level.depth, onEnd: model.commit)
+                    sign("sun.max.fill", isOn: false)
+                }
+                .keyTarget(.rounded(12), activate: {}, adjust: { model.nudge(monitor, up: $0 > 0) })
+                .accessibilityRepresentation {
+                    Slider(value: position) { Text("Brightness of \(name)") } onEditingChanged: { isEditing in if !isEditing { model.commit() } }
+                }
+                let others = [Control.contrast, .volume].filter { monitor.readings[$0] != nil }
+                if !others.isEmpty {
+                    HStack(spacing: 18) {
+                        ForEach(others, id: \.self) { control in
+                            let fraction = model.fraction(control, of: monitor)
+                            Fader(symbol: control == .contrast ? "circle.lefthalf.filled" : "speaker.wave.2", title: control == .contrast ? "Contrast" : "Volume",
+                                  text: DisplaysModel.percent(fraction), value: Binding(get: { fraction }, set: { model.set(control, of: monitor, to: $0) }))
+                        }
+                    }
                 }
             }
-            let shade = model.shade(of: monitor)
-            // A display with a brightness of its own only needs the shade once that has reached zero.
-            if monitor.reach != .channel || shade > 0 || monitor.readings[.brightness]?.current == 0 {
-                Fader(symbol: "moon", title: monitor.reach == .shade ? "Dim" : "Extra dim", text: shade == 0 ? "Off" : "\(Int((shade * 100).rounded())) %",
-                      value: Binding(get: { shade / Level.deepest }, set: { model.setShade($0 * Level.deepest, of: monitor, isFinal: false) }),
-                      onEnd: model.commit)
-            }
-        }
-        .padding(10)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
-    }
-
-    private var detail: String {
-        let size = "\(monitor.screen.width) × \(monitor.screen.height)"
-        switch monitor.reach {
-        case .native: return "macOS sets the brightness"
-        case .channel, .shade: return monitor.screen.isMain ? size + " · main display" : size
         }
     }
 
-    private var tag: String {
-        switch monitor.reach {
-        case .native: "native"
-        case .channel: "DDC"
-        case .shade: "shade"
-        }
+    /// The two ends of the slider, so that it needs no title.
+    private func sign(_ symbol: String, isOn: Bool) -> some View {
+        Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(isOn ? Theme.accent : Theme.tertiary).frame(width: 14)
     }
 
-    private var explanation: String {
-        switch monitor.reach {
-        case .native: "macOS controls this display with its own keys and sliders."
-        case .channel: "This display answers on its control channel (DDC/CI), so its own settings can be changed."
-        case .shade: "This display does not answer on a control channel. It is dimmed by a shade over the picture."
-        }
-    }
-}
-
-private extension Control {
-    var title: String {
-        switch self {
-        case .brightness: "Brightness"
-        case .contrast: "Contrast"
-        case .volume: "Volume"
-        }
+    /// "70 %", or how far the shade has gone once it has taken over.
+    private static func text(_ level: Level) -> String {
+        guard level.brightness != nil else { return DisplaysModel.percent(1 - level.shade) }
+        return level.shade > 0 ? "Dimmed \(DisplaysModel.percent(level.shade))" : DisplaysModel.percent(level.light)
     }
 
-    var symbol: String {
-        switch self {
-        case .brightness: "sun.max"
-        case .contrast: "circle.lefthalf.filled"
-        case .volume: "speaker.wave.2"
-        }
+    /// Only what somebody would ask: which of two alike this is, and why there is no more to set.
+    private var remark: String? {
+        let place = Self.whereabouts(monitor, among: model.monitors.filter { model.name(of: $0) == model.name(of: monitor) })
+        let parts = [place, monitor.reach == .shade ? "Takes no orders from a Mac, a shade dims it" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Where one of several displays of the same name stands.
+    static func whereabouts(_ monitor: Monitor, among twins: [Monitor]) -> String? {
+        let row = twins.sorted { $0.screen.x < $1.screen.x }
+        guard row.count > 1, let index = row.firstIndex(where: { $0.id == monitor.id }) else { return nil }
+        if index == 0 { return "On the left" }
+        return index == row.count - 1 ? "On the right" : "In the middle"
     }
 }

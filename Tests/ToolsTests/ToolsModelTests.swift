@@ -11,7 +11,6 @@ private final class Bench {
     var holds: [Bool] = []
     var releases = 0
     var refusesHold = false
-    var microphone: [Bool] = []
     var volumes = ["Backup", "T7"]
     var stuck: Set<String> = []
     var isDark = false
@@ -33,7 +32,6 @@ private final class Bench {
                 return true
             },
             release: { self.releases += 1 },
-            lockMicrophone: { self.microphone.append($0) },
             volumes: { self.volumes.map { Volume(url: URL(fileURLWithPath: "/Volumes/\($0)"), name: $0) } },
             eject: { volume in
                 guard !self.stuck.contains(volume.name) else { return false }
@@ -100,18 +98,12 @@ struct ToolsModelTests {
         #expect(!model.isAwake && model.headline.isAlert && model.headline.title == "macOS did not allow that.")
     }
 
-    @Test func theMicrophoneLockIsAStateLikeAnyOther() {
+    @Test func switchingTheModuleOffLetsTheMacSleepAgain() {
         let bench = Bench(), model = model(bench)
-        model.lockMicrophone(true)
-        model.lockMicrophone(true)
-        #expect(model.isMicLocked && bench.microphone == [true] && model.states.map(\.title) == ["Mic lock"])
-        model.states.first?.end()
-        #expect(!model.isMicLocked && bench.microphone == [true, false])
-        // Switching the module off ends what only lasts while Forcequitter looks after it.
         model.stayAwake(true)
-        model.lockMicrophone(true)
+        let releases = bench.releases
         model.stop()
-        #expect(!model.isAwake && !model.isMicLocked && bench.microphone.last == false)
+        #expect(!model.isAwake && model.states.isEmpty && bench.releases == releases + 1)
     }
 
     @Test func ejectingSaysWhatWentAndWhatIsStillInUse() async {
@@ -221,7 +213,7 @@ struct ToolsModelTests {
         // What the palette offers follows what is on.
         let titles = model.commands(matching: "").map(\.title)
         #expect(titles.contains("Let the Mac sleep again") && !titles.contains("Keep awake"))
-        #expect(titles.contains("Eject all volumes") && titles.contains("Switch to dark appearance") && titles.contains("Lock the microphone"))
+        #expect(titles.contains("Eject all volumes") && titles.contains("Switch to dark appearance"))
         bench.volumes = []
         #expect(!model.commands(matching: "").contains { $0.title == "Eject all volumes" })
         #expect(!model.isSearchable)

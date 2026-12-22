@@ -43,9 +43,9 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | --------- | ----------------------- | ------------------------------------------- | -------------------------------------------------- |
 | Processes | sysctl, libproc, kqueue | Terminate, restore and load launchd jobs, read usage | The block list watch, set off by process events    |
 | Telemetry | `Hardware`, `ProcessesCore`, `nettop` | Read usage                    | A look every 4 s, only for readings in the menu bar |
-| Displays  | `Hardware`              | None                                        | The key routing, set off by key presses            |
+| Displays  | `Hardware`              | None                                        | The key routing, set off by key presses; the other displays going along, set off by the built-in one |
 | Windows   | Accessibility, `Hardware` | None                                        | Nothing; a profile waits three minutes for windows to come       |
-| Sound     | Core Audio, Core Media I/O | None                                     | Nothing                                            |
+| Sound     | Core Audio, Core Media I/O, `DisplaysCore` | None                     | The microphones kept muted, set off by whatever unmutes one |
 | Battery   | `Hardware`              | Discharge to a level, stop, report          | A discharge, held by the helper                    |
 | Fans      | `Hardware`              | Hold a plan, release, report                | A fan plan, held by the helper                     |
 | Boost     | `ProcessesCore`         | High Power Mode                             | Slowing and freezing, set off by app switches      |
@@ -53,7 +53,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | Radar     | `TelemetryCore`         | Read the neighbour table, raise the fence   | The fence, renewed every 30 s while devices are shut out |
 | Lockdown  | `Hardware`, `ToolsCore` | Block all traffic, lift it, Wi-Fi, report   | A seal, in force until it is lifted                |
 | Storage   | fts, `ProcessesCore`    | None                                        | Nothing; a look runs to its end                    |
-| Tools     | `Hardware`              | Power switches for quiet sleep              | Keep awake, mic lock, clean mode                   |
+| Tools     | `Hardware`              | Power switches for quiet sleep              | Keep awake, clean mode                             |
 | Launcher  | Spotlight's index       | None                                        | Nothing                                            |
 
 ## The Module Contract
@@ -123,7 +123,8 @@ Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `
 | `palette.json`                                                           | How often each command was run, for ranking                                                                   |
 | `blocklist.json`                                                         | Blocked programs                                                                                              |
 | `ended.json`                                                             | What was force quit and is not back yet, with the jobs that were unloaded with it                             |
-| `displays.json`                                                          | Whether the Mac's keys are used, and shades per display                                                       |
+| `displays.json`                                                          | Whether the Mac's keys are used, whether displays move together or go along with the built-in one, shades per display |
+| `sound.json`                                                             | Whether the microphones are kept muted, and how loud each was before                                          |
 | `shortcuts.json`                                                         | Keys the user gave a shortcut, or took from it                                                                |
 | `telemetry.json`                                                         | The readings shown in the menu bar                                                                            |
 | `windows.json`                                                           | Window profiles, one picture per desk setup                                                                   |

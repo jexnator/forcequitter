@@ -13,7 +13,7 @@ public enum ToolsPreview {
 
     /// A world in which every switch works and nothing happens.
     static func world(volumes: [String] = []) -> ToolsModel.World {
-        ToolsModel.World(hold: { _ in true }, release: {}, lockMicrophone: { _ in },
+        ToolsModel.World(hold: { _ in true }, release: {},
                          volumes: { volumes.map { Volume(url: URL(fileURLWithPath: "/Volumes/\($0)"), name: $0) } },
                          eject: { _ in true }, isDark: { false }, setDark: { _ in true },
                          power: { [.charger: [.powernap: true, .womp: true]] }, setPower: { _, _ in true },
@@ -34,7 +34,6 @@ public enum ToolsPreview {
         scene("tools", volumes: ["Backup", "Field Drive"]),
         scene("tools-active", volumes: ["Backup"]) { model in
             model.stayAwake(true, minutes: 90)
-            model.lockMicrophone(true)
         },
     ]
 }

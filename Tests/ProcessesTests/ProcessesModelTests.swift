@@ -1,3 +1,4 @@
+import ForcequitterKit
 import Foundation
 import Testing
 import TestSupport
@@ -52,7 +53,7 @@ struct ProcessesModelTests {
         let listed = try #require(model.programs.first { $0.id == fixture.bundle })
         #expect(listed.kind == .process)
         #expect(listed.name == "Fixture")
-        #expect(model.programs.allSatisfy { $0.id != Location.root(of: ProcessTable.path(of: getpid()) ?? "") })
+        #expect(model.programs.allSatisfy { $0.id != Location.root(of: Executable.path(of: getpid()) ?? "") })
 
         // A tick only counts while its row is on screen.
         model.toggle(listed)

@@ -158,7 +158,7 @@ public final class ProcessesModel {
     /// Rules with a strike under way, and whether the program showed up again in the meantime.
     @ObservationIgnored private var strikes: [String: Bool] = [:]
 
-    private static let ownRoot = ProcessTable.path(of: getpid()).map(Location.root(of:))
+    private static let ownRoot = Executable.path(of: getpid()).map(Location.root(of:))
 
     private var host: ModuleHost { context.host }
     var hasRoot: Bool { host.root == .on }
@@ -726,7 +726,7 @@ public final class ProcessesModel {
 
     private func judge(bundleID: String, pid: pid_t) {
         guard let rule = rules.first(where: { $0.bundleID == bundleID }),
-              let path = ProcessTable.path(of: pid), !rule.target.contains(path) else { return }
+              let path = Executable.path(of: pid), !rule.target.contains(path) else { return }
         strike(Target(path: Location.root(of: path)), rule: rule.id)
     }
 

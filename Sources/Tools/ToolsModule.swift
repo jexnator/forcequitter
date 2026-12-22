@@ -3,12 +3,12 @@ import ModuleKit
 import SwiftUI
 import ToolsCore
 
-/// Small things macOS makes hard to reach: keep awake, microphone lock, clean mode, eject all,
-/// quiet sleep, appearance.
+/// Small things macOS makes hard to reach: keep awake, clean mode, eject all, quiet sleep,
+/// appearance.
 public enum ToolsModule {
     public static let manifest = ModuleManifest(
         id: "tools", title: "Tools", symbol: "wrench.and.screwdriver",
-        summary: "Keep awake, mic lock, eject, quiet sleep"
+        summary: "Keep awake, clean mode, eject, quiet sleep"
     ) { ToolsModel(context: $0) }
 }
 
@@ -25,9 +25,6 @@ extension ToolsModel: ForcequitterModule {
         if isAwake {
             let title = awakeUntil.map { "Awake until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Awake"
             states.append(ActiveState(id: "tools.awake", symbol: "cup.and.saucer.fill", title: title) { [weak self] in self?.stayAwake(false) })
-        }
-        if isMicLocked {
-            states.append(ActiveState(id: "tools.mic", symbol: "mic.slash.fill", title: "Mic lock") { [weak self] in self?.lockMicrophone(false) })
         }
         if isQuiet {
             states.append(ActiveState(id: "tools.quiet", symbol: "moon.zzz.fill", title: "Quiet sleep") { [weak self] in self?.setQuiet(false) })
@@ -60,10 +57,6 @@ extension ToolsModel: ForcequitterModule {
                 })
             }
         }
-        commands.append(Command(id: "tools.mic", title: isMicLocked ? "Unlock the microphone" : "Lock the microphone", icon: .symbol("mic.slash")) { [weak self] in
-            guard let self else { return }
-            lockMicrophone(!isMicLocked)
-        })
         commands.append(Command(id: "tools.clean", title: "Start clean mode", detail: "Locks keyboard and trackpad", icon: .symbol("keyboard")) { [weak self] in
             self?.startCleaning()
         })
@@ -121,9 +114,6 @@ struct ToolsView: View {
                 }
                 row("display", "Keep the display on too", "For presentations and long reads") {
                     toggle("Keep the display on too", model.keepsDisplay) { model.setKeepsDisplay($0) }
-                }
-                row("mic.slash", "Mic lock", "Stays muted, whatever unmutes it") {
-                    toggle("Mic lock", model.isMicLocked) { model.lockMicrophone($0) }
                 }
                 row("keyboard", "Clean mode", "Locks keys and trackpad for wiping") {
                     PillButton("Start", action: model.startCleaning)

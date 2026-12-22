@@ -24,7 +24,6 @@ public final class ToolsModel {
     struct World {
         var hold: @MainActor (_ display: Bool) -> Bool
         var release: @MainActor () -> Void
-        var lockMicrophone: @MainActor (Bool) -> Void
         var volumes: @MainActor () -> [Volume] = { Volume.removable() }
         var eject: @MainActor (Volume) async -> Bool = { volume in
             await withCheckedContinuation { continuation in
@@ -50,9 +49,8 @@ public final class ToolsModel {
 
         /// The world as it is.
         @MainActor static func real() -> World {
-            let awake = Awake(), microphone = MicLock(SystemMicrophones())
-            return World(hold: { awake.hold(display: $0) }, release: { awake.release() },
-                         lockMicrophone: { $0 ? microphone.engage() : microphone.release() })
+            let awake = Awake()
+            return World(hold: { awake.hold(display: $0) }, release: { awake.release() })
         }
     }
 
@@ -60,7 +58,6 @@ public final class ToolsModel {
     /// When keeping awake ends by itself; nil while it has no end.
     private(set) var awakeUntil: Date?
     private(set) var keepsDisplay = false
-    private(set) var isMicLocked = false
     private(set) var isCleaning = false
     private(set) var volumes: [Volume] = []
     private(set) var isEjecting = false
@@ -120,7 +117,6 @@ public final class ToolsModel {
     /// quiet sleep, is a setting of the Mac and stays until it is switched off.
     public func stop() {
         stayAwake(false)
-        lockMicrophone(false)
         cleaning?.end()
     }
 
@@ -152,14 +148,6 @@ public final class ToolsModel {
         guard isAwake else { return }
         let left = awakeUntil.map { max(Int($0.timeIntervalSince(world.now()) / 60), 1) }
         stayAwake(true, minutes: left)
-    }
-
-    // MARK: Microphone
-
-    func lockMicrophone(_ isOn: Bool) {
-        guard isOn != isMicLocked else { return }
-        world.lockMicrophone(isOn)
-        isMicLocked = isOn
     }
 
     // MARK: Clean mode

@@ -9,10 +9,13 @@ public enum Direction: String, CaseIterable, Sendable {
 public struct SoundDevice: Identifiable, Equatable, Sendable {
     /// What kind of thing it is, by the way it is attached.
     public enum Kind: String, Sendable {
-        case builtIn, usb, bluetooth, display, airPlay, virtual, other
+        case builtIn, usb, bluetooth, display, airPlay, phone, virtual, other
     }
 
+    /// The number Core Audio gives it until it is unplugged.
     public let id: UInt32
+    /// The name Core Audio knows it by for good, on whatever port and after every restart.
+    public let uid: String
     public var name: String
     public var kind: Kind
     /// Between 0 and 1. Nil if the device has no volume macOS can set, as displays do.
@@ -21,11 +24,12 @@ public struct SoundDevice: Identifiable, Equatable, Sendable {
     public var isMuted: Bool?
     /// The device sound goes to, or comes from, unless an app picks another.
     public var isDefault: Bool
-    /// Some app is playing through it or listening to it right now.
+    /// It runs right now, for whatever reason: one that plays and listens does so for either.
     public var isInUse: Bool
 
-    public init(id: UInt32, name: String, kind: Kind = .other, volume: Double? = nil, isMuted: Bool? = nil, isDefault: Bool = false, isInUse: Bool = false) {
+    public init(id: UInt32, uid: String? = nil, name: String, kind: Kind = .other, volume: Double? = nil, isMuted: Bool? = nil, isDefault: Bool = false, isInUse: Bool = false) {
         self.id = id
+        self.uid = uid ?? String(id)
         self.name = name
         self.kind = kind
         self.volume = volume
@@ -39,10 +43,17 @@ public struct SoundDevice: Identifiable, Equatable, Sendable {
         isMuted ?? (volume == 0)
     }
 
+    /// Whether macOS can silence it at all. It cannot with the microphone of an iPhone, and with
+    /// most displays.
+    public var canBeSilenced: Bool {
+        isMuted != nil || volume != nil
+    }
+
     public func symbol(_ direction: Direction) -> String {
         switch (kind, direction) {
         case (.display, _): "display"
         case (.airPlay, _): "airplayaudio"
+        case (.phone, _): "iphone"
         case (.virtual, _): "waveform"
         case (.bluetooth, .output): "headphones"
         case (.builtIn, .output): "laptopcomputer"
@@ -59,6 +70,7 @@ public struct SoundDevice: Identifiable, Equatable, Sendable {
         case .bluetooth: "Bluetooth"
         case .display: "Display"
         case .airPlay: "AirPlay"
+        case .phone: "iPhone or iPad"
         case .virtual: "Virtual"
         case .other: "External"
         }
@@ -78,16 +90,27 @@ public struct Camera: Identifiable, Equatable, Sendable {
     }
 }
 
-/// A program that takes sound in right now.
-public struct Listener: Equatable, Sendable {
+/// A program that plays or takes sound in right now.
+public struct Program: Equatable, Sendable {
     public let pid: Int32
-    /// The name macOS knows its app under; empty for a program that is no app.
-    public let bundle: String
+    /// The devices it plays through, by number. Nil if it does not play.
+    public let playing: [UInt32]?
+    /// The devices it listens through. Nil if it does not listen.
+    public let listening: [UInt32]?
 
-    public init(pid: Int32, bundle: String = "") {
+    public init(pid: Int32, playing: [UInt32]? = nil, listening: [UInt32]? = nil) {
         self.pid = pid
-        self.bundle = bundle
+        self.playing = playing
+        self.listening = listening
     }
+}
+
+/// What somebody wants to be told about.
+public enum Attention: Sendable {
+    /// Every device, camera and program.
+    case everything
+    /// Only microphones: that one comes, goes, or is set to something else.
+    case microphones
 }
 
 /// The sound devices and cameras of this Mac. A seam, so that everything above it can be tested
@@ -95,14 +118,15 @@ public struct Listener: Equatable, Sendable {
 public protocol SoundSystem: Sendable {
     func devices(_ direction: Direction) -> [SoundDevice]
     func cameras() -> [Camera]
-    /// The programs that take sound in right now, as Core Audio itself counts them. A device
-    /// only says that it runs, which for one that plays and listens says nothing about listening.
-    func listeners() -> [Listener]
+    /// The programs that play or take sound in right now, as Core Audio itself counts them. A
+    /// device only says that it runs, which for one that plays and listens says neither which
+    /// of the two it is nor for whom. Nil if this macOS keeps no such list.
+    func programs() -> [Program]?
     /// Makes a device the one sound goes to, or comes from.
     @discardableResult func choose(_ device: UInt32, for direction: Direction) -> Bool
     @discardableResult func setVolume(_ volume: Double, of device: UInt32, _ direction: Direction) -> Bool
     @discardableResult func setMuted(_ isMuted: Bool, of device: UInt32, _ direction: Direction) -> Bool
-    /// Calls back whenever anything about the devices or cameras changes: one is plugged in, the
-    /// volume is turned, an app starts to listen. Nothing is polled. Returns the way to stop.
-    func watch(_ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void
+    /// Calls back whenever something changes: a device is plugged in, the volume is turned, an app
+    /// starts to listen. Nothing is polled. Returns the way to stop.
+    func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void
 }

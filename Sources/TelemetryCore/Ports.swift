@@ -1,4 +1,5 @@
 import Darwin
+import ForcequitterKit
 import Foundation
 import ProcessesCore
 
@@ -76,7 +77,7 @@ public enum Ports {
         // Without the word of the tool there is still what the kernel tells about one's own processes.
         let sockets = heard.isEmpty ? ProcessTable.pids().flatMap(sockets) : heard
         return Dictionary(grouping: sockets) { [Int32($0.port), $0.pid] }.values.compactMap { same in
-            guard let path = ProcessTable.path(of: same[0].pid) else { return nil }
+            guard let path = Executable.path(of: same[0].pid) else { return nil }
             // A signal of zero asks whether one may, and does nothing.
             let isOwn = kill(same[0].pid, 0) == 0
             return ListeningPort(port: same[0].port, pid: same[0].pid, path: path, isLocal: same.allSatisfy(\.isLocal), isOwn: isOwn,

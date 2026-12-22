@@ -52,6 +52,16 @@ public struct Command: Identifiable {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 
+    /// A share in percent, if the query asks for one: a number from 0 to 100 after the beginning
+    /// of `word`, as in "bri 40" or "volume 40 %". A bare number says too little about what it is
+    /// meant for, and so does a single letter.
+    public static func percent(after word: String, in query: String) -> Int? {
+        let words = query.lowercased().split(separator: " ").map(String.init)
+        guard words.count == 2 || (words.count == 3 && words[2] == "%"), words[0].count >= 2, word.hasPrefix(words[0]),
+              let value = Int(words[1].hasSuffix("%") ? String(words[1].dropLast()) : words[1]), (0...100).contains(value) else { return nil }
+        return value
+    }
+
     /// The commands that answer a query, best first. Among equally good matches the ones used
     /// more often come first, and after that the order they came in.
     /// - Parameter uses: How often each command was run, by its identifier.

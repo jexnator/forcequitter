@@ -1,5 +1,6 @@
 import Darwin
 import Dispatch
+import ForcequitterKit
 
 /// Watches the process table and reports every process that belongs to a blocked target.
 ///
@@ -121,7 +122,7 @@ public final class Sentinel: @unchecked Sendable {
     }
 
     private func match(_ pid: pid_t) -> Target? {
-        guard let path = ProcessTable.path(of: pid) else { return nil }
+        guard let path = Executable.path(of: pid) else { return nil }
         return targets.first { $0.contains(path) }
     }
 }

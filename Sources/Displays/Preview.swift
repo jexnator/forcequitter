@@ -21,7 +21,7 @@ public enum DisplaysPreview {
     }
 
     private static let builtin = Monitor(screen: Screen(id: 1, identity: .init(vendor: 0x0610, model: 0xA050, serial: 0), isBuiltin: true,
-                                                        width: 3024, height: 1964, isNative: true), reach: .native)
+                                                        width: 3024, height: 1964, isNative: true), reach: .native, readings: [.brightness: .backlight(0.62)])
     private static func wide(brightness: Int = 70) -> Monitor {
         Monitor(screen: Screen(id: 2, identity: .init(vendor: 0x10AC, model: 0xA0E8, serial: 1), isMain: true, width: 3440, height: 1440),
                 reach: .channel,
@@ -32,9 +32,12 @@ public enum DisplaysPreview {
                                      reach: .shade)
     private static let names: [CGDirectDisplayID: String] = [1: "Built-in Liquid Retina XDR Display", 2: "Meridian 34 Ultrawide", 3: "Office LCD 19"]
 
+    /// A backlight that answers and never moves.
+    private static let still = Backlight(level: { _ in 0.62 }, set: { _, _ in false }, tells: true)
+
     public static let scenes: [Scene] = [
-        Scene("displays", .init(monitors: [wide(), builtin], names: names, usesKeys: true)),
-        Scene("displays-mixed", .init(monitors: [wide(brightness: 0), old, builtin], names: names, shades: [2: 0.45, 3: 0.3], usesKeys: true)),
+        Scene("displays", .init(monitors: [wide(), builtin], names: names, usesKeys: true, movesTogether: true, backlight: still)),
+        Scene("displays-mixed", .init(monitors: [wide(brightness: 0), old, builtin], names: names, shades: [2: 0.45, 3: 0.3], usesKeys: true, backlight: still)),
         Scene("displays-builtin", .init(monitors: [builtin], names: names)),
         Scene("displays-permission", .init(monitors: [wide(), builtin], names: names, usesKeys: true, keysAllowed: false)),
     ]

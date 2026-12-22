@@ -119,6 +119,15 @@ import Testing
         #expect(released == 1 && context.notes.isEmpty)
     }
 
+    @Test func aShareIsReadOutOfAQuery() {
+        #expect(Command.percent(after: "brightness", in: "bri 40") == 40 && Command.percent(after: "brightness", in: "Brightness 100%") == 100)
+        #expect(Command.percent(after: "volume", in: "vol 5 %") == 5 && Command.percent(after: "volume", in: "volume 0") == 0)
+        // A bare number, one out of range or after another word is not meant for this.
+        for query in ["40", "vol 140", "v 40", "bri 40", "vol", "vol forty", "vol 40 60", "vol -5", ""] {
+            #expect(Command.percent(after: "volume", in: query) == nil, "\(query)")
+        }
+    }
+
     @Test func commandsAreRankedByWhereTheQueryHits() {
         func command(_ title: String) -> Command {
             Command(id: title, title: title, icon: .symbol("circle")) {}

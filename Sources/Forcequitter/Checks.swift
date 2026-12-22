@@ -9,7 +9,7 @@ import ModuleKit
 import Processes
 import RadarCore
 import ScreenCaptureKit
-import SoundCore
+import Sound
 import StorageCore
 import Telemetry
 import Windows
@@ -36,7 +36,7 @@ enum Checks {
             "--check-radar": { _ in radar() },
             "--check-record": { _ in record() },
             "--check-restart": { ProcessesCheck.restart($0) },
-            "--check-sound": { _ in sound() },
+            "--check-sound": { _ in SoundCheck.report() },
             "--check-speed": { _ in speed() },
             "--check-storage": { _ in storage() },
             "--check-telemetry": { _ in TelemetryCheck.report() },
@@ -221,21 +221,6 @@ enum Checks {
         return lines.joined(separator: "\n")
     }
 
-    /// The sound devices and cameras of this Mac as the app reads them: `Forcequitter --check-sound`.
-    /// Reads only.
-    private static func sound() -> String {
-        let system = SystemSound()
-        func line(_ device: SoundDevice) -> String {
-            let level = device.volume.map { "at \(Int(($0 * 100).rounded())) %" } ?? "no volume of its own"
-            let mute = device.isMuted.map { $0 ? ", muted" : "" } ?? ", no mute"
-            return "\(device.isDefault ? "*" : " ") \(device.name) (\(device.kindTitle)): \(level)\(mute)\(device.isInUse ? ", in use" : "")"
-        }
-        let listeners = system.listeners().map { NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? ($0.bundle.isEmpty ? "process \($0.pid)" : $0.bundle) }
-        return (["Output:"] + system.devices(.output).map(line) + ["Input:"] + system.devices(.input).map(line)
-            + ["Taking sound in right now: " + (listeners.isEmpty ? "nobody" : listeners.joined(separator: ", "))]
-            + ["Cameras:"] + system.cameras().map { "  \($0.name)\($0.isInUse ? ", in use" : "")" }).joined(separator: "\n")
-    }
-
     /// The connected displays, how each one is reached and where its settings stand:
     /// `Forcequitter --check-displays`. Reads only.
     private static func displays() -> String {
@@ -247,11 +232,12 @@ enum Checks {
             done.signal()
         }
         done.wait()
-        return answer.monitors.map { monitor in
+        let tells = "macOS \(Backlight.system.tells ? "tells" : "does not tell") when it changes the built-in display."
+        return (answer.monitors.map { monitor in
             let readings = monitor.readings.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.key) \($0.value.current)/\($0.value.maximum)" }
             let place = monitor.screen.isNative ? "built in" : "external"
             return "\(monitor.name ?? "Display \(monitor.id)") (\(place)): \(monitor.reach)" + (readings.isEmpty ? "" : ", " + readings.joined(separator: ", "))
-        }.joined(separator: "\n")
+        } + [tells]).joined(separator: "\n")
     }
 
     /// What macOS lets this app do right now, one line per permission: `Forcequitter --check-access`.

@@ -224,8 +224,8 @@ enum Preview {
         let dock = shell([processes, standIn(planned[1]), standIn(planned[9])])
         let full = shell([processes] + planned.map { standIn($0) })
         full.open("displays")
-        let chips = shell([processes, standIn(planned[9], chips: ["Awake 42 min", "Mic lock"])])
-        let manyChips = shell([processes, standIn(planned[9], chips: ["Awake 42 min", "Mic lock", "Clean mode", "Boost", "Dimmed to 40 %"])])
+        let chips = shell([processes, standIn(planned[9], chips: ["Awake 42 min", "Microphone stays muted"])])
+        let manyChips = shell([processes, standIn(planned[9], chips: ["Awake 42 min", "Microphone stays muted", "Clean mode", "Boost", "Dimmed to 40 %"])])
         let sheet = shell([processes, standIn(planned[1], chips: ["Awake 42 min"]), standIn(planned[3], availability: .unavailable("This Mac has no fans.")),
                            standIn(planned[5], availability: .limited("Needs Screen Recording"))])
         sheet.setEnabled("fans", true)

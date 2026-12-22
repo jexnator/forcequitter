@@ -12,8 +12,8 @@ import TestSupport
     private let panel = DisplayIdentity(vendor: 0x0610, model: 0xA050, serial: 0)
 
     /// A desk as the module would find it: screens as CoreGraphics lists them, and the channels behind them.
-    private func monitors(_ screens: [Screen], _ found: [DisplayBuses.Found]) -> Monitors {
-        Monitors(screens: { screens }, buses: { found }, probe: { DDC(probing: $0, settle: 0) })
+    private func monitors(_ screens: [Screen], _ found: [DisplayBuses.Found], backlight: Backlight = .none) -> Monitors {
+        Monitors(screens: { screens }, buses: { found }, probe: { DDC(probing: $0, settle: 0) }, backlight: backlight)
     }
 
     @Test func everyDisplayGetsTheBestWayThatWorksForIt() async {
@@ -32,11 +32,11 @@ import TestSupport
             // A channel with nothing on it that speaks: an adapter, or a television.
             DisplayBuses.Found(bus: FakeDisplay([:]), identity: old),
         ]
-        let survey = await monitors(screens, found).survey()
+        let survey = await monitors(screens, found, backlight: Backlight(level: { $0 == 1 ? 0.4375 : nil }, set: { _, _ in true })).survey()
 
         #expect(survey.map(\.reach) == [.native, .channel, .channel, .shade])
-        // macOS keeps what it controls itself; nothing is read from it.
-        #expect(survey[0].readings.isEmpty)
+        // What macOS looks after is asked of macOS, on a scale every notch of the keys falls on.
+        #expect(survey[0].readings == [.brightness: Reading(current: 700, maximum: 1600)])
         #expect(survey[1].readings == [.brightness: Reading(current: 70, maximum: 100), .contrast: Reading(current: 75, maximum: 100),
                                        .volume: Reading(current: 12, maximum: 50)])
         #expect(survey[1].name == "MERIDIAN 34W")
@@ -47,7 +47,14 @@ import TestSupport
 
     @Test func aMacWithoutAnyChannelStillShadesEveryDisplay() async {
         let survey = await monitors([Screen(id: 1, identity: panel, isBuiltin: true, isNative: true), Screen(id: 2, identity: dell)], []).survey()
-        #expect(survey.map(\.reach) == [.native, .shade])
+        // A backlight macOS does not tell about is no zero, it is missing.
+        #expect(survey.map(\.reach) == [.native, .shade] && survey[0].readings.isEmpty)
+    }
+
+    @Test func onlyWhatSomebodyWantsToKnowIsAsked() async {
+        let speaking = FakeDisplay([.brightness: (70, 100), .contrast: (75, 100), .volume: (12, 50)])
+        let survey = await monitors([Screen(id: 2, identity: dell)], [.init(bus: speaking, identity: dell)]).survey([.volume])
+        #expect(survey.first?.readings == [.volume: Reading(current: 12, maximum: 50)])
     }
 
     @Test func channelsFindTheirDisplayByWhatItSaysAboutItself() {
@@ -93,47 +100,11 @@ import TestSupport
 }
 
 @Suite struct KeyTests {
-    @Test func oneKeyTravelsFromFullBrightnessIntoTheShadeAndBack() {
-        var level = Level(brightness: 100, maximum: 100, shade: 0)
-        var presses = 0
-        while level.brightness > 0 {
-            level = level.stepped(up: false)
-            presses += 1
-        }
-        // Sixteen presses take the display itself to zero, like the Mac's own keys.
-        #expect(presses == 17 && level.shade == 0)
-        // From there the shade takes over, and stops before the picture is gone.
-        for _ in 0..<40 { level = level.stepped(up: false) }
-        #expect(level.brightness == 0 && abs(level.shade - Level.deepest) < 0.001)
-
-        // The way back lifts the shade first and only then raises the brightness.
-        level = level.stepped(up: true)
-        #expect(level.brightness == 0 && level.shade < Level.deepest)
-        for _ in 0..<16 { level = level.stepped(up: true) }
-        #expect(level.shade == 0 && level.brightness == 6)
-        for _ in 0..<40 { level = level.stepped(up: true) }
-        #expect(level == Level(brightness: 100, maximum: 100, shade: 0))
-    }
-
-    @Test func stepsFitEveryRangeADisplayMayHave() {
-        // A display that counts to 255, one that counts to 10, and quarter steps.
-        #expect(Level(brightness: 128, maximum: 255, shade: 0).stepped(up: true).brightness == 144)
-        #expect(Level(brightness: 5, maximum: 10, shade: 0).stepped(up: true).brightness == 6)
-        #expect(Level(brightness: 5, maximum: 10, shade: 0).stepped(up: true, fine: true).brightness == 6)
-        #expect(Level(brightness: 50, maximum: 100, shade: 0).stepped(up: false, fine: true).brightness == 48)
-        // A display that can only be shaded has no brightness to step through.
-        #expect(Level(brightness: 0, maximum: 0, shade: 0).stepped(up: false).shade > 0.05)
-        #expect(Level(brightness: 0, maximum: 0, shade: 0).stepped(up: true) == Level(brightness: 0, maximum: 0, shade: 0))
-
-        #expect(KeyRouting.volume(from: 50, maximum: 100, up: true) == 56)
-        #expect(KeyRouting.volume(from: 2, maximum: 100, up: false) == 0)
-        #expect(KeyRouting.volume(from: 98, maximum: 100, up: true) == 100)
-        #expect(KeyRouting.volume(from: 5, maximum: 10, up: true, fine: true) == 6)
-    }
-
     @Test func keysGoToTheDisplayTheyAreMeantFor() {
         let identity = DisplayIdentity(vendor: 1, model: 1, serial: 1)
+        // Its backlight cannot be read here, so it is left to macOS.
         let native = Monitor(screen: Screen(id: 1, identity: identity, isNative: true), reach: .native)
+        let readable = Monitor(screen: Screen(id: 1, identity: identity, isNative: true), reach: .native, readings: [.brightness: .backlight(0.5)])
         let dell = Monitor(screen: Screen(id: 2, identity: identity), reach: .channel,
                            readings: [.brightness: Reading(current: 70, maximum: 100), .volume: Reading(current: 10, maximum: 100)], name: "MERIDIAN 34W")
         let mute = Monitor(screen: Screen(id: 3, identity: identity), reach: .channel, readings: [.brightness: Reading(current: 70, maximum: 100)])
@@ -155,17 +126,11 @@ import TestSupport
         // Lid closed: there is nothing left for macOS to move, so the key ends here.
         #expect(KeyRouting.brightness(under: 2, in: [dell, shaded], together: true) == .init(targets: [dell, shaded], passesOn: false))
         // Only the Mac's own panel: the key is none of our business.
-        #expect(KeyRouting.brightness(under: 1, in: [native], together: true) == nil)
-        #expect(KeyRouting.brightness(under: 1, in: [native], together: true, reachesNative: true) == nil)
+        #expect(KeyRouting.brightness(under: 1, in: [native], together: true) == nil && KeyRouting.brightness(under: 1, in: [readable], together: true) == nil)
         // With a way to the Mac's own panel every display takes its step here, and the key ends
         // here: which display macOS would move must not decide whether they move together.
-        #expect(KeyRouting.brightness(under: 2, in: all, together: true, reachesNative: true) == .init(targets: all, passesOn: false))
-        #expect(KeyRouting.brightness(under: 1, in: all, together: false, reachesNative: true) == nil)
-        // The backlight goes from notch to notch, also from a place between two.
-        #expect(KeyRouting.backlight(from: 0.4375, up: true) == 0.5 && KeyRouting.backlight(from: 0.4375, up: false) == 0.375)
-        #expect(KeyRouting.backlight(from: 0.45, up: true) == 0.5 && KeyRouting.backlight(from: 0.45, up: false) == 0.4375)
-        #expect(KeyRouting.backlight(from: 1, up: true) == 1 && KeyRouting.backlight(from: 0, up: false) == 0 && KeyRouting.backlight(from: 0.0625, up: false) == 0)
-        #expect(KeyRouting.backlight(from: 0.5, up: true, fine: true) == 0.515625 && KeyRouting.backlight(from: 7, up: false) == 0.9375)
+        #expect(KeyRouting.brightness(under: 2, in: [readable, dell, shaded], together: true) == .init(targets: [readable, dell, shaded], passesOn: false))
+        #expect(KeyRouting.brightness(under: 1, in: [readable, dell, shaded], together: false) == nil)
 
         // Volume keys only when the sound goes to a display macOS cannot turn down.
         #expect(KeyRouting.volumeTarget(for: nil, in: all) == nil)
@@ -192,7 +157,7 @@ import TestSupport
     @Test func aShadeIsRememberedPerDisplay() throws {
         var settings = DisplaySettings()
         let dell = DisplayIdentity(vendor: 0x10AC, model: 0xA0E8, serial: 7), other = DisplayIdentity(vendor: 0x10AC, model: 0xA0E8, serial: 8)
-        #expect(!settings.usesKeys && settings.movesTogether == nil && settings.shade(for: dell) == 0)
+        #expect(!settings.usesKeys && settings.movesTogether == nil && settings.followsBacklight == nil && settings.shade(for: dell) == 0)
         // Settings written before the switch existed still load.
         #expect(try JSONDecoder().decode(DisplaySettings.self, from: Data(#"{"usesKeys":true,"shades":{}}"#.utf8)).usesKeys)
         settings.setShade(0.4, for: dell)

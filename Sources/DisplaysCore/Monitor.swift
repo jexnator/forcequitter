@@ -22,17 +22,20 @@ public struct Screen: Equatable, Sendable {
     /// Size of the current mode in pixels.
     public let width: Int
     public let height: Int
+    /// How far right it stands, in the arrangement of System Settings.
+    public let x: Int
     /// macOS sets the backlight of this display itself.
     public let isNative: Bool
 
     public init(id: CGDirectDisplayID, identity: DisplayIdentity, isBuiltin: Bool = false, isMain: Bool = false,
-                width: Int = 0, height: Int = 0, isNative: Bool = false) {
+                width: Int = 0, height: Int = 0, x: Int = 0, isNative: Bool = false) {
         self.id = id
         self.identity = identity
         self.isBuiltin = isBuiltin
         self.isMain = isMain
         self.width = width
         self.height = height
+        self.x = x
         self.isNative = isNative
     }
 
@@ -42,7 +45,7 @@ public struct Screen: Equatable, Sendable {
         guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
         return ids.prefix(Int(count)).map { id in
             Screen(id: id, identity: DisplayIdentity(display: id), isBuiltin: CGDisplayIsBuiltin(id) != 0, isMain: id == CGMainDisplayID(),
-                   width: CGDisplayPixelsWide(id), height: CGDisplayPixelsHigh(id), isNative: NativeBrightness.isAvailable(for: id))
+                   width: CGDisplayPixelsWide(id), height: CGDisplayPixelsHigh(id), x: Int(CGDisplayBounds(id).minX), isNative: NativeBrightness.isAvailable(for: id))
         }
     }
 }
@@ -51,7 +54,8 @@ public struct Screen: Equatable, Sendable {
 public struct Monitor: Identifiable, Equatable, Sendable {
     public let screen: Screen
     public var reach: Reach
-    /// What the display reported for the settings it has. Empty unless it is reached over its channel.
+    /// What the display reported for the settings it has. For one that macOS looks after, that is
+    /// its backlight. Empty for a display that can only be shaded.
     public var readings: [Control: Reading]
     /// The name the display gives itself, if it could be read.
     public var name: String?

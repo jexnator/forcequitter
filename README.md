@@ -84,7 +84,8 @@ Forcequitter uses public interfaces and respects the limits macOS sets. Where a 
 | **The Login Session**            | `launchd`, `kernel_task`, `WindowServer` and `loginwindow` are shown with a lock and never ended.                                                              |
 | **Stop on Start, Not Before**    | A blocked program is ended right after it starts. Vetoing the start itself needs an entitlement that Apple grants to security vendors only.                    |
 | **Other Desktops**               | macOS lets the windows of an app go to another desktop only all together. A window profile brings an app back if all of its windows belong on one desktop, and otherwise places each window on the desktop it is on. |
-| **Cameras**                      | macOS has no switch for a camera. Sound shows when one is in use and leads to the list of apps that may use it.                                               |
+| **Cameras**                      | macOS has no switch for a camera and tells no app who uses one. Sound shows when one is on and leads to the list of apps that may use it.                     |
+| **Microphones Without a Mute**   | Some have neither a mute nor a level macOS can set, the one of an iPhone among them. Sound mutes all the others and names the one that stays open.             |
 | **The System's Charge Limit**    | Setting it needs an entitlement only Apple's own software has. Battery shows the limit macOS holds and can discharge to a level instead.                      |
 | **Other Devices**                | Radar can shut a device out of this Mac. It cannot take it off the network.                                                                                   |
 | **The Data of Other Apps**       | Without Full Disk Access macOS asks for the data of every single app. Storage waits for that one switch and looks at nothing before it is on.                 |
@@ -105,9 +106,9 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | ------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | **Processes** | Who hangs or keeps the Mac busy; force quit, stop the restart, start again with its services, block for good               | Root access for daemons (optional)            |
 | **Telemetry** | How the Mac is doing and which program is behind it; every open port, who holds it and how to free it; readings for the menu bar | Nothing                                |
-| **Displays**  | Brightness, contrast and volume of external displays, a dimmer for those without a channel, the Mac's keys for every display | Accessibility, for the keys                |
+| **Displays**  | Brightness, contrast and volume, one display at a time or all together, also with the light in the room; a dimmer for those without a channel; the Mac's keys for every display | Accessibility, for the keys |
 | **Windows**   | Profiles that open your apps and put the windows of every desktop back, per desk setup; halves and thirds by key or click   | Accessibility                                 |
-| **Sound**     | Which device plays and which listens, how loud, mute; says who has the microphone open and whether a camera is on         | Nothing                                       |
+| **Sound**     | Where sound goes and how loud, also on a display; who plays, who listens and through what; one mute for every microphone, for good if you like; whether a camera is on | Nothing |
 | **Battery**   | Charge, health, heat and power; uses the battery down to a level although plugged in                                      | Root access, for the discharge                |
 | **Fans**      | Cool, full or a speed of your own, with the heat as guard                                                                 | Root access                                   |
 | **Boost**     | The app in front gets the machine; the others are slowed or frozen while they wait                                        | Root access, for High Power Mode              |
@@ -115,7 +116,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for silent devices and the fence |
 | **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
 | **Storage**   | Where the disk space went, what can go without being missed, apps removed with their leftovers                            | Full Disk Access                              |
-| **Tools**     | Keep awake, mic lock, clean mode for wiping the keyboard, eject all, quiet sleep                                          | Accessibility for clean mode, root access for quiet sleep |
+| **Tools**     | Keep awake, clean mode for wiping the keyboard, eject all, quiet sleep                                                    | Accessibility for clean mode, root access for quiet sleep |
 | **Launcher**  | Apps, files and sums in the command palette, found by beginnings and initials too                                         | Nothing                                       |
 
 <div align="center">
@@ -312,8 +313,8 @@ A profile keeps which apps are open, where every window is, to the point, and on
 
 <div align="center">
   <img src="doc/img/windows-dark.png" alt="Window profiles, each with a small picture of its arrangement" width="285">
-  <img src="doc/img/sound-light.png" alt="Sound: the device in use and the others" width="285">
-  <img src="doc/img/tools-active-dark.png" alt="Tools with keep awake and mic lock on" width="285">
+  <img src="doc/img/sound-light.png" alt="Sound: where it goes, who plays, and the other devices" width="285">
+  <img src="doc/img/tools-active-dark.png" alt="Tools with keep awake on" width="285">
 </div>
 
 ### Captures and Recordings

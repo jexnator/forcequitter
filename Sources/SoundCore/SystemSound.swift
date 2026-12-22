@@ -17,9 +17,9 @@ public struct SystemSound: SoundSystem {
     public func devices(_ direction: Direction) -> [SoundDevice] {
         let scope = Self.scope(direction)
         let chosen: UInt32? = Self.value(of: Self.system, direction == .output ? kAudioHardwarePropertyDefaultOutputDevice : kAudioHardwarePropertyDefaultInputDevice)
-        return Self.all().compactMap { id -> SoundDevice? in
+        let devices = Self.all(kAudioHardwarePropertyDevices).compactMap { id -> SoundDevice? in
             // Only what has a stream in this direction is a device for it.
-            guard Self.size(of: id, kAudioDevicePropertyStreams, scope) > 0, let name = Self.name(of: id) else { return nil }
+            guard !Self.all(kAudioDevicePropertyStreams, of: id, scope).isEmpty, let name = Self.text(of: id, kAudioObjectPropertyName) else { return nil }
             let levels = Self.elements.compactMap { element -> Float32? in
                 Self.isSettable(id, kAudioDevicePropertyVolumeScalar, scope, element) ? Self.value(of: id, kAudioDevicePropertyVolumeScalar, scope, element) : nil
             }
@@ -28,9 +28,11 @@ public struct SystemSound: SoundSystem {
                 ? Double(levels[0]) : Double(levels.reduce(0, +)) / Double(levels.count)
             let mute: UInt32? = Self.isSettable(id, kAudioDevicePropertyMute, scope) ? Self.value(of: id, kAudioDevicePropertyMute, scope) : nil
             let running: UInt32? = Self.value(of: id, kAudioDevicePropertyDeviceIsRunningSomewhere)
-            return SoundDevice(id: id, name: name, kind: Self.kind(Self.value(of: id, kAudioDevicePropertyTransportType)), volume: volume.map { min(max($0, 0), 1) },
+            return SoundDevice(id: id, uid: Self.text(of: id, kAudioDevicePropertyDeviceUID), name: name, kind: Self.kind(Self.value(of: id, kAudioDevicePropertyTransportType)), volume: volume.map { min(max($0, 0), 1) },
                                isMuted: mute.map { $0 != 0 }, isDefault: id == chosen, isInUse: running == 1)
         }
+        // What only exists in software comes last: hardly anybody is looking for it.
+        return devices.filter { $0.kind != .virtual } + devices.filter { $0.kind == .virtual }
     }
 
     public func cameras() -> [Camera] {
@@ -54,15 +56,17 @@ public struct SystemSound: SoundSystem {
         }
     }
 
-    public func listeners() -> [Listener] {
-        var address = Self.address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(Self.system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
-        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(Self.system, &address, 0, nil, &size, &processes) == noErr else { return [] }
-        return processes.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).compactMap { process in
+    public func programs() -> [Program]? {
+        var list = Self.address(kAudioHardwarePropertyProcessObjectList)
+        guard AudioObjectHasProperty(Self.system, &list) else { return nil }
+        return Self.all(kAudioHardwarePropertyProcessObjectList).compactMap { process in
+            // Some forty programs are connected and hardly any does something: one question for most.
+            guard Self.value(of: process, kAudioProcessPropertyIsRunning) == UInt32(1) else { return nil }
+            let isPlaying: UInt32? = Self.value(of: process, kAudioProcessPropertyIsRunningOutput)
             let isListening: UInt32? = Self.value(of: process, kAudioProcessPropertyIsRunningInput)
-            guard isListening == 1, let pid: Int32 = Self.value(of: process, kAudioProcessPropertyPID) else { return nil }
-            return Listener(pid: pid, bundle: Self.text(of: process, kAudioProcessPropertyBundleID) ?? "")
+            guard isPlaying == 1 || isListening == 1, let pid: Int32 = Self.value(of: process, kAudioProcessPropertyPID) else { return nil }
+            return Program(pid: pid, playing: isPlaying == 1 ? Self.all(kAudioProcessPropertyDevices, of: process, kAudioObjectPropertyScopeOutput) : nil,
+                           listening: isListening == 1 ? Self.all(kAudioProcessPropertyDevices, of: process, kAudioObjectPropertyScopeInput) : nil)
         }
     }
 
@@ -96,8 +100,8 @@ public struct SystemSound: SoundSystem {
 
     // MARK: Watching
 
-    public func watch(_ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
-        let watcher = Watcher(onChange: onChange)
+    public func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
+        let watcher = Watcher(what, onChange: onChange)
         watcher.start()
         return { watcher.stop() }
     }
@@ -106,21 +110,25 @@ public struct SystemSound: SoundSystem {
     /// about it. All of it arrives on one queue, where the list of listeners is kept as well.
     private final class Watcher: @unchecked Sendable {
         private let queue = DispatchQueue(label: "ch.jexnator.forcequitter.sound")
+        private let what: Attention
         private let onChange: @Sendable () -> Void
         private var ends: [() -> Void] = []
         private var perDevice: [() -> Void] = []
 
-        init(onChange: @escaping @Sendable () -> Void) {
+        init(_ what: Attention, onChange: @escaping @Sendable () -> Void) {
+            self.what = what
             self.onChange = onChange
         }
 
         func start() {
             queue.async { [self] in
-                for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice,
-                                 kAudioHardwarePropertyProcessObjectList] {
+                let lists = what == .microphones ? [kAudioHardwarePropertyDevices]
+                    : [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyProcessObjectList]
+                for selector in lists {
                     // A device came or went: the listeners on the devices are set anew.
                     ends.append(listen(SystemSound.system, SystemSound.address(selector)) { [weak self] in self?.attach() })
                 }
+                guard what == .everything else { return attach() }
                 var cameras = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices), mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
                                                         mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
                 let block: CMIOObjectPropertyListenerBlock = { [weak self] _, _ in self?.attach() }
@@ -130,7 +138,7 @@ public struct SystemSound: SoundSystem {
                         CMIOObjectRemovePropertyListenerBlock(CMIOObjectID(kCMIOObjectSystemObject), &address, queue, block)
                     }
                 }
-                attach(isFirst: true)
+                attach()
             }
         }
 
@@ -142,18 +150,29 @@ public struct SystemSound: SoundSystem {
             }
         }
 
-        /// Listens to every device there is right now, and says that something changed.
-        private func attach(isFirst: Bool = false) {
+        /// Listens to every device and program there is right now, and says that something changed:
+        /// also the first time, for whatever happened until the listeners were in place.
+        private func attach() {
             perDevice.forEach { $0() }
             perDevice = []
-            for device in SystemSound.all() {
-                for scope in [kAudioDevicePropertyScopeOutput, kAudioDevicePropertyScopeInput] {
+            defer { onChange() }
+            for device in SystemSound.all(kAudioHardwarePropertyDevices) {
+                for scope in what == .microphones ? [kAudioDevicePropertyScopeInput] : [kAudioDevicePropertyScopeOutput, kAudioDevicePropertyScopeInput] {
                     for element in SystemSound.elements {
                         perDevice.append(listen(device, SystemSound.address(kAudioDevicePropertyVolumeScalar, scope, element)) { [onChange] in onChange() })
                     }
                     perDevice.append(listen(device, SystemSound.address(kAudioDevicePropertyMute, scope)) { [onChange] in onChange() })
                 }
-                perDevice.append(listen(device, SystemSound.address(kAudioDevicePropertyDeviceIsRunningSomewhere)) { [onChange] in onChange() })
+                if what == .everything {
+                    perDevice.append(listen(device, SystemSound.address(kAudioDevicePropertyDeviceIsRunningSomewhere)) { [onChange] in onChange() })
+                }
+            }
+            guard what == .everything else { return }
+            // A device that runs already says nothing when a second program joins in, the program
+            // does. Not by the names of the two properties that are read, so by any.
+            for program in SystemSound.all(kAudioHardwarePropertyProcessObjectList) {
+                let anything = SystemSound.address(kAudioObjectPropertySelectorWildcard, kAudioObjectPropertyScopeWildcard, kAudioObjectPropertyElementWildcard)
+                perDevice.append(listen(program, anything) { [onChange] in onChange() })
             }
             for camera in SystemSound().cameras() {
                 var address = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
@@ -165,14 +184,13 @@ public struct SystemSound: SoundSystem {
                     CMIOObjectRemovePropertyListenerBlock(camera.id, &address, queue, block)
                 }
             }
-            if !isFirst { onChange() }
         }
 
         /// Adds one listener and returns the way to take it off again. Nothing for a property
         /// the object does not have.
         private func listen(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ work: @escaping () -> Void) -> () -> Void {
             var address = address
-            guard AudioObjectHasProperty(object, &address) else { return {} }
+            guard address.mSelector == kAudioObjectPropertySelectorWildcard || AudioObjectHasProperty(object, &address) else { return {} }
             let block: AudioObjectPropertyListenerBlock = { _, _ in work() }
             guard AudioObjectAddPropertyListenerBlock(object, &address, queue, block) == noErr else { return {} }
             return { [queue] in
@@ -191,6 +209,7 @@ public struct SystemSound: SoundSystem {
         case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: .bluetooth
         case kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI: .display
         case kAudioDeviceTransportTypeAirPlay: .airPlay
+        case kAudioDeviceTransportTypeContinuityCaptureWired, kAudioDeviceTransportTypeContinuityCaptureWireless: .phone
         case kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeAggregate: .virtual
         default: .other
         }
@@ -205,17 +224,15 @@ public struct SystemSound: SoundSystem {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
     }
 
-    fileprivate static func all() -> [AudioObjectID] {
-        var address = address(kAudioHardwarePropertyDevices), size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
-        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &devices) == noErr else { return [] }
-        return Array(devices.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
-    }
-
-    private static func size(of object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> UInt32 {
-        var address = address(selector, scope), size: UInt32 = 0
-        return AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr ? size : 0
+    /// Every object of one kind: the devices of the Mac, the programs that have to do with sound,
+    /// the streams of a device, the devices of a program.
+    fileprivate static func all(_ kind: AudioObjectPropertySelector, of object: AudioObjectID = system,
+                                _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+        var address = address(kind, scope), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &objects) == noErr else { return [] }
+        return Array(objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
     private static func isSettable(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope,
@@ -232,10 +249,6 @@ public struct SystemSound: SoundSystem {
         guard AudioObjectHasProperty(object, &address) else { return nil }
         let status = withUnsafeMutableBytes(of: &value) { bytes in bytes.baseAddress.map { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) } ?? kAudioHardwareUnspecifiedError }
         return status == noErr ? value : nil
-    }
-
-    private static func name(of object: AudioObjectID) -> String? {
-        text(of: object, kAudioObjectPropertyName)
     }
 
     /// A property that is text. Core Audio hands over a string that is the caller's to release.

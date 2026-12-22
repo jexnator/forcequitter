@@ -1,4 +1,5 @@
 import Darwin
+import ForcequitterKit
 
 /// One running process, limited to what an unprivileged caller may learn about any process.
 public struct ProcessEntry: Hashable, Sendable {
@@ -34,7 +35,7 @@ public enum ProcessTable {
             guard sysctl(&name, 3, &table, &size, nil, 0) == 0 else { continue }
             return table.prefix(size / stride).compactMap { info in
                 let pid = info.kp_proc.p_pid
-                guard pid > 0, let path = path(of: pid) else { return nil }
+                guard pid > 0, let path = Executable.path(of: pid) else { return nil }
                 return ProcessEntry(pid: pid, parent: info.kp_eproc.e_ppid, uid: info.kp_eproc.e_ucred.cr_uid, path: path,
                                     isStopped: info.kp_proc.p_stat == CChar(SSTOP))
             }
@@ -51,13 +52,6 @@ public enum ProcessTable {
             }
             if pids.count < capacity { return pids }
             capacity *= 2
-        }
-    }
-
-    /// Executable path of a process, nil once it is gone (or for the kernel itself).
-    public static func path(of pid: pid_t) -> String? {
-        withUnsafeTemporaryAllocation(of: CChar.self, capacity: 4 * Int(MAXPATHLEN)) { buffer in
-            proc_pidpath(pid, buffer.baseAddress, UInt32(buffer.count)) > 0 ? String(cString: buffer.baseAddress!) : nil
         }
     }
 }

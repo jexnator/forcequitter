@@ -292,6 +292,43 @@ public struct KeyCap: View {
     }
 }
 
+/// The bare slider: a track, how much of it is filled, and a knob.
+public struct Track: View {
+    @Binding private var value: Double
+    private let zero: Double
+    private let onEnd: () -> Void
+
+    /// - Parameters:
+    ///   - value: Position between 0 and 1.
+    ///   - zero: Where the track is filled from. Marked, if it is not the left end.
+    ///   - onEnd: Called when the knob is let go.
+    public init(value: Binding<Double>, zero: Double = 0, onEnd: @escaping () -> Void = {}) {
+        _value = value
+        self.zero = zero
+        self.onEnd = onEnd
+    }
+
+    public var body: some View {
+        GeometryReader { box in
+            let travel = max(box.size.width - 16, 1), from = min(value, zero), to = max(value, zero)
+            ZStack(alignment: .leading) {
+                Capsule(style: .circular).fill(Theme.highlight).frame(height: 6)
+                Capsule(style: .circular).fill(Theme.signal)
+                    .frame(width: travel * (to - from) + (zero == 0 ? 8 : 0), height: 6)
+                    .offset(x: zero == 0 ? 0 : 8 + travel * from)
+                if zero > 0 { Capsule(style: .circular).fill(Theme.tertiary).frame(width: 2, height: 12).offset(x: 7 + travel * zero) }
+                Circle().fill(.white).frame(width: 16, height: 16).shadow(color: .black.opacity(0.25), radius: 2, y: 1).offset(x: travel * value)
+            }
+            .frame(height: 16)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value = min(max(($0.location.x - 8) / travel, 0), 1) }
+                .onEnded { _ in onEnd() })
+        }
+        .frame(height: 16)
+    }
+}
+
 /// A slider in the app's own look: what it sets and where it stands, above a track with a knob.
 public struct Fader: View {
     private let symbol: String
@@ -320,20 +357,7 @@ public struct Fader: View {
                 Spacer()
                 Text(text).font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(Theme.primary)
             }
-            GeometryReader { box in
-                let travel = max(box.size.width - 16, 1)
-                ZStack(alignment: .leading) {
-                    Capsule(style: .circular).fill(Theme.highlight).frame(height: 6)
-                    Capsule(style: .circular).fill(Theme.signal).frame(width: 8 + travel * value, height: 6)
-                    Circle().fill(.white).frame(width: 16, height: 16).shadow(color: .black.opacity(0.25), radius: 2, y: 1).offset(x: travel * value)
-                }
-                .frame(height: 16)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { value = min(max(($0.location.x - 8) / travel, 0), 1) }
-                    .onEnded { _ in onEnd() })
-            }
-            .frame(height: 16)
+            Track(value: $value, onEnd: onEnd)
         }
         // With the keys on it, left and right move it by a sixteenth, as the Mac's own keys do.
         .keyTarget(.rounded(12), activate: {}, adjust: { step in
