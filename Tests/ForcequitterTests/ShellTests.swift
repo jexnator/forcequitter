@@ -2,6 +2,7 @@ import AppKit
 import ForcequitterKit
 import Foundation
 import Launcher
+import SwiftUI
 import Telemetry
 import Testing
 @testable import DesignKit
@@ -146,7 +147,8 @@ struct ShellTests {
         #expect(press(shell, Code.tab, "\t", .control) && module.scope == "4")
         #expect(press(shell, Code.tab, "\t", .control) && module.scope == "0")
         #expect(press(shell, Code.tab, "\t", [.control, .shift]) && module.scope == "4")
-        #expect(!press(shell, Code.tab, "\t"))
+        // Without Control it goes to the next control, of which there is none here, and never out of the text field.
+        #expect(press(shell, Code.tab, "\t") && module.scope == "4" && !shell.keys.hasFocus)
         module.scope = "0"
 
         // Typing searches the module, and the arrow keys move its highlight.
@@ -351,11 +353,54 @@ struct ShellTests {
         // Going backwards first lands on the last control.
         keys.clear()
         #expect(keys.move(.up) && keys.current == ids[3])
+        // What stands above the page: the arrows lead there and do not start there. Tab starts
+        // with it, goes through everything in reading order, and round again both ways.
+        let aside = UUID()
+        keys.place(aside, frame: CGRect(x: 180, y: 40, width: 40, height: 16), isAside: true, activate: {}, adjust: nil)
+        keys.clear()
+        #expect(keys.move(.down) && keys.current == ids[0] && keys.move(.up) && keys.current == aside)
+        keys.clear()
+        for id in [aside, ids[0], ids[1], ids[2], ids[3], aside] {
+            #expect(keys.step(by: 1) && keys.current == id)
+        }
+        #expect(keys.step(by: -1) && keys.current == ids[3])
+        keys.clear()
+        #expect(keys.step(by: -1) && keys.current == ids[3])
         // A control that goes away takes the keys with it, and an empty page has nowhere to go.
         keys.remove(ids[3])
         #expect(!keys.hasFocus)
-        ids.forEach(keys.remove)
-        #expect(!keys.move(.down) && !keys.move(.left))
+        (ids + [aside]).forEach(keys.remove)
+        #expect(!keys.move(.down) && !keys.move(.left) && !keys.step(by: 1))
+    }
+
+    /// Has something to offer, something active and one button, and writes down what was pressed.
+    private final class Busy: ForcequitterModule {
+        var pressed: [String] = []
+
+        func start() {}
+        var headline: Headline { Headline(title: "Done.", detail: "It can be taken back.", offer: .init("Undo") { [weak self] in self?.pressed.append("offer") }) }
+        var states: [ActiveState] { [ActiveState(id: "on", symbol: "circle", title: "Running") { [weak self] in self?.pressed.append("chip") }] }
+        func view() -> AnyView { AnyView(PillButton("Go") { [weak self] in self?.pressed.append("button") }) }
+    }
+
+    @Test func tabReachesWhatAMessageOffersAndWhatIsActive() throws {
+        let host = ModuleHost(root: .off), pulse = Pulse()
+        let manifest = ModuleManifest(id: "busy", title: "Busy", symbol: "circle", summary: "") { _ in Busy() }
+        let registry = Registry(manifests: [manifest], defaults: ["busy"], host: host, pulse: pulse, directory: directory)
+        let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
+        shell.panelDidOpen()
+        let module = try #require(registry.module("busy") as? Busy)
+        _ = Preview.render(PanelView(shell: shell), size: Theme.panelSize, appearance: .darkAqua) {
+            for _ in 0..<4 { #expect(press(shell, Code.tab, "\t") && press(shell, Code.return)) }
+            #expect(module.pressed == ["offer", "chip", "button", "offer"])
+            // Down starts on the page itself, and up leads from there to what stands above it.
+            shell.keys.clear()
+            #expect(press(shell, Code.down) && press(shell, 49, " ") && press(shell, Code.up) && press(shell, 49, " "))
+            #expect(module.pressed.suffix(2) == ["button", "chip"])
+        }
+        // In the palette Tab completes, and never leaves the text field.
+        shell.togglePalette()
+        #expect(press(shell, Code.tab, "\t") && !shell.keys.hasFocus)
     }
 
     @Test func theShellHandsTheKeysToTheControlsUnlessTheModuleOrTheTextWantsThem() throws {

@@ -425,7 +425,7 @@ public final class ProcessesModel {
     /// under the highlight.
     public func visit(_ place: String) {
         let parts = place.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        if let order = parts.first.flatMap(Order.init) { sort(by: order, isKept: false) }
+        if let order = parts.first.flatMap(Order.init) { sort(by: order, isKept: false) } else { turn(to: place) }
         if parts.count == 2, let program = programs.first(where: { $0.id == "/" + parts[1] }) { focus(program) }
     }
 

@@ -29,7 +29,7 @@ flowchart TD
 | `ForcequitterKit`    | Identity, wire format, JSON store                            | Foundation, Security, XPC          |
 | `Hardware`           | Hardware and other desktops over undocumented interfaces, each behind a protocol        | IOKit, CoreGraphics |
 | `<Name>Core`         | Logic of one module, and what the helper does for it         | ForcequitterKit, system frameworks without interface code |
-| `DesignKit`          | Tokens, the mark, shared controls and rows                   | SwiftUI, AppKit                    |
+| `DesignKit`          | Tokens, the mark, shared controls and rows; the walk of the keys from control to control; Reduce Motion, answered once for the whole panel | SwiftUI, AppKit |
 | `ModuleKit`          | Module contract, registry, context, pulse, helper client     | ForcequitterKit, Hardware, SwiftUI |
 | `<Name>`             | Views of one module and its conformance to the contract      | Its core, ModuleKit, DesignKit, other cores |
 | `Forcequitter`       | The shell. The only target that knows every module           | Everything                         |
@@ -72,7 +72,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | `commands(matching:)`   | Entries for the command palette. A command can be the answer to the query itself, as a sum or `bri 40` |
 | `example`               | Something the palette understands thanks to the module, shown while nothing is typed |
 | `seek(_:)`              | The palette's text changed. Modules whose answers take time start looking here |
-| `visit(_:)`             | Another module or a link leads here and names a place, such as `ports`     |
+| `visit(_:)`             | Another module or a link leads here and names a place. The pages are found by what their tabs say, as in `forcequitter://show/telemetry/ports`; a module may know more places than that |
 | `view()`                | The content between header and composer                                    |
 
 ## Zero Idle Cost

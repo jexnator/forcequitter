@@ -31,7 +31,6 @@ struct CleanView: View {
 /// free. The same colours stand beside it with their numbers, above the button for what comes next.
 private struct DiskCard: View {
     let model: StorageModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private typealias Part = (title: String, bytes: Int64, tint: Color)
 
@@ -61,7 +60,7 @@ private struct DiskCard: View {
             .frame(height: Self.side)
             .padding(4)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: arcs.map(\.bytes))
+        .animation(.easeOut(duration: 0.35), value: arcs.map(\.bytes))
     }
 
     /// Always the same three arcs, so that each one grows and shrinks in its place.

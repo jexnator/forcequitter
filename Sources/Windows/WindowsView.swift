@@ -5,8 +5,6 @@ import WindowsCore
 struct WindowsView: View {
     let model: WindowsModel
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -24,7 +22,7 @@ struct WindowsView: View {
             // What a row unfolds is taller than the row: it comes up to where there is room for it.
             .onChange(of: model.picked) { _, picked in
                 guard let picked else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo(picked, anchor: .top) }
+                withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(picked, anchor: .top) }
             }
             .onAppear { if let picked = model.picked { proxy.scrollTo(picked, anchor: .top) } }
         }
@@ -279,8 +277,6 @@ struct DeskMap: View {
     /// Takes a window off the picture.
     var onRemove: ((Int) -> Void)?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         let bounds = desks.reduce(CGRect.null) { $0.union($1) }
         GeometryReader { proxy in
@@ -315,7 +311,7 @@ struct DeskMap: View {
                         .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: ghost)
+            .animation(.easeOut(duration: 0.14), value: ghost)
         }
         .aspectRatio(bounds.isNull || bounds.height <= 0 ? 2 : bounds.width / bounds.height, contentMode: .fit)
     }

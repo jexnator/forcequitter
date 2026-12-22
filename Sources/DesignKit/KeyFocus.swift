@@ -1,8 +1,8 @@
 import Observation
 import SwiftUI
 
-/// Lets the arrow keys walk through the controls that are on screen, and Return press the one
-/// they are on.
+/// Lets the arrow keys and Tab walk through the controls that are on screen, and Return press the
+/// one they are on.
 ///
 /// Every button, switch and slider of the shared kit puts itself on the list with the place it
 /// has in the window, so a module gets this without a line of its own. Where the keys go next is
@@ -21,6 +21,14 @@ public final class KeyFocus {
         var activate: @MainActor () -> Void
         /// Moves a control that has more than on and off by one step, down (-1) or up (1).
         var adjust: (@MainActor (Int) -> Void)?
+        /// Stands above the page, like what a message offers: the arrows lead there, but they do
+        /// not start there.
+        var isAside = false
+
+        /// In the order a page is read: row by row, each from the left.
+        static func isBefore(_ lhs: Self, _ rhs: Self) -> Bool {
+            (lhs.frame.midY, lhs.frame.minX) < (rhs.frame.midY, rhs.frame.minX)
+        }
     }
 
     /// The control the keys are on. Nil while they are on none.
@@ -38,8 +46,8 @@ public final class KeyFocus {
         current.flatMap { targets[$0]?.adjust } != nil
     }
 
-    func place(_ id: UUID, frame: CGRect, activate: @escaping @MainActor () -> Void, adjust: (@MainActor (Int) -> Void)?) {
-        targets[id] = Target(frame: frame, activate: activate, adjust: adjust)
+    func place(_ id: UUID, frame: CGRect, isAside: Bool = false, activate: @escaping @MainActor () -> Void, adjust: (@MainActor (Int) -> Void)?) {
+        targets[id] = Target(frame: frame, activate: activate, adjust: adjust, isAside: isAside)
     }
 
     func remove(_ id: UUID) {
@@ -55,12 +63,12 @@ public final class KeyFocus {
     /// Moves the keys to the next control in a direction. False if there is none to go to.
     @discardableResult
     public func move(_ direction: Direction) -> Bool {
-        // In the order a page is read: row by row, each from the left.
-        let ordered = targets.sorted { ($0.value.frame.midY, $0.value.frame.minX) < ($1.value.frame.midY, $1.value.frame.minX) }
+        let ordered = targets.sorted { Target.isBefore($0.value, $1.value) }
         guard !ordered.isEmpty else { return false }
         guard let current, let from = targets[current]?.frame else {
-            // The first key lands on the first control, or on the last when it goes backwards.
-            return go(to: direction == .up || direction == .left ? ordered[ordered.count - 1].key : ordered[0].key)
+            // The first key lands on the first control of the page, or on the last when it goes backwards.
+            let first = ordered.first { !$0.value.isAside } ?? ordered[0]
+            return go(to: direction == .up || direction == .left ? ordered[ordered.count - 1].key : first.key)
         }
         let others = ordered.filter { $0.key != current }
         let next: UUID?
@@ -85,6 +93,15 @@ public final class KeyFocus {
         }
         guard let next else { return false }
         return go(to: next)
+    }
+
+    /// Moves the keys on by one control in reading order, from the very first and round again.
+    @discardableResult
+    public func step(by step: Int) -> Bool {
+        let ordered = targets.sorted { Target.isBefore($0.value, $1.value) }.map(\.key)
+        guard !ordered.isEmpty else { return false }
+        let from = current.flatMap(ordered.firstIndex) ?? (step > 0 ? -1 : 0)
+        return go(to: ordered[(from + step + ordered.count) % ordered.count])
     }
 
     private func go(to id: UUID) -> Bool {
@@ -119,15 +136,17 @@ public enum KeyRing: Sendable {
 public extension View {
     /// Puts a control on the list the arrow keys walk through.
     /// - Parameters:
+    ///   - isAside: Stands above the page. The keys get there, but do not start there.
     ///   - activate: What Return does while the keys are on it.
     ///   - adjust: For a control with more than on and off: one step down (-1) or up (1).
-    func keyTarget(_ ring: KeyRing = .capsule, activate: @escaping () -> Void, adjust: ((Int) -> Void)? = nil) -> some View {
-        modifier(KeyTarget(ring: ring, activate: activate, adjust: adjust))
+    func keyTarget(_ ring: KeyRing = .capsule, isAside: Bool = false, activate: @escaping () -> Void, adjust: ((Int) -> Void)? = nil) -> some View {
+        modifier(KeyTarget(ring: ring, isAside: isAside, activate: activate, adjust: adjust))
     }
 }
 
 private struct KeyTarget: ViewModifier {
     let ring: KeyRing
+    let isAside: Bool
     let activate: () -> Void
     let adjust: ((Int) -> Void)?
 
@@ -189,6 +208,6 @@ private struct KeyTarget: ViewModifier {
         let press: @MainActor () -> Void = { [box] in box.activate() }
         var step: (@MainActor (Int) -> Void)?
         if adjust != nil { step = { [box] amount in box.adjust?(amount) } }
-        focus.place(id, frame: frame, activate: press, adjust: step)
+        focus.place(id, frame: frame, isAside: isAside, activate: press, adjust: step)
     }
 }

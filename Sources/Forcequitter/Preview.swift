@@ -307,6 +307,8 @@ enum Preview {
             settled()
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         }
+        // A list that was just scrolled shows its scroller for a moment, and in no picture.
+        for list in host.lists { list.hasVerticalScroller = false }
         host.layoutSubtreeIfNeeded()
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

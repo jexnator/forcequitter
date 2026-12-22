@@ -11,6 +11,7 @@ import SwiftUI
 /// is on the page is visibly the page of the tab it hangs on.
 struct PanelView: View {
     let shell: ShellModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.panelCorner, style: .continuous)
@@ -41,11 +42,12 @@ struct PanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // One typeface family throughout: every system font below picks up the rounded design.
         .fontDesign(.rounded)
-        // Every button, switch and slider below can be reached with the arrow keys.
+        // Every button, switch and slider below can be reached with the arrow keys and Tab.
         .environment(shell.keys)
         .background(hasRail || hasAreas ? Theme.frame : Theme.canvas)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
+        .still(reduceMotion)
     }
 
     @ViewBuilder private var content: some View {
@@ -61,7 +63,6 @@ struct PanelView: View {
 /// Menu and root buttons, the mark, and the line that talks to the user.
 private struct Header: View {
     let shell: ShellModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPressed = false
 
     var body: some View {
@@ -89,7 +90,7 @@ private struct Header: View {
                     .frame(width: 34, height: 34)
                     // Every finished action presses the kill switch once.
                     .scaleEffect(isPressed ? 0.78 : 1)
-                    .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.5), value: isPressed)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.5), value: isPressed)
                     .onChange(of: shell.host.beat) {
                         isPressed = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { isPressed = false }
@@ -122,7 +123,7 @@ private struct Header: View {
             // changes, or when something starts or ends.
             .frame(height: 72, alignment: .top)
             .frame(maxWidth: .infinity)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: headline)
+            .animation(.easeOut(duration: 0.2), value: headline)
             .accessibilityElement(children: .contain)
         }
         .padding(.horizontal, 14)
@@ -135,6 +136,7 @@ private struct Header: View {
         let detail = headline.detail.map { Text($0.holdingUnits).foregroundStyle(Theme.tertiary) }
         if let offer = headline.offer {
             let button = Button(offer.title, action: offer.run).buttonStyle(.plain).foregroundStyle(Theme.accent).fixedSize()
+                .keyTarget(isAside: true, activate: offer.run)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { detail.fixedSize(); button }
                 VStack(spacing: 3) { detail.lineLimit(1).minimumScaleFactor(0.85); button }
@@ -189,6 +191,7 @@ private struct StateChips: View {
             .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(Pressable())
+        .keyTarget(isAside: true, activate: state.end)
         .help("End “\(state.title)”")
         .accessibilityLabel("End \(state.title)")
     }

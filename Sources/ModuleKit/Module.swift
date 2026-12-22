@@ -226,7 +226,8 @@ public protocol ForcequitterModule: AnyObject {
     /// What the module wants shown in the menu bar right now. Empty unless the user asked for it.
     var indicators: [Indicator] { get }
 
-    /// Another module led here and names what it was about. See `ModuleHost.way(to:_:)`.
+    /// Another module or a link leads here and names what it is about: one of the pages, or a
+    /// place that only this module knows. See `ModuleHost.way(to:_:)`.
     func visit(_ place: String)
     /// The content between header and composer.
     func view() -> AnyView
@@ -263,10 +264,15 @@ public extension ForcequitterModule {
     var states: [ActiveState] { [] }
     var indicators: [Indicator] { [] }
 
-    func visit(_ place: String) {}
+    func visit(_ place: String) { turn(to: place) }
     func view() -> AnyView { AnyView(EmptyView()) }
     func commands(matching query: String) -> [Command] { [] }
     var example: String? { nil }
     func seek(_ query: String?) {}
     func handle(_ key: Key) -> Bool { false }
+
+    /// Turns to a page by what its tab says. A name that no page has changes nothing.
+    func turn(to page: String) {
+        if let found = scopes.first(where: { $0.id == page || $0.title.lowercased() == page.lowercased() }) { scope = found.id }
+    }
 }

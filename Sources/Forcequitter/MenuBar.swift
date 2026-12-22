@@ -275,7 +275,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         guard let content = panel?.contentView else { return }
         // The views count from the top left of the window, the window itself from the bottom left.
         let rect = CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height).insetBy(dx: 0, dy: -12)
-        for scroll in Self.scrollViews(in: content) {
+        for scroll in content.lists {
             guard let document = scroll.documentView else { continue }
             let local = document.convert(rect, from: nil), shown = scroll.convert(scroll.bounds, to: nil)
             // The list the control belongs to is the one it lies in and stands under.
@@ -283,12 +283,6 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             document.scrollToVisible(local)
             return
         }
-    }
-
-    /// The lists in a view, outermost first; what scrolls inside a list is that list's business.
-    private static func scrollViews(in view: NSView) -> [NSScrollView] {
-        if let scroll = view as? NSScrollView { return [scroll] }
-        return view.subviews.flatMap(scrollViews(in:))
     }
 
     /// The menu behind a right-click on the status item: what is active, each to be ended with a
@@ -360,5 +354,12 @@ private final class ActionItem: NSMenuItem {
 
     @objc private func run() {
         handler()
+    }
+}
+
+extension NSView {
+    /// The lists in a view, outermost first; what scrolls inside a list is that list's business.
+    var lists: [NSScrollView] {
+        (self as? NSScrollView).map { [$0] } ?? subviews.flatMap(\.lists)
     }
 }

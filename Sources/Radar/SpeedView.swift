@@ -260,7 +260,7 @@ private struct DialCenter<Content: View>: View {
 private struct DialFigure: View {
     let isUp: Bool
     let isLive: Bool
-    /// Megabits per second: the way the large figure is about, and the other one.
+    /// Bits per second: the way the large figure is about, and the other one.
     let value: Double
     let other: Double
 

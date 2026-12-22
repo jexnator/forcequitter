@@ -47,6 +47,8 @@ final class ShellModel {
     private(set) var overlay: Overlay? {
         didSet {
             sync()
+            // Something else is on screen now: the keys start on it anew.
+            keys.clear()
             if overlay != .modules { isNew = false }
             // Modules that look things up for the palette start with it and stop with it.
             if overlay == .palette { registry.seek(search) } else if oldValue == .palette { registry.seek(nil) }
@@ -403,6 +405,9 @@ final class ShellModel {
             // Tab takes over the name that the faint text after the cursor suggests, spelled as it is.
             let commands = self.commands
             if completion != nil, commands.indices.contains(highlighted) { text = commands[highlighted].title }
+        case 48:
+            // Everywhere else it goes from one control to the next, whatever the arrows are for.
+            keys.step(by: shift ? -1 : 1)
         default:
             guard command, let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
             switch key {

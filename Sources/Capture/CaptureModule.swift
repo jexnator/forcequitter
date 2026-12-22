@@ -109,7 +109,6 @@ extension CaptureModel: ForcequitterModule {
 
 struct CaptureView: View {
     let model: CaptureModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the pointer is on in the plan of the displays, in words.
     @State private var meant: String?
@@ -133,7 +132,7 @@ struct CaptureView: View {
             // The menu under a picture at the lower end comes into view with it.
             .onChange(of: model.unfolded) { _, unfolded in
                 guard unfolded != nil else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo(Gallery.menu) }
+                withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(Gallery.menu) }
             }
             .onAppear { if model.unfolded != nil { proxy.scrollTo(Gallery.menu) } }
         }

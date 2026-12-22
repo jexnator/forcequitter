@@ -47,9 +47,11 @@ struct DevicesView: View {
                             }
                         }
                         .padding(.horizontal, 8)
-                        .padding(.top, 6)
-                        .padding(.bottom, 10)
                     }
+                    // A margin of the list, not of what it holds: a row that is brought to the
+                    // top keeps clear of the edge.
+                    .contentMargins(.top, 6, for: .scrollContent)
+                    .contentMargins(.bottom, 10, for: .scrollContent)
                     .onChange(of: model.selected) { _, picked in
                         guard let picked else { return }
                         withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(picked, anchor: .top) }
@@ -181,7 +183,7 @@ struct ScopeView: View {
             home.position(center)
         }
         // While somebody watches, dots come, go and move with every look: seen, not jumped to.
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: devices)
+        .animation(.easeInOut(duration: 0.45), value: devices)
     }
 
     /// The face of the scope: a soft light in the middle, the rings, and a scale around the rim.

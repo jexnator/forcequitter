@@ -229,6 +229,7 @@ Click the octagon in the menu bar. The rail on the left holds the modules, the b
 | **⌃⇥**                     | Next page of the module. With Shift, the one before                          |
 | **Type**                   | Search the module, or name what it asks a name for                           |
 | **↑ ↓**                    | Move through the list. In Processes, with Shift, tick rows along the way     |
+| **⇥**                      | To the next control, first to what a message offers, like _Undo_. ↩ presses it |
 | **← → Space**              | With an empty text field: walk through the controls and press or adjust them |
 | **↩** or the white button  | The main action: force quit, arrange, clean, look, record                    |
 | **⌘↩**                     | The second action: block, look closer, show in the Finder                    |

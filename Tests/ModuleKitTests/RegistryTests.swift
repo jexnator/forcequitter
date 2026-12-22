@@ -16,6 +16,7 @@ final class Probe: ForcequitterModule {
     var isAwake = false
     /// Stands for a setting of macOS that was changed once and stays.
     var isSettled = false
+    var scope: Scope.ID = "first"
 
     init(context: ModuleContext) {
         self.context = context
@@ -36,6 +37,7 @@ final class Probe: ForcequitterModule {
     }
 
     var headline: Headline { Headline(title: "Probe") }
+    var scopes: [Scope] { [Scope(id: "first", title: "First"), Scope(id: "2", title: "The Other")] }
 
     var states: [ActiveState] {
         (isAwake ? [ActiveState(id: "awake", symbol: "cup.and.saucer", title: "Awake") { [weak self] in self?.isAwake = false }] : [])
@@ -101,6 +103,15 @@ final class Bench {
         #expect(registry.enabled.isEmpty && registry.dock.isEmpty && registry.current == nil)
         #expect(registry.holdings(of: "a").isEmpty)
         #expect(!bench.pulse.isRunning)
+    }
+
+    @Test func aLinkLeadsToAnyPageByWhatItsTabSays() throws {
+        let bench = Bench(), registry = bench.registry(["a"], defaults: ["a"])
+        let module = try #require(registry.module("a"))
+        for (place, page) in [("the other", "2"), ("First", "first"), ("2", "2"), ("nowhere", "2"), ("", "2")] {
+            module.visit(place)
+            #expect(module.scope == page, "\(place)")
+        }
     }
 
     @Test func switchingOnStartsItAndSwitchingOffLeavesNothingBehind() throws {
