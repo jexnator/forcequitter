@@ -42,6 +42,7 @@ enum Helper {
 
         var router = Router()
         router.serve(ProcessesCall.self) { $0.perform() }
+        router.serve(UsageCall.self) { $0.perform() }
         router.serve(ToolsCall.self) { $0.perform() }
         router.serve(BoostCall.self) { $0.perform() }
         router.serve(FansCall.self) { fans.answer($0, from: $1) }

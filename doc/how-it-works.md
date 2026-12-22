@@ -7,6 +7,7 @@ Forcequitter ends a program the way macOS runs it: as a set of processes that la
 - [Termination Sequence](#termination-sequence)
 - [When a Program Resists](#when-a-program-resists)
 - [The Sentinel](#the-sentinel)
+- [Load, Memory and Who Hangs](#load-memory-and-who-hangs)
 - [The Other Modules](#the-other-modules)
 - [Files on Disk](#files-on-disk)
 
@@ -25,6 +26,7 @@ Processes are grouped by where their executable lives. The group is what you tic
 | **Background** | Third-party programs without one. _Menu bar & agents_ have a user interface, _Processes_ have none      |
 | **System**     | Everything under `/System`, `/usr` (except `/usr/local`), `/bin`, `/sbin` and `/Library/Apple`          |
 | **Blocked**    | Your block list                                                                                        |
+| **Ended**      | What was force quit and can be started again                                                           |
 
 ## The Three Verdicts
 
@@ -108,6 +110,19 @@ While the block list is not empty, the sentinel keeps one kernel note (`kqueue`,
 A match runs the _Block_ verdict again, so a launchd job that only now showed up gets disabled on its first attempt. There is no polling. With an empty block list the sentinel does not run at all.
 
 A blocked bundle that starts from a different path (moved, or translocated by Gatekeeper) is recognised by its bundle identifier through the launch notifications of `NSWorkspace`.
+
+## Load, Memory and Who Hangs
+
+Read every two seconds while the list is on screen, and never otherwise. The figures of a program cover all of its processes.
+
+| **Reading**        | **Comes from**                                                                                                         | **Without root access**                     |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| **Load**           | Processor time spent between two looks, 100 % being one core. The kernel's own accounting for your processes, `ps` for all others | Complete                          |
+| **Memory**         | The footprint the kernel keeps, the figure `top` shows                                                                  | Your own programs. The rest stays empty, because `ps` only knows another measure |
+| **Not responding** | One question to every app in the Dock, whether it is in front, with 0.4 seconds to answer. Two silences in a row count   | Complete, needs Accessibility               |
+| **Frozen**         | The state of the process: something stopped it, such as Boost                                                           | Complete                                    |
+
+The question whether an app is in front costs it nothing. Asking for more would switch on the accessibility support of browsers, which slows them down.
 
 ## The Other Modules
 

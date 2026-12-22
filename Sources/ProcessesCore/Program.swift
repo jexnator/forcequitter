@@ -15,7 +15,7 @@ public struct Frontend: Sendable {
 
 /// A bundle or bare executable together with every process running out of it.
 public struct Program: Identifiable, Equatable, Sendable {
-    public enum Kind: Sendable {
+    public enum Kind: Int, Sendable {
         /// Shows up in the Dock, like the entries of Apple's Force Quit window.
         case app
         /// Has a user interface but no Dock icon: menu bar apps and UI agents.
@@ -38,6 +38,8 @@ public struct Program: Identifiable, Equatable, Sendable {
     /// Ending these would end the login session.
     public var isProtected: Bool { processes.contains { Location.isCritical($0.path) } }
     public var runsAsRoot: Bool { processes.contains { $0.uid == 0 } }
+    /// It stands still because somebody told it to, as Boost does.
+    public var isFrozen: Bool { processes.contains(where: \.isStopped) }
     /// Started and supervised by macOS; it can only be switched off in System Settings.
     public var isSystemExtension: Bool { Location.isSystemExtension(id) }
 

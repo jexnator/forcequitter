@@ -3,9 +3,35 @@ import ForcequitterKit
 import ModuleKit
 import ProcessesCore
 
-/// What was force quit and is not back yet, and the start of one of them again:
-/// `Forcequitter --check-restart <file> [name]`. Without a name it only reads.
+/// What the module reads on this Mac, and the way back for a program, without the panel.
+@MainActor
 public enum ProcessesCheck {
+    /// Who takes most of this Mac, read twice over three seconds, and which apps do not answer:
+    /// `Forcequitter --check-processes`. Reads only.
+    public static func load() -> String {
+        let frontends = ProcessesModel.frontends(), isOpen = RootAccess.state == .on
+        var meter = LoadMeter(), loads: [Program.ID: Load] = [:], programs: [Program] = []
+        for look in 0...1 {
+            if look > 0 { Thread.sleep(forTimeInterval: 3) }
+            let seen = Engine.look(frontends, excluding: nil, reach: isOpen ? .all : .time)
+            programs = seen.programs
+            loads = meter.loads(of: programs, from: seen.usages, at: seen.at)
+        }
+        func most(_ share: (Load) -> Double, _ text: (Load) -> String?) -> String {
+            programs.compactMap { program in loads[program.id].map { (program.name, $0) } }.sorted { share($0.1) > share($1.1) }.prefix(10)
+                .map { "\($0.0) \(text($0.1) ?? "0")" }.joined(separator: ", ")
+        }
+        let asked = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        let silent = Hang.silent(among: asked.map(\.processIdentifier))
+        return ["\(programs.count) programs, \(loads.count) of them readable, root access \(isOpen ? "on" : "off").",
+                "Load: " + most({ $0.cores ?? 0 }, \.effort) + ".",
+                "Memory: " + most({ Double($0.memory ?? 0) }, \.weight) + ".",
+                "Asked \(asked.count) apps whether they respond; no answer from " + (silent.isEmpty ? "none" : asked.filter { silent.contains($0.processIdentifier) }.compactMap(\.localizedName).joined(separator: ", ")) + "."]
+            .joined(separator: "\n")
+    }
+
+    /// What was force quit and is not back yet, and the start of one of them again:
+    /// `Forcequitter --check-restart <file> [name]`. Without a name it only reads.
     public static func restart(_ name: String?) -> String {
         let entries = Endings(file: Files.home.appending(path: "ended.json")).load()
         var lines = [entries.isEmpty ? "Nothing waits to be started again." : "Ended since the Mac started and not back: \(entries.count)"]

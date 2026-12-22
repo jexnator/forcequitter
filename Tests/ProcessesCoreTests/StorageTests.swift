@@ -142,20 +142,20 @@ import Testing
         let service = job("com.tunnel.service", "gui/501", runs: "/Applications/Tunnel.app/Contents/Resources/tunneld")
         let daemon = job("com.tunnel.daemon", "system", runs: "/Applications/Tunnel.app/Contents/Resources/tunneld")
         // A whole second, as the list is written to disk.
-        var ended = Ended(target: app, name: "Tunnel", isApp: true, at: Date(timeIntervalSince1970: 1_797_775_260), boot: 100, processes: 3, jobs: [interface, service, daemon])
+        var ended = Ended(target: app, name: "Tunnel", isApp: true, at: Date(timeIntervalSince1970: 1_797_775_260), boot: "one", processes: 3, jobs: [interface, service, daemon])
         // Services before the interface, and those of the whole Mac before those of the session.
         #expect(ended.order.map(\.service.label) == ["com.tunnel.daemon", "com.tunnel.service", "com.tunnel.ui"] && ended.id == app.path)
         // Quit once more after it was opened by hand: what went the first time is still out.
-        let again = Ended(target: app, name: "Tunnel VPN", isApp: false, at: Date(timeIntervalSince1970: 1_797_775_300), boot: 100, processes: 1,
+        let again = Ended(target: app, name: "Tunnel VPN", isApp: false, at: Date(timeIntervalSince1970: 1_797_775_300), boot: "one", processes: 1,
                           jobs: [job("com.tunnel.updater", "gui/501", runs: nil), interface])
         ended.merge(again)
         #expect(ended.jobs.map(\.service.label) == ["com.tunnel.ui", "com.tunnel.service", "com.tunnel.daemon", "com.tunnel.updater"])
         #expect(ended.name == "Tunnel VPN" && ended.isApp && ended.processes == 3)
 
         // Kept across launches of the app, and void once the Mac has started again.
-        try Endings(file: file, boot: 100).save([ended])
-        #expect(Endings(file: file, boot: 100).load() == [ended] && Endings(file: file, boot: 200).load().isEmpty)
-        #expect(Endings(file: file.appendingPathExtension("none")).load().isEmpty && Boot.time > 1_500_000_000 && Boot.time < Int(Date().timeIntervalSince1970))
+        try Endings(file: file, boot: "one").save([ended])
+        #expect(Endings(file: file, boot: "one").load() == [ended] && Endings(file: file, boot: "two").load().isEmpty)
+        #expect(Endings(file: file.appendingPathExtension("none")).load().isEmpty && UUID(uuidString: Boot.session) != nil)
         // What a quit notes travels with its result, and a result of a helper that takes no notes still reads.
         var outcome = Outcome()
         outcome.unloaded = [service]

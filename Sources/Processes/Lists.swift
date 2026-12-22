@@ -16,10 +16,14 @@ struct ProgramList: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(sections) { section in
-                            if let title = section.title { SectionTitle(title) }
+                            SectionTitle(section.title) {
+                                if section.id == sections.first?.id {
+                                    SortKeys([(.name, "Name"), (.load, "Load"), (.memory, "Memory")], selection: model.order) { model.sort(by: $0) }
+                                }
+                            }
                             ForEach(section.programs) { program in
-                                ProgramRow(program: program, diagnosis: model.diagnoses[program.id],
-                                           isTicked: model.selection.contains(program.id), isCursor: model.cursor == program.id) {
+                                ProgramRow(program: program, load: model.loads[program.id], isBusy: model.busy.contains(program.id), isHung: model.hung.contains(program.id),
+                                           diagnosis: model.diagnoses[program.id], isTicked: model.selection.contains(program.id), isCursor: model.cursor == program.id) {
                                     model.toggle(program, extending: NSEvent.modifierFlags.contains(.shift))
                                 }
                                     .id(program.id)
@@ -29,6 +33,7 @@ struct ProgramList: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 10)
                 }
+                .onHover { model.isPointed = $0 }
                 .onChange(of: model.cursor) { _, cursor in
                     if let cursor { proxy.scrollTo(cursor) }
                 }
@@ -72,7 +77,7 @@ struct EndedList: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(entries) { entry in
-                        EndedRow(entry: entry, refused: model.failures[entry.id] ?? [], isBusy: model.isBusy) { model.startAgain(entry) }
+                        EndedRow(entry: entry, refused: model.failures[entry.id] ?? [], isBusy: model.isBusy) { model.startAgain([entry]) }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -108,6 +113,10 @@ private struct EndedRow: View {
 
 private struct ProgramRow: View {
     let program: Program
+    /// What it takes of the Mac, if that may be read.
+    let load: Load?
+    let isBusy: Bool
+    let isHung: Bool
     let diagnosis: ProcessesModel.Diagnosis?
     let isTicked: Bool
     let isCursor: Bool
@@ -115,7 +124,7 @@ private struct ProgramRow: View {
 
     var body: some View {
         Button(action: action) {
-            ListRow(title: program.name, detail: detail, isLit: isTicked || isCursor) {
+            ListRow(title: program.name, detail: detail, detailTint: isHung ? Theme.accent : Theme.tertiary, isLit: isTicked || isCursor) {
                 FileIcon(program.id)
             } trailing: {
                 // What cannot be ended says so up front, instead of failing again on every try.
@@ -125,20 +134,35 @@ private struct ProgramRow: View {
                     Tag("extension").help("A system extension. macOS restarts it; switch it off under Login Items & Extensions.")
                 }
                 if program.runsAsRoot { Tag("root") }
+                if let load { figures(load) }
                 Tick(isOn: isTicked, isLocked: program.isProtected)
             }
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Theme.accent.opacity(isCursor ? 0.7 : 0), lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .help(program.id)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(program.name), \(detail)")
+        .accessibilityLabel(([program.name, detail] + [load?.effort.map { "\($0) of a core" }, load?.weight].compactMap { $0 }).joined(separator: ", "))
         .accessibilityAddTraits(isTicked ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// The load above the memory, one column down the whole list.
+    private func figures(_ load: Load) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(load.effort ?? " ").font(.system(size: 13, weight: isBusy ? .semibold : .regular).monospacedDigit()).foregroundStyle(isBusy ? Theme.accent : Theme.secondary)
+                .help("How much of a processor core it takes")
+            Text(load.weight ?? " ").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.tertiary)
+                .help("How much memory it takes")
+        }
+        .lineLimit(1)
+        .fixedSize()
     }
 
     /// Process count, plus the folder for anything that does not live in an Applications folder.
     private var detail: String {
-        let count = program.processes.count == 1 ? "1 process" : "\(program.processes.count) processes"
+        let processes = program.processes.count == 1 ? "1 process" : "\(program.processes.count) processes"
+        let count = isHung ? "Not responding · " + processes : program.isFrozen ? "Frozen · " + processes : processes
         let folder = (program.id as NSString).deletingLastPathComponent
         guard program.kind != .app, !folder.hasSuffix("/Applications") else { return count }
         return count + " · " + (folder as NSString).abbreviatingWithTildeInPath

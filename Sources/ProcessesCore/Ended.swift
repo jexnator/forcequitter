@@ -2,12 +2,17 @@ import Darwin
 import ForcequitterKit
 import Foundation
 
-/// When this Mac was started, in seconds since 1970. launchd loads every job anew at a start,
-/// so whatever was unloaded before it needs no loading again.
+/// The start of this Mac that everything since belongs to. launchd loads every job anew at a
+/// start, so whatever was unloaded before it needs no loading again.
 public enum Boot {
-    public static var time: Int {
-        var value = timeval(), size = MemoryLayout<timeval>.size
-        return sysctlbyname("kern.boottime", &value, &size, nil, 0) == 0 ? value.tv_sec : 0
+    /// The kernel draws it anew at every start. The time of the start would not do: it moves
+    /// whenever the clock is set.
+    public static var session: String {
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var text = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &text, &size, nil, 0) == 0 else { return "" }
+        return String(decoding: text.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
     }
 }
 
@@ -21,13 +26,13 @@ public struct Ended: Codable, Identifiable, Equatable, Sendable {
     public var isApp: Bool
     public var at: Date
     /// The start of the Mac it was ended in.
-    public let boot: Int
+    public let boot: String
     /// How many processes went.
     public var processes: Int
     /// Jobs of the user's session and of the whole Mac that were unloaded.
     public var jobs: [Unloaded]
 
-    public init(target: Target, name: String, isApp: Bool, at: Date = Date(), boot: Int = Boot.time, processes: Int, jobs: [Unloaded]) {
+    public init(target: Target, name: String, isApp: Bool, at: Date = Date(), boot: String = Boot.session, processes: Int, jobs: [Unloaded]) {
         self.target = target
         self.name = name
         self.isApp = isApp
@@ -62,12 +67,12 @@ public struct Ended: Codable, Identifiable, Equatable, Sendable {
 /// The programs that were ended since the Mac started and are not back yet.
 public struct Endings: Sendable {
     private let store: Store<[Ended]>
-    private let boot: Int
+    private let boot: String
 
     /// - Parameters:
     ///   - file: Where the list is kept.
     ///   - boot: The start of the Mac that counts as now.
-    public init(file: URL, boot: Int = Boot.time) {
+    public init(file: URL, boot: String = Boot.session) {
         store = Store(file: file)
         self.boot = boot
     }

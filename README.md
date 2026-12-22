@@ -65,6 +65,7 @@ Forcequitter only acts on what you ask for. It never ends, blocks, moves or remo
 | **Task**                         | **Description**                                                                                                                                              |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Listing**                      | Shows every running program in its list: Apps, Background, System. Blocked and Ended hold what is kept out and what was quit. Helpers go with their app.      |
+| **Finding the Culprit**          | Says first who does not respond or keeps a core busy. Every row carries its load and its memory, and the list sorts by either.                               |
 | **Force Quit**                   | Sends `SIGKILL` to all processes of a program and to everything they started. Repeats until nothing is left, so watchdogs cannot revive each other.           |
 | **Stopping the Restart**         | Unloads the launchd jobs of a third-party program, so `KeepAlive` does not bring it back. It stays gone until the next login or until you start it.           |
 | **Starting Again**               | What was force quit waits under Ended. One press loads the jobs that went with it, services before its interface, and names any job that stays out.           |
@@ -102,7 +103,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 
 | **Module**    | **What It Does**                                                                                                          | **Asks For**                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| **Processes** | Force quit, stop the restart, start again with its services, block for good                                               | Root access for daemons (optional)            |
+| **Processes** | Who hangs or keeps the Mac busy; force quit, stop the restart, start again with its services, block for good               | Root access for daemons (optional)            |
 | **Telemetry** | Processor, memory, graphics, heat, fans, network; readings for the menu bar; open ports and who listens on them           | Nothing                                       |
 | **Displays**  | Brightness, contrast and volume of external displays, a dimmer for those without a channel, the Mac's keys for every display | Accessibility, for the keys                |
 | **Windows**   | Profiles that open your apps and put the windows of every desktop back, per desk setup; halves and thirds by key or click   | Accessibility                                 |
@@ -115,7 +116,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
 | **Storage**   | Where the disk space went, what can go without being missed, apps removed with their leftovers                            | Full Disk Access                              |
 | **Tools**     | Keep awake, mic lock, clean mode for wiping the keyboard, eject all, quiet sleep                                          | Accessibility for clean mode, root access for quiet sleep |
-| **Launcher**  | Apps, files and sums in the command palette                                                                               | Nothing                                       |
+| **Launcher**  | Apps, files and sums in the command palette, found by beginnings and initials too                                         | Nothing                                       |
 
 <div align="center">
   <img src="doc/img/telemetry-dark.png" alt="Readings of the machine" width="285">
@@ -349,7 +350,7 @@ A look at a folder shows where the room went, as tiles and as a list, with a way
 
 ### Keyboard First, Small and Native
 
-Open, type a few letters, press Return. The palette runs every command of every module, finds apps and files, and does sums. No dependencies, no background polling, no telemetry of its own, no network access apart from what Radar does on your word. The interface exists only while the panel is open.
+Open, type a few letters, press Return. The palette runs every command of every module, finds apps and files, does sums, and takes `quit mail` or `block mail` at its word. No dependencies, no background polling, no telemetry of its own, no network access apart from what Radar does on your word. The interface exists only while the panel is open.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -443,6 +444,7 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-windows`, `--check-windows-move`       | Windows within reach on every desktop; sends two of them aside and back       |
 | `--check-windows-desktops`                      | Brings a small window of its own to another desktop and back                  |
 | `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what Storage reads, timed     |
+| `--check-processes`                             | Who uses the processor and the memory over three seconds, to hold against `top` |
 | `--check-restart`                               | What was force quit and waits to be started again; with a name, starts it     |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

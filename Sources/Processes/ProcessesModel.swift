@@ -18,18 +18,35 @@ public final class ProcessesModel {
     }
 
     struct Section: Identifiable {
-        let title: String?
+        let title: String
         let programs: [Program]
-        var id: String { title ?? "" }
+        var id: String { title }
+    }
+
+    /// What the lists are sorted by.
+    enum Order: String, CaseIterable, Sendable {
+        case name, load, memory
     }
 
     /// The line under the mark: a greeting while idle, otherwise the result of the last action.
     struct Notice: Equatable, Sendable {
+        /// What can be done about it, right there.
+        enum Offer: Equatable, Sendable {
+            /// Starts a program again that was just force quit, by the path it is noted under.
+            case restart(Program.ID)
+            /// Unlocks root access and does what was asked once more.
+            case unlock
+            /// Puts the highlight on a program.
+            case show(Program.ID)
+            case launchAtLogin
+            /// Opens System Settings, where root access waits for its approval.
+            case approve
+        }
+
         var title: String
         var detail: String?
         var isWarning = false
-        /// Offers to start a program again right after it was force quit, by the path it is noted under.
-        var restart: Program.ID?
+        var offer: Offer?
     }
 
     /// What stands between a program and its end, once that is known to be final. Its row says so,
@@ -68,6 +85,9 @@ public final class ProcessesModel {
         var rules: [BlockRule] = []
         var ended: [Ended] = []
         var diagnoses: [Program.ID: Diagnosis] = [:]
+        var loads: [Program.ID: Load] = [:]
+        var hung: Set<Program.ID> = []
+        var order = Order.name
         var tab = Tab.apps
         var query = ""
         var selection: Set<Program.ID> = []
@@ -79,8 +99,16 @@ public final class ProcessesModel {
     private(set) var rules: [BlockRule]
     /// What was force quit since the Mac started and is not back yet, the latest first.
     private(set) var ended: [Ended]
-    /// The jobs of such a program that did not load when it was started again, and why.
+    /// Such programs that did not come back when they were started again: the jobs that did not
+    /// load, and why. Empty if all of them did and the app still did not open.
     private(set) var failures: [Ended.ID: [Refusal]] = [:]
+    /// What each program takes of the Mac, as far as it may be read.
+    private(set) var loads: [Program.ID: Load] = [:]
+    /// Apps that do not answer.
+    private(set) var hung: Set<Program.ID> = []
+    /// Programs that keep a good part of a processor core to themselves.
+    private(set) var busy: Set<Program.ID> = []
+    private(set) var order: Order
     private(set) var notice: Notice?
     private(set) var diagnoses: [Program.ID: Diagnosis] = [:]
     private(set) var isBusy = false
@@ -100,6 +128,18 @@ public final class ProcessesModel {
         }
     }
     private var hasActed = UserDefaults.standard.bool(forKey: "hasActed")
+    /// The pointer is over the list.
+    @ObservationIgnored var isPointed = false
+    /// What runs as the last look found it, sorted by name.
+    @ObservationIgnored private var found: [Program] = []
+    /// The rows have yet to be put into the order that was asked for.
+    @ObservationIgnored private var isUnsorted = true
+    @ObservationIgnored private var meter = LoadMeter()
+    @ObservationIgnored private var strains = Streak<Program.ID>()
+    @ObservationIgnored private var lapses = Streak<Program.ID>()
+    @ObservationIgnored private var isListening = false
+    /// Does what root access was missing for once more.
+    @ObservationIgnored private var retry: (@MainActor () -> Void)?
 
     @ObservationIgnored private let context: ModuleContext
     @ObservationIgnored private let isLive: Bool
@@ -136,8 +176,13 @@ public final class ProcessesModel {
         let name = fixture?.userName ?? NSFullUserName().split(separator: " ").first.map(String.init)
         greeting = name.map { "Who has to go, \($0)?" } ?? "Who has to go?"
         rules = fixture?.rules ?? blocklist.load()
+        order = fixture?.order ?? UserDefaults.standard.string(forKey: "processOrder").flatMap(Order.init) ?? .name
         if let fixture {
-            programs = fixture.programs
+            loads = fixture.loads
+            hung = fixture.hung
+            busy = strained
+            found = fixture.programs
+            programs = arranged(found)
             diagnoses = fixture.diagnoses
             tab = fixture.tab
             query = fixture.query
@@ -181,9 +226,17 @@ public final class ProcessesModel {
     public func attention(_ isOnScreen: Bool) {
         isOpen = isOnScreen
         if isOnScreen {
+            guard isLive else { return }
+            isUnsorted = true
+            (meter, strains, lapses) = (LoadMeter(), Streak(), Streak())
             // Synchronous on purpose (a few milliseconds): the first frame already shows the real list.
-            if isLive { apply(Self.snapshot()) }
-            if isLive { settle() }
+            let first = Engine.look(Self.frontends(), excluding: Self.ownRoot, reach: .own)
+            weigh(first)
+            apply(first.programs)
+            settle()
+            listen()
+            // A load takes two looks. The second one comes at once, the clock takes over from there.
+            context.after(0.7) { [weak self] in Task { await self?.refresh() } }
         } else {
             noticeExpiry?.release()
             query = ""
@@ -191,9 +244,17 @@ public final class ProcessesModel {
             cursor = nil
             anchor = nil
             notice = nil
+            retry = nil
+            isPointed = false
             // Nothing is held or computed while nobody is looking.
-            if isLive { programs = [] }
+            if isLive { (programs, found, loads, hung, busy) = ([], [], [:], [], []) }
         }
+    }
+
+    /// Knows what runs for a moment without being on screen, or forgets it again.
+    func lookOnce(_ isWanted: Bool) {
+        guard isLive, !isOpen, isWanted == programs.isEmpty else { return }
+        apply(isWanted ? Engine.look(Self.frontends(), excluding: Self.ownRoot, reach: .own).programs : [])
     }
 
     /// Watches for blocked programs, or stops watching once nothing is blocked.
@@ -225,7 +286,7 @@ public final class ProcessesModel {
     var sections: [Section] {
         guard tab != .blocked, tab != .ended else { return [] }
         let needle = query.trimmingCharacters(in: .whitespaces)
-        func section(_ title: String?, _ kind: Program.Kind) -> Section {
+        func section(_ title: String, _ kind: Program.Kind) -> Section {
             Section(title: title, programs: programs.filter {
                 $0.kind == kind && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle)
                     || $0.id.localizedCaseInsensitiveContains(needle))
@@ -234,9 +295,9 @@ public final class ProcessesModel {
         let agents = section("Menu bar & agents", .agent), processes = section("Processes", .process)
         let all: [Section]
         switch (needle.isEmpty, tab) {
-        case (true, .apps): all = [section(nil, .app)]
+        case (true, .apps): all = [section("Apps", .app)]
         case (true, .background): all = [agents, processes]
-        case (true, _): all = [section(nil, .system)]
+        case (true, _): all = [section("System", .system)]
         case (false, _): all = [section("Apps", .app), agents, processes, section("System", .system)]
         }
         return all.filter { !$0.programs.isEmpty }
@@ -269,8 +330,13 @@ public final class ProcessesModel {
             guard !rules.isEmpty else {
                 return Notice(title: "Nothing is blocked.", detail: "Tick a program and press Block to keep it out.")
             }
-            return Notice(title: rules.count == 1 ? "1 program stays out." : "\(rules.count) programs stay out.",
-                          detail: host.launchesAtLogin ? nil : "Blocks hold while Forcequitter runs.")
+            // Blocked and still there, because only root can end it: the lock is all that is missing.
+            if !hasRoot, host.root != .unavailable, let rule = rules.first(where: { isRunning($0) && diagnoses[$0.id] == nil }) {
+                return Notice(title: "\(rule.name) still runs.", detail: "Only root can stop it.", isWarning: true, offer: .unlock)
+            }
+            let title = rules.count == 1 ? "1 program stays out." : "\(rules.count) programs stay out."
+            // Blocks end with the app: here is the one switch that makes them last.
+            return host.launchesAtLogin ? Notice(title: title) : Notice(title: title, detail: "Blocks hold while Forcequitter runs.", offer: .launchAtLogin)
         }
         if tab == .ended {
             guard !ended.isEmpty else {
@@ -280,22 +346,62 @@ public final class ProcessesModel {
                           detail: "Each one returns with the services that went with it.")
         }
         if host.root == .needsApproval {
-            return Notice(title: greeting, detail: "Root access waits for your approval in System Settings.")
+            return Notice(title: greeting, detail: "Root access waits for your approval.", offer: .approve)
         }
-        return Notice(title: greeting, detail: hasActed ? nil : "Tick what should go, then quit or block it.")
+        // Often there is a plain answer to the question.
+        if let suspect {
+            let id = suspect.program.id, isShown = cursor == id || selection == [id]
+            // macOS brings back what is its own: ending that is not the answer.
+            return Notice(title: greeting, detail: suspect.reason + (isShown && !suspect.program.isSystem ? " Press ↩ to quit it." : ""), offer: isShown ? nil : .show(id))
+        }
+        guard !hasActed else { return Notice(title: greeting) }
+        guard !selection.isEmpty else { return Notice(title: greeting, detail: "Tick what should go, then quit or block it.") }
+        let (them, keeps) = selection.count == 1 ? ("it", "keeps it") : ("them", "keeps them")
+        return Notice(title: greeting, detail: "✕ quits \(them). ⊘ also \(keeps) out for good.")
     }
 
-    /// Blocks end with the app: where they are listed, the one switch that makes them last is offered.
-    var offersLaunchAtLogin: Bool {
-        notice == nil && tab == .blocked && !rules.isEmpty && !host.launchesAtLogin
+    /// Who most likely has to go: an app that does not answer, or else what has kept the
+    /// processor busiest for a while.
+    var suspect: (program: Program, reason: String)? {
+        if let program = programs.first(where: { hung.contains($0.id) }) { return (program, "\(program.name) does not respond.") }
+        func cores(_ program: Program) -> Double { loads[program.id]?.cores ?? 0 }
+        guard let program = programs.filter({ busy.contains($0.id) && !$0.isProtected }).max(by: { cores($0) < cores($1) }) else { return nil }
+        return (program, "\(program.name) keeps \(Self.cores(Int(cores(program).rounded()))) busy." + (program.isSystem ? " It is part of macOS." : ""))
     }
 
-    func launchAtLogin() {
-        try? host.setLaunchesAtLogin(true)
+    private static func cores(_ count: Int) -> String {
+        count > 1 ? "\(count) cores" : "a core"
+    }
+
+    /// What the header offers to do about what it says.
+    var offer: Headline.Offer? {
+        switch banner.offer {
+        case .restart(let id)?:
+            // Right after a force quit, the way back: with the services that went with the program.
+            guard let entry = ended.first(where: { $0.id == id }) else { return nil }
+            return Headline.Offer("Start again") { [weak self] in self?.startAgain([entry]) }
+        case .show(let id)?:
+            guard let program = programs.first(where: { $0.id == id }) else { return nil }
+            return Headline.Offer("Show it") { [weak self] in self?.focus(program) }
+        case .unlock?:
+            let retry = retry
+            return host.unlock { retry?() }
+        case .launchAtLogin?: return Headline.Offer("Launch at login") { [host] in try? host.setLaunchesAtLogin(true) }
+        case .approve?: return Headline.Offer("Open System Settings") { RootAccess.openSettings() }
+        case nil: return nil
+        }
     }
 
     func isRunning(_ rule: BlockRule) -> Bool {
         programs.contains { $0.id == rule.id }
+    }
+
+    func sort(by order: Order) {
+        guard order != self.order else { return }
+        self.order = order
+        if isLive { UserDefaults.standard.set(order.rawValue, forKey: "processOrder") }
+        isUnsorted = true
+        programs = arranged(found)
     }
 
     // MARK: Selection
@@ -360,10 +466,11 @@ public final class ProcessesModel {
 
     // MARK: Actions
 
-    /// Force quits the chosen programs, or blocks them for good.
-    func terminate(_ verdict: Verdict) {
+    /// Force quits programs, or blocks them for good.
+    /// - Parameter programs: Which. Without any, those that are chosen on screen.
+    func terminate(_ verdict: Verdict, _ programs: [Program]? = nil) {
         guard !isBusy else { return }
-        var victims = chosen.filter { !$0.isProtected }
+        var victims = (programs ?? chosen).filter { !$0.isProtected }
         if verdict == .block {
             let blockable = victims.filter { !$0.isSystem }
             if blockable.isEmpty, !victims.isEmpty {
@@ -418,19 +525,30 @@ public final class ProcessesModel {
         }
     }
 
-    /// Starts a program again that was force quit: loads the jobs that were unloaded with it,
-    /// services before its interface, and opens the app if no job of its own brings it up.
-    func startAgain(_ entry: Ended) {
-        guard !isBusy, ended.contains(where: { $0.id == entry.id }) else { return }
+    /// Starts programs again that were force quit, one after the other: loads the jobs that were
+    /// unloaded with each, services before its interface, and opens the app if no job of its own
+    /// brings it up.
+    func startAgain(_ entries: [Ended]) {
+        let entries = entries.filter { entry in ended.contains { $0.id == entry.id } }
+        guard !isBusy, !entries.isEmpty else { return }
         isBusy = true
         notice = nil
-        let escalate = hasRoot, bringsItselfUp = entry.order.last.map { $0.service.domain != Launchd.systemDomain && $0.program?.hasPrefix(entry.target.path + "/Contents/MacOS/") == true } ?? false
+        let escalate = hasRoot
         Task {
-            let refused = await Engine.run { Engine.reload(entry, escalate: escalate) }
-            var isUp = await Engine.run { Engine.isRunning(entry.target, waiting: bringsItselfUp) }
-            if !isUp, entry.isApp { isUp = await Self.open(entry.target.path) }
+            var missing = 0
+            for entry in entries {
+                if entries.count > 1 { notice = Notice(title: "Starting \(entry.name).") }
+                let bringsItselfUp = entry.order.last.map { $0.service.domain != Launchd.systemDomain && $0.program?.hasPrefix(entry.target.path + "/Contents/MacOS/") == true } ?? false
+                let refused = await Engine.run { Engine.reload(entry, escalate: escalate) }
+                var isUp = await Engine.run { Engine.isRunning(entry.target, waiting: bringsItselfUp) }
+                if !isUp, entry.isApp { isUp = await Self.open(entry.target.path) }
+                if !finish(entry, refused, isUp: isUp) { missing += 1 }
+            }
             isBusy = false
-            finish(entry, refused, isUp: isUp)
+            if entries.count > 1 {
+                show(missing == 0 ? Notice(title: "\(entries.count) programs are back.")
+                    : Notice(title: "\(entries.count - missing) of \(entries.count) programs are back.", detail: "The rows below say what is missing.", isWarning: true))
+            }
             await refresh()
         }
     }
@@ -446,21 +564,33 @@ public final class ProcessesModel {
 
     /// Says how a start went, by the name of every job that stayed out, and takes the program
     /// off the list once all of it is back.
-    func finish(_ entry: Ended, _ refused: [Refusal], isUp: Bool) {
+    /// - Returns: Whether it is.
+    @discardableResult
+    func finish(_ entry: Ended, _ refused: [Refusal], isUp: Bool) -> Bool {
         let loaded = entry.jobs.count - refused.count
         if refused.isEmpty, isUp || !entry.isApp {
             forget(entry.id)
             host.acknowledge()
             let services = loaded == 0 ? nil : loaded == 1 ? "1 service was loaded first." : "\(loaded) services were loaded first."
-            return show(Notice(title: "\(entry.name) is back.", detail: services))
+            show(Notice(title: "\(entry.name) is back.", detail: services))
+            return true
         }
         failures[entry.id] = refused
         guard let first = refused.first else {
-            return show(Notice(title: "\(entry.name) did not open.", detail: loaded == 0 ? nil : "Its services are loaded. Open it from the Finder.", isWarning: true))
+            show(Notice(title: "\(entry.name) did not open.", detail: loaded == 0 ? nil : "Its services are loaded. Open it from the Finder.", isWarning: true))
+            return false
         }
-        let more = refused.count == 1 ? "" : refused.count == 2 ? " So did 1 more." : " So did \(refused.count - 1) more."
-        show(Notice(title: refused.count == 1 ? "\(entry.name) is back without 1 service." : "\(entry.name) is back without \(refused.count) services.",
-                    detail: "\(first.label) \(first.explanation)." + more, isWarning: true))
+        let title = refused.count == 1 ? "\(entry.name) is back without 1 service." : "\(entry.name) is back without \(refused.count) services."
+        // Where only root access was missing, the lock is offered instead of the name of a job.
+        if host.root != .unavailable, refused.allSatisfy({ $0.reason == .privilege }) {
+            show(Notice(title: title, detail: refused.count == 1 ? "It belongs to the whole Mac." : "They belong to the whole Mac.", isWarning: true, offer: .unlock)) { [weak self] in
+                self?.startAgain([entry])
+            }
+        } else {
+            let more = refused.count == 1 ? "" : refused.count == 2 ? " So did 1 more." : " So did \(refused.count - 1) more."
+            show(Notice(title: title, detail: "\(first.label) \(first.explanation)." + more, isWarning: true))
+        }
+        return false
     }
 
     /// Notes a program that was force quit, with the jobs that were unloaded on the way.
@@ -542,8 +672,14 @@ public final class ProcessesModel {
             }
             isBusy = false
             host.acknowledge()
-            show(Self.notice(for: results, verdict, root: host.root))
+            let resisting = Set(results.filter { $0.outcome.remaining > 0 && $0.outcome.obstacle == .privilege }.map(\.program.id))
+            show(Self.notice(for: results, verdict, root: host.root), retry: again(victims.filter { resisting.contains($0.program.id) }, verdict))
         }
+    }
+
+    /// The same action once more, for those that only lacked root access.
+    private func again(_ victims: [(program: Program, bundleID: String?)], _ verdict: Verdict) -> @MainActor () -> Void {
+        { [weak self] in self?.run(victims, verdict) }
     }
 
     /// Ends a blocked program that showed up again and counts the attempt.
@@ -584,13 +720,65 @@ public final class ProcessesModel {
     }
 
     private func refresh() async {
-        let frontends = Self.frontends(), own = Self.ownRoot
-        let fresh = await Engine.run { Program.group(ProcessTable.snapshot(), frontends: frontends, excluding: own) }
+        let frontends = Self.frontends(), own = Self.ownRoot, reach = hasRoot ? Engine.Reach.all : .time
+        let fresh = await Engine.run { Engine.look(frontends, excluding: own, reach: reach) }
         guard isOpen else { return }
-        apply(fresh)
+        weigh(fresh)
+        apply(fresh.programs)
+        listen()
+    }
+
+    /// Works out what the programs take of the Mac, and who has been at it for a while.
+    private func weigh(_ look: Engine.Look) {
+        let loads = meter.loads(of: look.programs, from: look.usages, at: look.at)
+        if loads != self.loads { self.loads = loads }
+        let busy = strains.note(strained)
+        if busy != self.busy { self.busy = busy }
+    }
+
+    /// Programs that take more than half a core at this moment.
+    private var strained: Set<Program.ID> {
+        Set(loads.lazy.filter { ($0.value.cores ?? 0) >= 0.6 }.map(\.key))
+    }
+
+    /// Asks the apps with a Dock icon whether they still answer. One round at a time, because an
+    /// app that hangs takes its time; it is only named once it let two in a row lapse.
+    private func listen() {
+        guard !isListening else { return }
+        isListening = true
+        let asked = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }.map(\.processIdentifier)
+        Task { [weak self] in
+            let silent = await background { Hang.silent(among: asked) }
+            guard let self else { return }
+            isListening = false
+            guard isOpen else { return }
+            // What was frozen on purpose does not answer either.
+            let hung = lapses.note(programs.lazy.filter { program in !program.isFrozen && program.processes.contains { silent.contains($0.pid) } }.map(\.id))
+            if hung != self.hung { self.hung = hung }
+        }
+    }
+
+    /// The programs in the order that was asked for. Rows keep their places while the pointer is
+    /// over them or some are picked: where programs are ended, nothing slides under a click.
+    private func arranged(_ fresh: [Program]) -> [Program] {
+        guard order != .name else { return fresh }
+        let isHeld = isPointed || !selection.isEmpty || cursor != nil
+        guard isUnsorted || !isHeld else {
+            let places = Dictionary(uniqueKeysWithValues: programs.enumerated().map { ($0.element.id, $0.offset) })
+            return fresh.enumerated().sorted { (places[$0.element.id] ?? .max, $0.offset) < (places[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+        }
+        func share(_ program: Program) -> Double {
+            let load = loads[program.id]
+            return (order == .load ? load?.cores : load?.memory.map(Double.init)) ?? -1
+        }
+        // Loads are not known before the second look.
+        isUnsorted = order == .load && loads.values.allSatisfy { $0.cores == nil }
+        return fresh.enumerated().sorted { (share($0.element), $1.offset) > (share($1.element), $0.offset) }.map(\.element)
     }
 
     private func apply(_ fresh: [Program]) {
+        found = fresh
+        let fresh = arranged(fresh)
         // Publishing an identical list would redraw every row for nothing.
         guard fresh != programs else { return }
         programs = fresh
@@ -615,17 +803,18 @@ public final class ProcessesModel {
         }
     }
 
-    private func show(_ notice: Notice) {
+    /// - Parameter retry: What is done once more if the message offers to unlock root access for it.
+    private func show(_ notice: Notice, retry: (@MainActor () -> Void)? = nil) {
         self.notice = notice
+        self.retry = retry
         noticeExpiry?.release()
-        noticeExpiry = context.after(notice.isWarning ? 8 : 5) { [weak self] in self?.notice = nil }
+        noticeExpiry = context.after(notice.isWarning ? 8 : 5) { [weak self] in
+            self?.notice = nil
+            self?.retry = nil
+        }
     }
 
-    private static func snapshot() -> [Program] {
-        Program.group(ProcessTable.snapshot(), frontends: frontends(), excluding: ownRoot)
-    }
-
-    private static func frontends() -> [pid_t: Frontend] {
+    static func frontends() -> [pid_t: Frontend] {
         NSWorkspace.shared.runningApplications.reduce(into: [:]) { result, app in
             let role: Frontend.Role = switch app.activationPolicy {
             case .regular: .regular
@@ -655,16 +844,20 @@ public final class ProcessesModel {
             if program.isSystem {
                 return Notice(title: "\(program.name) was force quit.", detail: "macOS restarts it if it is needed.")
             }
-            return Notice(title: "\(program.name) is gone.", restart: program.id)
+            return Notice(title: "\(program.name) is gone.", offer: .restart(program.id))
         }
+        // What root access would get done is offered along with the lock.
+        let offer: Notice.Offer? = root != .unavailable && stubborn.contains { $0.outcome.obstacle == .privilege } ? .unlock : nil
         guard stubborn.count == 1 else {
-            return Notice(title: "\(stubborn.count) programs resist.", detail: reason(first.outcome, root: root, plural: false), isWarning: true)
+            let isSame = stubborn.allSatisfy { $0.outcome.obstacle == first.outcome.obstacle && $0.outcome.guardian == first.outcome.guardian }
+            return Notice(title: "\(stubborn.count) programs resist.", detail: isSame ? reason(first.outcome, root: root, plural: true) : "Each for a reason of its own.",
+                          isWarning: true, offer: offer)
         }
         let name = first.program.name, outcome = first.outcome
         if first.lostFrontend {
             let count = outcome.remaining == 1 ? "1 process remains" : "\(outcome.remaining) processes remain"
             return Notice(title: "\(name) left the menu bar.",
-                          detail: "\(count) in the background. " + reason(outcome, root: root, plural: outcome.remaining > 1), isWarning: true)
+                          detail: "\(count) in the background. " + reason(outcome, root: root, plural: outcome.remaining > 1), isWarning: true, offer: offer)
         }
         var detail = reason(outcome, root: root, plural: false)
         let title: String
@@ -682,12 +875,12 @@ public final class ProcessesModel {
             title = "\(name) resists."
             if outcome.obstacle == .revived || outcome.obstacle == nil, verdict != .block { detail += " Block it to keep it out." }
         }
-        return Notice(title: title, detail: detail, isWarning: true)
+        return Notice(title: title, detail: detail, isWarning: true, offer: offer)
     }
 
     /// Why a program is still there, in a sentence.
     private static func reason(_ outcome: Outcome, root: RootAccess.State, plural: Bool) -> String {
-        let (it, runs, them) = plural ? ("They", "run", "them") : ("It", "runs", "it")
+        let (it, run, them) = plural ? ("They", "run", "them") : ("It", "runs", "it")
         switch outcome.obstacle {
         case .shielded?:
             guard let guardian = outcome.guardian else { return "A security extension vetoes the kill." }
@@ -697,8 +890,7 @@ public final class ProcessesModel {
         case .unreachable?:
             return "The root helper did not answer. Turn root access off and on again."
         case .privilege?:
-            return root == .unavailable ? "\(it) \(runs) as root, and this build has no root access."
-                : "\(it) \(runs) as root. Unlock root access at the top right."
+            return root == .unavailable ? "\(it) \(run) as root, and this build has no root access." : "\(it) \(run) as root."
         case .revived?, nil:
             return "Something keeps restarting \(them)."
         }

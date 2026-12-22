@@ -138,7 +138,7 @@ struct ProcessesModelTests {
             program("daemon", "/Library/Sync Tools/daemon", .process),
             program("syncdefaultsd", "/usr/libexec/syncdefaultsd", .system),
         ]))
-        #expect(model.sections.map(\.title) == [nil])
+        #expect(model.sections.map(\.title) == ["Apps"])
         #expect(model.visible.map(\.name) == ["Sync", "Notes"])
 
         model.query = "sync"
@@ -236,7 +236,7 @@ struct ProcessesModelTests {
         #expect(sysext.title == "Shield Agent is a system extension.")
         #expect(sysext.detail == "macOS runs it. Switch it off under Login Items & Extensions.")
 
-        #expect(notice(outcome(.privilege), root: .off).detail == "It runs as root. Unlock root access at the top right.")
+        #expect(notice(outcome(.privilege), root: .off).detail == "It runs as root.")
         #expect(notice(outcome(.privilege), root: .unavailable).detail == "It runs as root, and this build has no root access.")
         // A helper that stays silent is our problem, not a shield, and must not be reported as one.
         #expect(notice(outcome(.unreachable)).title == "Shield Agent resists.")
@@ -249,7 +249,7 @@ struct ProcessesModelTests {
         rest.remaining = 2
         let partial = notice(rest, root: .off, lostFrontend: true)
         #expect(partial.title == "Shield Agent left the menu bar.")
-        #expect(partial.detail == "2 processes remain in the background. They run as root. Unlock root access at the top right.")
+        #expect(partial.detail == "2 processes remain in the background. They run as root." && partial.offer == .unlock)
     }
 
     @Test func aShieldedProgramIsMarkedInBothLists() {
@@ -280,14 +280,94 @@ struct ProcessesModelTests {
         let idle = model(.init(userName: "Ada"))
         #expect(idle.headline.title == "Who has to go, Ada?")
         let waiting = model(root: .needsApproval)
-        #expect(waiting.headline.detail?.contains("System Settings") == true)
+        #expect(waiting.headline.detail == "Root access waits for your approval." && waiting.headline.offer?.title == "Open System Settings")
         // The result of an action can offer the way back, and a failure is marked as one.
         let foo = Ended(target: Target(path: "/Applications/Foo.app"), name: "Foo", isApp: true, processes: 1, jobs: [])
-        let gone = model(.init(ended: [foo], notice: .init(title: "Foo is gone.", restart: foo.id)))
+        let gone = model(.init(ended: [foo], notice: .init(title: "Foo is gone.", offer: .restart(foo.id))))
         #expect(gone.headline.offer?.title == "Start again" && !gone.headline.isAlert)
         // Nothing to start again with, no offer.
-        #expect(model(.init(notice: .init(title: "Foo is gone.", restart: foo.id))).headline.offer == nil)
+        #expect(model(.init(notice: .init(title: "Foo is gone.", offer: .restart(foo.id)))).headline.offer == nil)
         #expect(model(.init(notice: .init(title: "Foo resists.", isWarning: true))).headline.isAlert)
+    }
+
+    @Test func theGreetingNamesWhoMostLikelyHasToGo() throws {
+        let names = ["Alpha", "Bravo", "Charlie"]
+        let apps = names.map { program($0, "/Applications/\($0).app/Contents/MacOS/\($0)", .app) }
+        let indexer = program("mds", "/System/Library/Frameworks/Metadata.framework/mds", .system)
+        func greeting(_ fixture: ProcessesModel.Fixture) -> (model: ProcessesModel, headline: Headline) {
+            let model = model(fixture)
+            return (model, model.headline)
+        }
+        // Nobody stands out: how it works.
+        #expect(greeting(.init(programs: apps, loads: [apps[0].id: Load(cores: 0.3, memory: 1)])).headline.offer == nil)
+
+        // An app that hangs comes before one that is only busy.
+        let hangs = greeting(.init(programs: apps, loads: [apps[2].id: Load(cores: 3, memory: 1)], hung: [apps[1].id]))
+        #expect(hangs.headline.detail == "Bravo does not respond." && hangs.headline.offer?.title == "Show it")
+        // The offer puts it under the highlight and ends nothing. From there it is one key.
+        hangs.headline.offer?.run()
+        #expect(hangs.model.cursor == apps[1].id && hangs.model.chosen == [apps[1]] && hangs.model.programs.count == 3)
+        #expect(hangs.model.headline.detail == "Bravo does not respond. Press ↩ to quit it." && hangs.model.headline.offer == nil)
+
+        // Of those that are busy the busiest is named, by the cores it keeps busy.
+        let busy = greeting(.init(programs: apps, loads: [apps[0].id: Load(cores: 0.9, memory: 1), apps[2].id: Load(cores: 2.6, memory: 1)]))
+        #expect(busy.headline.detail == "Charlie keeps 3 cores busy.")
+        #expect(greeting(.init(programs: apps, loads: [apps[0].id: Load(cores: 0.7, memory: 1)])).headline.detail == "Alpha keeps a core busy.")
+
+        // macOS brings its own back: it is named and shown, and ending it is not suggested.
+        let system = greeting(.init(programs: apps + [indexer], loads: [indexer.id: Load(cores: 2, memory: nil)]))
+        #expect(system.headline.detail == "mds keeps 2 cores busy. It is part of macOS.")
+        system.headline.offer?.run()
+        #expect(system.model.tab == .system && system.model.headline.detail == "mds keeps 2 cores busy. It is part of macOS." && system.model.headline.offer == nil)
+        // What the session depends on is never a suspect.
+        let window = program("WindowServer", "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", .system)
+        #expect(window.isProtected && greeting(.init(programs: [window], loads: [window.id: Load(cores: 2, memory: nil)])).headline.offer == nil)
+    }
+
+    @Test func theListIsSortedByWhatIsAskedAndHoldsStillUnderTheHand() {
+        let names = ["Alpha", "Bravo", "Charlie", "Delta"]
+        let apps = names.map { program($0, "/Applications/\($0).app/Contents/MacOS/\($0)", .app) }
+        let loads = [apps[0].id: Load(cores: 0.1, memory: 900), apps[1].id: Load(cores: 0.8, memory: 100), apps[3].id: Load(cores: nil, memory: 500)]
+        let model = model(.init(programs: apps, loads: loads))
+        #expect(model.visible.map(\.name) == names)
+        // What is not known comes last, and among equals the name decides.
+        model.sort(by: .load)
+        #expect(model.visible.map(\.name) == ["Bravo", "Alpha", "Charlie", "Delta"])
+        model.sort(by: .memory)
+        #expect(model.visible.map(\.name) == ["Alpha", "Delta", "Bravo", "Charlie"])
+        model.sort(by: .name)
+        #expect(model.visible.map(\.name) == names)
+        // With every list the choice starts from, the first look already obeys it.
+        #expect(self.model(.init(programs: apps, loads: loads, order: .memory)).visible.first?.name == "Alpha")
+    }
+
+    @Test func aMessageThatMissesRootAccessOffersTheLockAndTriesAgain() {
+        let agent = program("Agent", "/Library/Agent/Agent.app/Contents/MacOS/Agent", .agent)
+        let resists = ProcessesModel.Notice(title: "Agent resists.", detail: "It runs as root.", isWarning: true, offer: .unlock)
+        let locked = model(.init(programs: [agent], tab: .background, notice: resists))
+        #expect(locked.headline.offer?.title == "Unlock root access")
+
+        // A blocked program that still runs lacks nothing but root access. With it, or without a
+        // way to get it, there is nothing to offer.
+        let rule = BlockRule(target: agent.target, name: agent.name, bundleID: nil)
+        let still = model(.init(programs: [agent], rules: [rule], tab: .blocked))
+        #expect(still.headline == Headline(title: "Agent still runs.", detail: "Only root can stop it.", isAlert: true, offer: still.headline.offer))
+        #expect(still.headline.offer?.title == "Unlock root access")
+        #expect(model(.init(programs: [agent], rules: [rule], tab: .blocked), root: .on).headline.title == "1 program stays out.")
+        #expect(model(.init(programs: [agent], rules: [rule], tab: .blocked), root: .unavailable).headline.title == "1 program stays out.")
+        #expect(model(.init(rules: [rule], tab: .blocked)).headline.title == "1 program stays out.")
+
+        // Several that resist for the same reason share a sentence, and for different ones they do not.
+        func outcome(_ obstacle: Obstacle) -> Outcome {
+            var outcome = Outcome()
+            (outcome.remaining, outcome.obstacle) = (1, obstacle)
+            return outcome
+        }
+        let same = ProcessesModel.notice(for: [.init(program: agent, outcome: outcome(.privilege)), .init(program: agent, outcome: outcome(.privilege))], .quit, root: .off)
+        #expect(same.title == "2 programs resist." && same.detail == "They run as root." && same.offer == .unlock)
+        let mixed = ProcessesModel.notice(for: [.init(program: agent, outcome: outcome(.revived)), .init(program: agent, outcome: outcome(.privilege))], .quit, root: .off)
+        #expect(mixed.detail == "Each for a reason of its own." && mixed.offer == .unlock)
+        #expect(ProcessesModel.notice(for: [.init(program: agent, outcome: outcome(.privilege))], .quit, root: .unavailable).offer == nil)
     }
 
     @Test func whatIsForceQuitIsNotedAndStartedAgainWithItsServices() throws {
@@ -324,10 +404,13 @@ struct ProcessesModelTests {
 
         // It has a page of its own, a search, and a command in the palette for each.
         model.tab = .ended
+        // Several of them can come back at once.
+        #expect(model.actions.map(\.label) == ["Start all again"] && model.actions[0].count == 2)
         #expect(model.headline == Headline(title: "2 programs can be started again.", detail: "Each one returns with the services that went with it."))
         #expect(model.scopes.map(\.title).last == "Ended" && model.prompt == "Search ended" && model.visible.isEmpty && !model.canAct)
         #expect(model.commands(matching: "").map(\.title).prefix(2) == ["Start Tunnel again", "Start syncd again"])
-        #expect(model.commands(matching: "tunnel").first?.title == "Start Tunnel again" && model.commands(matching: "tunnel").first?.detail == "3 processes, 2 services")
+        let again = try #require(model.commands(matching: "tunnel").first { $0.title == "Start Tunnel again" })
+        #expect(again.detail == "3 processes, 2 services")
         model.query = "syn"
         #expect(model.visibleEnded.map(\.name) == ["syncd"])
         model.query = ""
@@ -408,5 +491,31 @@ struct ProcessesModelTests {
 
         try #require(model.commands(matching: "").first { $0.title == "Show blocked programs" }).run()
         #expect(model.tab == .blocked)
+
+        // Whoever types the verb means it. What macOS needs is never offered for blocking.
+        #expect(model.commands(matching: "quit ech").prefix(3).map(\.title) == ["Quit Echo", "Quit Echo Agent", "Quit echod"])
+        #expect(model.commands(matching: "Kill echo").first?.detail == "Ends its process")
+        #expect(model.commands(matching: "block ech").filter { $0.title.hasPrefix("Block Ech") }.map(\.title) == ["Block Echo", "Block Echo Agent"])
+        #expect(!model.commands(matching: "block ech").contains { $0.title == "Block echod" })
+    }
+
+    @Test func aTypedVerbEndsAProgramWhileAnotherModuleIsOnScreen() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let process = try fixture.launch("parent")
+        #expect(eventually { fixture.running.count == 2 })
+        let model = liveModel()
+        // What runs is looked up when something is typed, and forgotten when the palette closes.
+        model.seek("")
+        #expect(model.programs.isEmpty)
+        model.seek("k")
+        let order = try #require(model.commands(matching: "kill fixture").first { $0.id == "processes.quit.\(fixture.bundle)" })
+        #expect(order.title == "Kill Fixture" && order.detail == "Ends its process" && order.opensModule)
+        model.seek(nil)
+        #expect(model.programs.isEmpty)
+
+        order.run()
+        #expect(await settled(model) { model.notice != nil })
+        #expect(model.notice?.title == "Fixture is gone." && !process.isRunning && fixture.running.isEmpty)
     }
 }

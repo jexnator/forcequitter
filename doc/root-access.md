@@ -47,6 +47,7 @@ The helper answers typed calls and nothing else: no shell, no generic file acces
 | ------------- | --------------------------- | -------------------------------------- | -------------------------------------------------------------------------- |
 | **Processes** | Terminate                   | A program path and a verdict           | Runs the same termination as the app, as root, see [How It Works](how-it-works.md) |
 | **Processes** | Restore                     | launchd job labels                     | Re-enables jobs in the system domain when you unblock a program and loads them again from `/Library/LaunchDaemons` |
+| **Processes** | Usage                       | Your user identifier                   | Reads processor time and memory of the processes that are not yours. Changes nothing |
 | **Tools**     | Power                       | A power source and named switches      | Sets those switches of `pmset` to 0 or 1 for quiet sleep, nothing else     |
 | **Boost**     | Energy                      | One of the energy modes                | Sets High Power Mode for as long as the boost lasts                        |
 | **Fans**      | Hold, release, report       | A fan plan                             | Holds fan speeds within the limits the fans report, with the heat as guard |

@@ -17,6 +17,12 @@ public enum ProcessesPreview {
         init(_ name: String, root: RootAccess.State = .off, _ fixture: ProcessesModel.Fixture) {
             self.name = name
             self.root = root
+            var fixture = fixture
+            for program in fixture.programs where fixture.loads[program.id] == nil {
+                // Without root access only the load of what belongs to root is known.
+                let isOpen = root == .on || program.processes.contains { $0.uid != 0 }
+                fixture.loads[program.id] = loads[program.name].map { Load(cores: $0.cores, memory: isOpen ? $0.memory : nil) }
+            }
             let real = ProcessesModule.manifest
             manifest = ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary) {
                 ProcessesModel(context: $0, fixture: fixture)
@@ -34,10 +40,14 @@ public enum ProcessesPreview {
             Scene("background", root: .on, .init(programs: running, tab: .background, selection: [vpn.id])),
             Scene("system", .init(programs: running, tab: .system)),
             Scene("search", .init(programs: running, tab: .background, query: "sync")),
+            Scene("hung", .init(programs: running, hung: [apps[4].id])),
+            Scene("busy", .init(programs: running, loads: [huddle.id: Load(cores: 2.36, memory: 1_900 << 20)], order: .load)),
+            Scene("busy-shown", .init(programs: running, loads: [huddle.id: Load(cores: 2.36, memory: 1_900 << 20)], order: .load, selection: [huddle.id])),
+            Scene("frozen", .init(programs: running.map { $0.id == huddle.id ? frozen($0) : $0 }, order: .memory)),
             Scene("gone", .init(programs: running.filter { $0.id != huddle.id }, ended: [gone(huddle)],
-                                notice: .init(title: "Huddle is gone.", restart: huddle.id))),
+                                notice: .init(title: "Huddle is gone.", offer: .restart(huddle.id)))),
             Scene("resists", .init(programs: running, tab: .background,
-                                   notice: .init(title: "Tunnel VPN resists.", detail: "It runs as root. Unlock root access at the top right.", isWarning: true))),
+                                   notice: .init(title: "Tunnel VPN resists.", detail: "It runs as root.", isWarning: true, offer: .unlock))),
             Scene("protected", root: .on, .init(programs: running, diagnoses: [vpn.id: guarded], tab: .background,
                                                 notice: .init(title: "Tunnel VPN is protected.",
                                                               detail: "Tunnel Labs Inc. vetoes the kill. Its launch job is off from the next login.", isWarning: true))),
@@ -52,6 +62,21 @@ public enum ProcessesPreview {
         ]
     }()
 
+    /// What the programs take, by name: cores and megabytes.
+    private nonisolated static let loads: [String: Load] = [
+        "Finder": (0.01, 180), "Huddle": (0.12, 1_420), "Mail": (0.02, 460), "Music": (0.04, 310), "Nimbus Notes": (0, 720), "Safari": (0.23, 3_100), "Terminal": (0.01, 150),
+        "Keymap": (0, 40), "Nimbus Sync": (0.06, 230), "PixelShot": (0, 90), "PrintPilot Agent": (0, 60), "Tunnel VPN": (0.03, 140),
+        "com.nimbus.syncd": (0.01, 30), "fish": (0, 10), "huddle-updater": (0, 20), "telemetryd": (0.02, 20), "com.tunnel.filter": (0.01, 30),
+        "Control Center": (0.01, 90), "Dock": (0, 110), "launchd": (0.01, 20), "loginwindow": (0, 50), "logd": (0.02, 30), "mds": (0.08, 160), "Spotlight": (0, 120),
+        "SystemUIServer": (0, 30), "WindowServer": (0.19, 980),
+    ].mapValues { Load(cores: $0.0, memory: UInt64($0.1) << 20) }
+
+    /// The same program told to stand still.
+    private static func frozen(_ program: Program) -> Program {
+        Program(id: program.id, name: program.name, kind: program.kind,
+                processes: program.processes.map { ProcessEntry(pid: $0.pid, parent: $0.parent, uid: $0.uid, path: $0.path, isStopped: true) })
+    }
+
     /// A program as it stands on the list once it was force quit, with the jobs that went with it.
     private static func gone(_ program: Program, services: Int = 0) -> Ended {
         let jobs = (0..<services).map { index in
@@ -59,7 +84,7 @@ public enum ProcessesPreview {
             return Unloaded(service: LaunchdService(domain: isSystem ? "system" : "gui/501", label: label),
                             file: "/Library/\(isSystem ? "LaunchDaemons" : "LaunchAgents")/\(label).plist", digest: "", program: nil)
         }
-        return Ended(target: program.target, name: program.name, isApp: true, at: Date(timeIntervalSince1970: 1_797_775_260), boot: 0,
+        return Ended(target: program.target, name: program.name, isApp: true, at: Date(timeIntervalSince1970: 1_797_775_260), boot: "",
                      processes: program.processes.count, jobs: jobs)
     }
 
@@ -74,7 +99,7 @@ public enum ProcessesPreview {
         return [
             (Scene("film", .init(programs: running)), 1.5),
             (Scene("film", .init(programs: running, selection: [huddle.id])), 1.0),
-            (Scene("film", .init(programs: afterQuit, ended: [gone(huddle)], notice: .init(title: "Huddle is gone.", restart: huddle.id))), 1.8),
+            (Scene("film", .init(programs: afterQuit, ended: [gone(huddle)], notice: .init(title: "Huddle is gone.", offer: .restart(huddle.id)))), 1.8),
             (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, notice: greeting)), 1.0),
             (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, selection: Set(banned.map(\.id)), notice: greeting)), 1.1),
             (Scene("film", root: .on, .init(programs: afterBlock, tab: .background, notice: .init(title: "2 programs stay out."))), 1.8),

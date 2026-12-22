@@ -1,5 +1,7 @@
+import Darwin
 import Dispatch
 import ForcequitterKit
+import Foundation
 import ModuleKit
 import ProcessesCore
 
@@ -11,6 +13,36 @@ enum Engine {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: work()) }
         }
+    }
+
+    /// One look at the Mac.
+    struct Look: Sendable {
+        let programs: [Program]
+        /// What each process has used so far, as far as it may be read.
+        let usages: [pid_t: Usage]
+        let at: TimeInterval
+    }
+
+    /// How far a look reaches into what belongs to other users.
+    enum Reach: Sendable {
+        /// Not at all, which takes a few milliseconds.
+        case own
+        /// Their processor time, which anyone may know.
+        case time
+        /// All of it, read by the root helper.
+        case all
+    }
+
+    /// What runs, and what it has used so far.
+    static func look(_ frontends: [pid_t: Frontend], excluding own: String?, reach: Reach) -> Look {
+        let table = ProcessTable.snapshot()
+        let now = ProcessInfo.processInfo.systemUptime, user = getuid()
+        var usages = Usage.read(table.lazy.map(\.pid))
+        if reach != .own {
+            let told = reach == .all ? try? RootAccess.send(UsageCall(reader: user)).get() : nil
+            usages.merge(told ?? Usage.overheard(by: user)) { own, _ in own }
+        }
+        return Look(programs: Program.group(table, frontends: frontends, excluding: own), usages: usages, at: now)
     }
 
     /// Ends a target with the user's privileges first. Only what belongs to another user goes to

@@ -16,6 +16,8 @@ import Testing
     private let reviewed: [String: Set<String>] = [
         // One shot, set off by a kernel event: it batches a burst of forks into a single scan.
         "ProcessesCore/Sentinel.swift": ["asyncAfter"],
+        // A check run from the command line instead of the app: the span between its two looks.
+        "Processes/Check.swift": ["Thread.sleep"],
         // Runs inside the helper, never in the app: a bounded wait between attempts while macOS
         // lets go of the fans.
         "FansCore/FanControl.swift": ["Thread.sleep"],

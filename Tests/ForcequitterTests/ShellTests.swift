@@ -100,7 +100,8 @@ struct ShellTests {
 
         #expect(press(shell, Code.k, "k", .command))
         #expect(shell.overlay == .palette && shell.prompt == "Run a command")
-        #expect(shell.headline.title == "What now, jexnator?")
+        // Before anything is typed, the line below says by example what it understands.
+        #expect(shell.headline == Headline(title: "What now, jexnator?", detail: "Try “quit mail”."))
         // Typed text goes to the palette now, not to the module's search.
         shell.text = "blocked"
         #expect(module.query.isEmpty)
@@ -116,7 +117,7 @@ struct ShellTests {
         #expect(press(shell, Code.up) && shell.highlighted == 1)
         shell.text = "zzz"
         #expect(shell.commands.isEmpty && shell.highlighted == 0)
-        #expect(shell.headline.detail == "No command matches “zzz”.")
+        #expect(shell.headline.detail == "No match for “zzz”.")
 
         // Escape first empties the field, then leaves the palette.
         #expect(press(shell, Code.escape) && shell.overlay == .palette && shell.text.isEmpty)

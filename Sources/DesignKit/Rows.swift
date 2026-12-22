@@ -134,22 +134,75 @@ public struct TileGlyph: View {
     }
 }
 
-public struct SectionTitle: View {
+/// The heading of a part of a list, with room at its far end for what concerns all of it.
+public struct SectionTitle<Trailing: View>: View {
     private let title: String
+    private let trailing: Trailing
 
-    public init(_ title: String) {
+    public init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
+        self.trailing = trailing()
     }
 
     public var body: some View {
-        Text(title.uppercased())
-            .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.8)
-            .foregroundStyle(Theme.tertiary)
-            .padding(.horizontal, 10)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 10.5, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(Theme.tertiary)
+                .accessibilityAddTraits(.isHeader)
+            if Trailing.self != EmptyView.self {
+                Spacer(minLength: 8)
+                trailing
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+    }
+}
+
+extension SectionTitle where Trailing == EmptyView {
+    public init(_ title: String) {
+        self.init(title) {}
+    }
+}
+
+/// What a list is sorted by, small enough to stand in its heading: a click on a word sorts by it.
+public struct SortKeys<Value: Hashable>: View {
+    private let keys: [(value: Value, title: String)]
+    private let selection: Value
+    private let onSelect: (Value) -> Void
+
+    public init(_ keys: [(Value, String)], selection: Value, onSelect: @escaping (Value) -> Void) {
+        self.keys = keys.map { (value: $0.0, title: $0.1) }
+        self.selection = selection
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
+        HStack(spacing: 2) {
+            ForEach(keys, id: \.value) { key in
+                let isOn = key.value == selection
+                Button { onSelect(key.value) } label: {
+                    Text(key.title)
+                        .font(.system(size: 11, weight: isOn ? .semibold : .medium))
+                        .foregroundStyle(isOn ? Theme.primary : Theme.tertiary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(isOn ? Theme.control : .clear, in: Capsule(style: .circular))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyTarget(activate: { onSelect(key.value) })
+                .help("Sort by \(key.title.lowercased())")
+                .accessibilityLabel("Sort by \(key.title.lowercased())")
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
+        .fixedSize()
+        // The words stand on the line of the title without making it any taller.
+        .padding(.vertical, -4)
     }
 }
 

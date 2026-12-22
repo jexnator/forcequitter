@@ -6,12 +6,15 @@ public struct ProcessEntry: Hashable, Sendable {
     public let parent: pid_t
     public let uid: uid_t
     public let path: String
+    /// It was told to stand still, and stands still until it is told to go on.
+    public let isStopped: Bool
 
-    public init(pid: pid_t, parent: pid_t, uid: uid_t, path: String) {
+    public init(pid: pid_t, parent: pid_t, uid: uid_t, path: String, isStopped: Bool = false) {
         self.pid = pid
         self.parent = parent
         self.uid = uid
         self.path = path
+        self.isStopped = isStopped
     }
 }
 
@@ -32,7 +35,8 @@ public enum ProcessTable {
             return table.prefix(size / stride).compactMap { info in
                 let pid = info.kp_proc.p_pid
                 guard pid > 0, let path = path(of: pid) else { return nil }
-                return ProcessEntry(pid: pid, parent: info.kp_eproc.e_ppid, uid: info.kp_eproc.e_ucred.cr_uid, path: path)
+                return ProcessEntry(pid: pid, parent: info.kp_eproc.e_ppid, uid: info.kp_eproc.e_ucred.cr_uid, path: path,
+                                    isStopped: info.kp_proc.p_stat == CChar(SSTOP))
             }
         }
         return []
