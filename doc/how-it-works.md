@@ -192,7 +192,8 @@ Each module stands on what macOS offers for its job. Where that is not a documen
 | **Boost**             | [Priorities and signals](#who-gets-the-fast-cores), the kernel's account of the time a process spent on the fast cores, `pmset` for High Power Mode                                |
 | **Capture**           | ScreenCaptureKit for pictures and recordings, AVFoundation for the movie (H.264 in an MP4), Vision for text                                                                       |
 | **Radar**             | Echo requests over an unprivileged socket, Bonjour for what devices announce, the [neighbour table](#who-is-on-the-network) of the kernel, `networkQuality` for the speed test, a `pf` anchor for the fence |
-| **Lockdown**          | A `pf` anchor that blocks all traffic, hooked in next to whatever rules are there                                                                                                 |
+| **Lockdown**          | A `pf` anchor that blocks all traffic, hooked in next to whatever rules are there, and reported as up only while the packet filter really runs with it; Core Audio for every device that can be silenced, and not only the ones in use |
+| **Tools**             | A power assertion to stay awake, listed by `pmset -g assertions` under the app's name; the kernel's word for the end of a process; a window between the desktop and the apps while presenting; an event tap for clean mode; `pmset` for quiet sleep |
 | **Storage**           | A walk that takes whole folders from the kernel at once, on several cores: no link followed, no volume left, a file with several names counted once, nothing fetched from a cloud; then [rules for what can go](#what-can-go) |
 | **Launcher**          | The folders apps live in, and the index Spotlight keeps anyway                                                                                                                    |
 

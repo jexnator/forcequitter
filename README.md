@@ -114,11 +114,11 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Battery**   | How long it lasts, where the power goes and who works hardest; health and heat; uses the battery down to a level although plugged in | Root access, for the discharge and Low Power Mode |
 | **Fans**      | Quiet, cool, full or a speed of your own for each fan, with a guard nothing switches off                                  | Root access                                   |
 | **Boost**     | The app in front gets the fast cores; the others are slowed or frozen while they wait, and the page shows what that wins  | Root access, for fans and High Power Mode     |
-| **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; recordings; the latest ones to drag out   | Screen Recording                              |
+| **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; recordings; the latest ones to drag out   | Screen & System Audio Recording               |
 | **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for silent devices and the fence |
-| **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
+| **Lockdown**  | Lock the screen, mute every microphone, clear the clipboard and quit the apps you chose, in one move; sealing off also cuts every network and ejects every volume | Root access, for sealing off |
 | **Storage**   | One scan for everything that can go, and one click to clean it; a map of where the room went; apps removed with their leftovers | Full Disk Access                        |
-| **Tools**     | Keep awake, clean mode for wiping the keyboard, eject all, quiet sleep                                                    | Accessibility for clean mode, root access for quiet sleep |
+| **Tools**     | Keep awake for a while, or until an app or a command is done; cover the desktop to present; clean mode for wiping keys and screen; eject all; quiet sleep | Accessibility for clean mode, root access for quiet sleep |
 | **Launcher**  | Apps, files and sums in the command palette, found by beginnings and initials too                                         | Nothing                                       |
 
 <div align="center">
@@ -215,7 +215,7 @@ Forcequitter is built from source. One command builds, signs and installs it.
 make uninstall
 ```
 
-This lifts every block, re-enables the launchd jobs Forcequitter disabled, turns off root access and launch at login, then removes the app. Do not just drag the app to the Trash while programs are blocked: their launchd jobs would stay disabled.
+This lifts every block, re-enables the launchd jobs Forcequitter disabled, puts the sleep settings back, turns off root access and launch at login, then removes the app. Do not just drag the app to the Trash while programs are blocked: their launchd jobs would stay disabled.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -250,7 +250,8 @@ Shortcuts that work in every app, each of which can be given other keys or none 
 | **⌃⌥↩** and **⌃⌥C**              | Window fills its display, window to the centre                    |
 | **⌃⌥⌘ ← →**                      | Window to the previous or the next display                        |
 | **⌃⌥⌫**                          | Window back where it was before it was sent to a place            |
-| **None until you set them**      | The palette, mute sound, mute the microphone, one per window profile |
+| **⌃⌥⌘L**                         | Lockdown: lock, mute, clear and quit                              |
+| **None until you set them**      | The palette, mute sound, mute the microphone, one per window profile, seal off, keep awake, present, clean mode, eject all, light or dark |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -318,7 +319,6 @@ A profile keeps which apps are open, where every window is, to the point, and on
 <div align="center">
   <img src="doc/img/windows-dark.png" alt="A window profile with a picture of every desktop, and what can be done with it" width="285">
   <img src="doc/img/sound-light.png" alt="Sound: where it goes, who plays, and the other devices" width="285">
-  <img src="doc/img/tools-active-dark.png" alt="Tools with keep awake on" width="285">
 </div>
 
 ### Captures and Recordings
@@ -337,12 +337,22 @@ The latest ones stand below as pictures, wherever they were saved. A click unfol
 
 ### The Network Around You
 
-Radar shows the devices on your network by how fast they answer, says what each most likely is, which ones are new and which were here before and are away. macOS shows an app only who answers; with root access Radar finds the silent ones too. It listens to what they announce over Bonjour: the name their owner gave them, their model, and what they offer. A shared folder, a shared screen or a remote login opens from the list. A device can be asked, looked at closer, named, and shut out of this Mac, and the list copied as a table. The speed test measures both ways and the delay while the line is busy, and says what the line is good for and what holds it back. Lockdown locks, mutes and clears in one move, and seals the Mac off from every network if asked.
+Radar shows the devices on your network by how fast they answer, says what each most likely is, which ones are new and which were here before and are away. macOS shows an app only who answers; with root access Radar finds the silent ones too. It listens to what they announce over Bonjour: the name their owner gave them, their model, and what they offer. A shared folder, a shared screen or a remote login opens from the list. A device can be asked, looked at closer, named, and shut out of this Mac, and the list copied as a table. The speed test measures both ways and the delay while the line is busy, and says what the line is good for and what holds it back.
 
 <div align="center">
   <img src="doc/img/radar-picked-dark.png" alt="Devices on the network, one of them picked" width="285">
   <img src="doc/img/radar-speed-dark.png" alt="A speed measurement" width="285">
+</div>
+
+### Leaving the Desk, or Staying at It
+
+Lockdown is one press from any app: the screen locks, every microphone and speaker falls silent, the clipboard is cleared and the apps you chose quit. Sealing off goes further. Every network is cut, volumes are ejected, and it stays that way, also if Forcequitter is quit, until you lift it with Touch ID or your password. What could not be done is said, not glossed over.
+
+Tools are for the opposite. The Mac stays awake for half an hour, until 17:30, or until the command in your terminal is done; the kernel says when, nobody keeps looking. Presenting puts a calm surface over the desktop of every display. Clean mode turns the screen black, so that every smudge shows, and takes every key while you wipe. A volume that does not want to go names the app that holds it.
+
+<div align="center">
   <img src="doc/img/lockdown-light.png" alt="Lockdown and what it does" width="285">
+  <img src="doc/img/tools-active-dark.png" alt="Tools: kept awake until a build is done, while presenting" width="285">
 </div>
 
 ### Room on the Disk
@@ -452,6 +462,7 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-battery`                               | Charge, flow and health next to `pmset`; sets the energy modes to what they are |
 | `--check-boost`                                 | Slows and freezes a program of its own and measures it; what a change of apps costs |
 | `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again                   |
+| `--check-lockdown`, `--check-tools`             | What a lockdown would find to lock, silence and eject; what the tools have to work with |
 | `--check-windows`, `--check-windows-move`       | Windows within reach on every desktop; sends two of them aside and back       |
 | `--check-windows-desktops`                      | Brings a small window of its own to another desktop and back                  |
 | `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what a scan finds, timed      |

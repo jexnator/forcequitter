@@ -30,12 +30,12 @@ flowchart TD
 | `Hardware`           | Hardware and other desktops over undocumented interfaces, each behind a protocol        | IOKit, CoreGraphics |
 | `<Name>Core`         | Logic of one module, and what the helper does for it         | ForcequitterKit, system frameworks without interface code |
 | `DesignKit`          | Tokens, the mark, shared controls and rows                   | SwiftUI, AppKit                    |
-| `ModuleKit`          | Module contract, registry, context, pulse, helper client     | ForcequitterKit, SwiftUI           |
-| `<Name>`             | Views of one module and its conformance to the contract      | Its core, ModuleKit, DesignKit     |
+| `ModuleKit`          | Module contract, registry, context, pulse, helper client     | ForcequitterKit, Hardware, SwiftUI |
+| `<Name>`             | Views of one module and its conformance to the contract      | Its core, ModuleKit, DesignKit, other cores |
 | `Forcequitter`       | The shell. The only target that knows every module           | Everything                         |
 | `ForcequitterHelper` | The root helper: a router and the cores                      | ForcequitterKit, cores             |
 
-A new module is two targets, one line in `Package.swift` and one line in `Roster.swift`.
+A new module is two targets, one line in `Package.swift` and one line in `Roster.swift`. What it takes from another core only for its work in the app stands under `app` in that line, so that it never ends up in the root helper.
 
 ## Modules
 
@@ -51,9 +51,9 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | Boost     | `ProcessesCore`, `TelemetryCore`, `FansCore`, `ToolsCore` | Energy modes, a fan plan | Slowing and freezing, set off by app switches; a fan plan, held by the helper |
 | Capture   | ScreenCaptureKit, AVFoundation, Vision | None                         | A recording, a pinned capture                      |
 | Radar     | `TelemetryCore`         | Read the neighbour table, raise the fence   | The fence, renewed every 30 s while devices are shut out |
-| Lockdown  | `Hardware`, `ToolsCore` | Block all traffic, lift it, Wi-Fi, report   | A seal, in force until it is lifted                |
+| Lockdown  | `Hardware`, `ToolsCore`; `SoundCore` in the app | Block all traffic, lift it, Wi-Fi, report | A seal, in force until it is lifted and looked at every 30 s; what to say when you are back, set off by unlocking |
 | Storage   | `getattrlistbulk`, `ProcessesCore` | None                             | Nothing by itself; a scan or a cleaning runs to its end |
-| Tools     | `Hardware`              | Power switches for quiet sleep              | Keep awake, clean mode                             |
+| Tools     | `Hardware`; `ProcessesCore` in the app | Power switches for quiet sleep | Keep awake, with one timer or one process to wait for; the cover while presenting; clean mode; Bluetooth, set off by sleeping and waking |
 | Launcher  | Spotlight's index       | None                                        | Nothing                                            |
 
 ## The Module Contract
@@ -130,4 +130,4 @@ Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `
 | `windows.json`                                                           | Window profiles, one picture per desk setup, and which one goes into place by itself                          |
 | `radar.json`, `radar-view.json`, `speed.json`                            | Names given to devices, which are shut out, what each was last known as, when and on which network, the view, past speed measurements |
 | `capture.json`, `storage.json`                                           | Recording sound, the folder last saved to; how apps are sorted, what is never ticked, what the last cleaning freed, counting cloud folders |
-| `boost.json`, `fans.json`, `battery.json`, `lockdown.json`, `tools.json` | What each of these modules was asked to do                                                                    |
+| `boost.json`, `fans.json`, `battery.json`, `lockdown.json`, `tools.json` | What each of these modules was asked to do, and what it still has to put back                                 |
