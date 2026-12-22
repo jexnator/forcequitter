@@ -207,7 +207,7 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
     }
 
     var isAttended: Bool {
-        CGDisplayIsAsleep(CGMainDisplayID()) == 0 && (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool != true
+        CGDisplayIsAsleep(CGMainDisplayID()) == 0 && !ScreenLock.isLocked
     }
 
     func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
@@ -222,10 +222,10 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
         case .displays:
             [(.default, NSApplication.didChangeScreenParametersNotification)]
         case .arrival:
-            // No document names a word for the unlocked screen. Without it the app that comes to
-            // the front after the lock screen says as much.
+            // Should macOS keep silent about the unlocked screen, the app that comes to the front
+            // after it says as much.
             [(workspace, NSWorkspace.screensDidWakeNotification), (workspace, NSWorkspace.didActivateApplicationNotification),
-             (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked"))]
+             (DistributedNotificationCenter.default(), ScreenLock.unlocked)]
         }
         tokens.all = names.map { center, name in (center, center.addObserver(forName: name, object: nil, queue: .main) { _ in onChange() }) }
         return {

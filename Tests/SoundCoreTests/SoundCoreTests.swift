@@ -1,6 +1,7 @@
 import CoreAudio
 import Foundation
 import Testing
+import TestSupport
 @testable import SoundCore
 
 struct SoundDeviceTests {
@@ -27,43 +28,6 @@ struct SoundDeviceTests {
     }
 }
 
-/// Microphones that can be plugged, unplugged and unmuted behind the back of the mute.
-private final class Rack: SoundSystem, @unchecked Sendable {
-    private let lock = NSLock()
-    private var into: [SoundDevice]
-    private var changed: (@Sendable () -> Void)?
-    private var watched: [Attention] = []
-
-    init(_ microphones: [SoundDevice]) { into = microphones }
-
-    var watches: [Attention] { lock.withLock { watched } }
-    var isWatched: Bool { lock.withLock { changed != nil } }
-    subscript(uid: String) -> SoundDevice? { lock.withLock { into.first { $0.uid == uid } } }
-
-    /// Something outside changes the microphones, and Core Audio says so.
-    func disturb(_ change: (inout [SoundDevice]) -> Void) {
-        lock.withLock {
-            change(&into)
-            return changed
-        }?()
-    }
-
-    func devices(_ direction: Direction) -> [SoundDevice] { direction == .input ? lock.withLock { into } : [] }
-    func cameras() -> [Camera] { [] }
-    func programs() -> [Program]? { [] }
-    func choose(_ device: UInt32, for direction: Direction) -> Bool { false }
-    func setVolume(_ volume: Double, of device: UInt32, _ direction: Direction) -> Bool { set(device) { $0.volume = volume } }
-    func setMuted(_ isMuted: Bool, of device: UInt32, _ direction: Direction) -> Bool { set(device) { $0.isMuted = isMuted } }
-    func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
-        lock.withLock { changed = onChange; watched.append(what) }
-        return { [self] in lock.withLock { changed = nil } }
-    }
-
-    private func set(_ device: UInt32, _ change: (inout SoundDevice) -> Void) -> Bool {
-        lock.withLock { into.firstIndex { $0.id == device }.map { change(&into[$0]) } != nil }
-    }
-}
-
 @MainActor
 @Suite(.serialized)
 struct MicMuteTests {
@@ -76,14 +40,14 @@ struct MicMuteTests {
     }
 
     @Test func everyMicrophoneIsMutedAndGivenBackTheWayItWas() {
-        let rack = Rack([builtIn, desk, phone])
+        let rack = FakeSound(inputs: [builtIn, desk, phone])
         var remembered: [String: Double] = [:]
         let mute = MicMute(rack) { remembered = $0 }
         mute.mute()
         // Also the one macOS does not listen through: an app may do so. One that has neither a
         // mute nor a level is left as it is.
         #expect(rack["built-in"]?.isMuted == true && rack["desk"]?.volume == 0 && rack["phone"] == phone)
-        #expect(!mute.isKept && !rack.isWatched && remembered == ["built-in": 0.8, "desk": 0.6])
+        #expect(!mute.isKept && !(rack.listenerCount > 0) && remembered == ["built-in": 0.8, "desk": 0.6])
         // Muting what is muted changes nothing about what is remembered.
         mute.mute()
         #expect(remembered == ["built-in": 0.8, "desk": 0.6])
@@ -92,24 +56,24 @@ struct MicMuteTests {
     }
 
     @Test func keptMutedWhateverUnmutesOneIsUndone() async {
-        let rack = Rack([builtIn, desk]), mute = MicMute(rack)
+        let rack = FakeSound(inputs: [builtIn, desk]), mute = MicMute(rack)
         mute.keepMuted()
         mute.keepMuted()
         // It hears about microphones only: who plays what is none of its business.
         #expect(mute.isKept && rack.watches == [.microphones])
-        rack.disturb { $0[0].isMuted = false }
+        rack.happen(into: { $0[0].isMuted = false })
         await settle { rack["built-in"]?.isMuted == true }
-        rack.disturb { $0[1].volume = 0.9 }
+        rack.happen(into: { $0[1].volume = 0.9 })
         await settle { rack["desk"]?.volume == 0 }
         // A headset is plugged in and becomes the microphone.
-        rack.disturb { $0.append(SoundDevice(id: 4, uid: "headset", name: "Headset", kind: .bluetooth, volume: 0.5, isMuted: false)) }
+        rack.happen(into: { $0.append(SoundDevice(id: 4, uid: "headset", name: "Headset", kind: .bluetooth, volume: 0.5, isMuted: false)) })
         await settle { rack["headset"]?.isMuted == true }
         #expect(rack["built-in"]?.isMuted == true && rack["desk"]?.volume == 0 && rack["headset"]?.isMuted == true)
 
         // Released, each is back where the user had it, not where the mute last found it.
         mute.release()
-        #expect(!mute.isKept && !rack.isWatched && rack["desk"]?.volume == 0.6 && rack["built-in"]?.isMuted == false && rack["headset"]?.isMuted == false)
-        rack.disturb { $0[0].isMuted = true }
+        #expect(!mute.isKept && !(rack.listenerCount > 0) && rack["desk"]?.volume == 0.6 && rack["built-in"]?.isMuted == false && rack["headset"]?.isMuted == false)
+        rack.happen(into: { $0[0].isMuted = true })
         #expect(rack["built-in"]?.isMuted == true, "whoever mutes one from now on is left alone")
     }
 
@@ -117,11 +81,11 @@ struct MicMuteTests {
         // Muted here before the Mac was restarted: what was remembered brings it back.
         var silent = desk
         silent.volume = 0
-        var rack = Rack([builtIn, silent]), remembered: [String: Double] = [:]
+        var rack = FakeSound(inputs: [builtIn, silent]), remembered: [String: Double] = [:]
         MicMute(rack, before: ["desk": 0.6]).unmute()
         #expect(rack["desk"]?.volume == 0.6)
         // One that is unplugged right now waits for its turn.
-        rack = Rack([builtIn])
+        rack = FakeSound(inputs: [builtIn])
         MicMute(rack, before: ["desk": 0.6, "built-in": 0.8]) { remembered = $0 }.unmute()
         #expect(remembered == ["desk": 0.6])
 
@@ -129,19 +93,78 @@ struct MicMuteTests {
         // also if something else had muted it. Giving back alone leaves it as it was found.
         var muted = builtIn
         muted.isMuted = true
-        rack = Rack([muted, silent])
+        rack = FakeSound(inputs: [muted, silent])
         MicMute(rack).release()
         #expect(rack["built-in"]?.isMuted == true)
         MicMute(rack).unmute()
         #expect(rack["built-in"]?.isMuted == false && rack["desk"]?.volume == 0)
         silent.isDefault = true
-        rack = Rack([silent])
+        rack = FakeSound(inputs: [silent])
         MicMute(rack).unmute()
         #expect(rack["desk"]?.volume == 0.5)
         // One that was turned up meanwhile is not turned down again.
-        rack = Rack([builtIn, desk])
+        rack = FakeSound(inputs: [builtIn, desk])
         MicMute(rack, before: ["desk": 0.1]).unmute()
         #expect(rack["desk"]?.volume == 0.6)
+    }
+}
+
+struct HushTests {
+    private let speakers = SoundDevice(id: 1, uid: "speakers", name: "Speakers", kind: .builtIn, volume: 0.4, isMuted: false, isDefault: true)
+    private let builtIn = SoundDevice(id: 2, uid: "built-in", name: "Built-in Mic", kind: .builtIn, volume: 0.8, isMuted: false, isDefault: true)
+    private let headset = SoundDevice(id: 3, uid: "headset", name: "Headset", kind: .usb, volume: 0.6)
+    private let phone = SoundDevice(id: 4, uid: "phone", name: "Phone", kind: .phone)
+
+    @Test func everyDeviceIsSilencedAndGivenBackTheWayItWas() {
+        let system = FakeSound(outputs: [speakers, phone], inputs: [builtIn, headset, SoundDevice(id: 5, uid: "lamp", name: "Lamp", volume: 0)])
+        var hush = Hush()
+        #expect(hush.isEmpty)
+        hush.silence(system)
+        // One without a mute is turned all the way down. One that was silent before is not on record,
+        // and one that macOS cannot silence is left alone.
+        #expect(system.silent == ["speakers", "built-in", "headset", "lamp"] && system["headset"]?.volume == 0 && system["phone"] == phone)
+        #expect(hush == Hush(outputs: ["speakers": 0.4], inputs: ["built-in": 0.8, "headset": 0.6]))
+        // A second time changes nothing about what is remembered.
+        hush.silence(system)
+        #expect(hush.inputs == ["built-in": 0.8, "headset": 0.6])
+        hush.giveBack(system)
+        #expect(system["speakers"] == speakers && system["built-in"] == builtIn && system["headset"] == headset && system.silent == ["lamp"])
+    }
+
+    @Test func whatSomebodyTurnedOnAgainIsTheirs() {
+        let system = FakeSound(outputs: [speakers], inputs: [builtIn, headset])
+        var hush = Hush()
+        hush.silence(system)
+        system.happen(into: { $0[1].volume = 0.2 })
+        hush.settle(system)
+        #expect(hush == Hush(outputs: ["speakers": 0.4], inputs: ["built-in": 0.8]))
+        // One that is unplugged right now stays on record until it is back.
+        system.happen(into: { $0.removeFirst() })
+        hush.settle(system)
+        #expect(hush.inputs == ["built-in": 0.8])
+        hush.giveBack(system)
+        #expect(system["headset"]?.volume == 0.2 && system.silent.isEmpty)
+    }
+
+    @Test func aDisplayTurnsItselfDownAndUpAgain() async {
+        let system = FakeSound(outputs: [SoundDevice(id: 9, name: "Wide Display", kind: .display, isDefault: true)]), panel = FakeDisplaySound(30)
+        let was = await Hush.turnDownDisplay(system, panel.sound)
+        #expect(was?.name == "Wide Display" && was?.level == 0.6 && panel.volume == 0)
+        // It was turned down already: nothing to remember.
+        #expect(await Hush.turnDownDisplay(system, panel.sound) == nil)
+        await Hush(displays: ["Wide Display": 0.6]).turnUpDisplays(panel.sound)
+        #expect(panel.volume == 30)
+        // Somebody has turned it up meanwhile.
+        panel.turn(to: 10)
+        await Hush(displays: ["Wide Display": 0.6]).turnUpDisplays(panel.sound)
+        #expect(panel.volume == 10)
+        // Speakers macOS can mute are no matter for the display behind them.
+        #expect(await Hush.turnDownDisplay(FakeSound(outputs: [speakers]), panel.sound) == nil && panel.volume == 10)
+    }
+
+    @Test func aRecordSurvivesTheApp() throws {
+        let hush = Hush(outputs: ["speakers": 0.4], inputs: ["built-in": 0.8], displays: ["Wide Display": 0.6])
+        #expect(try JSONDecoder().decode(Hush.self, from: JSONEncoder().encode(hush)) == hush)
     }
 }
 

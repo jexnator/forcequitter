@@ -34,11 +34,7 @@ public final class MicMute {
         for device in system.devices(.input) where device.canBeSilenced && !device.isSilent {
             // While they are kept silent, only the first look at one shows how the user had it set.
             if !isKept || before[device.uid] == nil { before[device.uid] = device.volume ?? 1 }
-            if device.isMuted != nil {
-                system.setMuted(true, of: device.id, .input)
-            } else {
-                system.setVolume(0, of: device.id, .input)
-            }
+            system.silence(device, .input)
         }
     }
 
@@ -60,7 +56,7 @@ public final class MicMute {
         var known = before
         for device in system.devices(.input) {
             guard let level = known.removeValue(forKey: device.uid), device.isSilent else { continue }
-            open(device, to: level)
+            system.open(device, to: level, .input)
         }
         // One that is unplugged right now gets its turn when it is back.
         before = known
@@ -70,14 +66,6 @@ public final class MicMute {
     /// also if it was silent before.
     public func unmute() {
         release()
-        if let main = system.devices(.input).first(where: \.isDefault), main.isSilent { open(main, to: 0.5) }
-    }
-
-    private func open(_ device: SoundDevice, to level: Double) {
-        if device.isMuted != nil {
-            system.setMuted(false, of: device.id, .input)
-        } else {
-            system.setVolume(level, of: device.id, .input)
-        }
+        if let main = system.devices(.input).first(where: \.isDefault), main.isSilent { system.open(main, to: 0.5, .input) }
     }
 }

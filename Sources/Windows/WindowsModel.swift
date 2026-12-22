@@ -607,7 +607,7 @@ public final class WindowsModel {
     private func hear(_ news: Arrangement.News, of name: String) {
         switch news {
         case .opening(let apps):
-            show(Headline(title: "Opening \(Self.list(apps)).", detail: "Their windows go to their places as they come up."), staying: true)
+            show(Headline(title: "Opening \(apps.spoken).", detail: "Their windows go to their places as they come up."), staying: true)
         case .moved:
             if isOnScreen { look() }
         case .following(let placed):
@@ -649,7 +649,7 @@ public final class WindowsModel {
     static func account(of outcome: Arrangement.Outcome) -> String {
         let count = (outcome.cause == .desk ? "This desk is back: " : "")
             + (outcome.placed == outcome.total ? count(outcome.placed, "window") : "\(outcome.placed) of \(count(outcome.total, "window"))")
-        if !outcome.missing.isEmpty { return "\(count). \(list(outcome.missing)) \(outcome.missing.count == 1 ? "is" : "are") not on this Mac." }
+        if !outcome.missing.isEmpty { return "\(count). \(outcome.missing.spoken) \(outcome.missing.count == 1 ? "is" : "are") not on this Mac." }
         if outcome.placed < outcome.total { return "\(count). The others were not within reach." }
         if outcome.strays > 0 {
             return "\(count). \(outcome.strays) \(outcome.strays == 1 ? "stays" : "stay") on another desktop" + (outcome.isBound ? ": macOS moves whole apps only." : ".")
@@ -722,11 +722,6 @@ public final class WindowsModel {
             }
         }
         arrivalWatch = context.hold("Waits until the screen is unlocked") { stop() }
-    }
-
-    /// "Mail", "Mail and Notes", "Mail, Notes and Xcode".
-    static func list(_ names: [String]) -> String {
-        names.count < 2 ? names.first ?? "" : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
     }
 
     // MARK: Permission and notices

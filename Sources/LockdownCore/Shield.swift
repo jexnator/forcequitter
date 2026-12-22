@@ -38,9 +38,9 @@ public struct Shield: Sendable {
         filter = PacketFilter(.lockdown, run: run, base: base, directory: directory)
     }
 
-    /// Whether the block is in force: its rules are loaded and the filter is running.
+    /// Whether the block is in force: its rules are loaded and the filter asks them.
     public var isUp: Bool {
-        filter.rules.contains("block drop quick all") && filter.isRunning
+        filter.rules.contains("block drop quick all") && filter.isInForce
     }
 
     public func raise() -> ShieldReport {

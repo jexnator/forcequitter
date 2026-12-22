@@ -87,7 +87,7 @@ enum Preview {
             return (scene.name, shell)
         }
         scenes += LockdownPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: .on)
+            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: scene.hasRoot ? .on : .off)
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }

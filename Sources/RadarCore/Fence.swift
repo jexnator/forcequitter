@@ -75,7 +75,7 @@ public struct Fence: Sendable {
     }
 
     public var isUp: Bool {
-        filter.rules.contains("block drop in quick") && filter.isRunning
+        filter.rules.contains("block drop in quick") && filter.isInForce
     }
 
     /// Stands the fence around exactly these addresses. None takes it down.

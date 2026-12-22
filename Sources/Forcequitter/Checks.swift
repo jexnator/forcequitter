@@ -8,6 +8,7 @@ import DisplaysCore
 import FansCore
 import ForcequitterKit
 import Hardware
+import Lockdown
 import ModuleKit
 import Processes
 import RadarCore
@@ -38,6 +39,7 @@ enum Checks {
             "--check-fans": { _ in fans() },
             "--check-fence": { _ in fence() },
             "--check-helper": { _ in helper() },
+            "--check-lockdown": { _ in LockdownCheck.report() },
             "--check-processes": { _ in ProcessesCheck.load() },
             "--check-radar": { _ in radar() },
             "--check-record": { _ in record() },
@@ -175,7 +177,7 @@ enum Checks {
             // What ScreenCaptureKit offers to record: behind the lock screen, with the displays asleep, nothing.
             let offered = (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true))?.displays.count
             result.lines.append("Displays macOS offers to record: \(offered.map(String.init) ?? "none, it did not answer")")
-            if (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true { result.lines.append("The screen is locked.") }
+            if ScreenLock.isLocked { result.lines.append("The screen is locked.") }
             let tape: any Tape
             do {
                 tape = try await ScreenRecorder().start(Take(.display(CGMainDisplayID()), hasSound: true), to: url, onEnd: {})

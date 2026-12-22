@@ -1,109 +1,20 @@
 import ForcequitterKit
 import Foundation
 import Testing
+import TestSupport
 @testable import Hardware
 @testable import ModuleKit
 @testable import Sound
 @testable import SoundCore
 
-/// Sound devices that exist only here, with a record of what was asked of them.
-private final class Studio: SoundSystem, @unchecked Sendable {
-    private let lock = NSLock()
-    private var out = [SoundDevice(id: 1, name: "Speakers", kind: .builtIn, volume: 0.5, isMuted: false, isDefault: true),
-                       SoundDevice(id: 2, name: "Wide Display", kind: .display),
-                       SoundDevice(id: 3, name: "Buds", kind: .bluetooth, volume: 0.3, isMuted: false)]
-    private var into = [SoundDevice(id: 4, uid: "built-in", name: "Built-in Mic", kind: .builtIn, volume: 0.8, isMuted: false, isDefault: true),
-                        SoundDevice(id: 5, uid: "desk", name: "Desk Mic", kind: .usb, volume: 0.6)]
-    private var lenses = [Camera(id: 9, name: "Lid Camera")]
-    private var running: [Program]? = []
-    private var listeners: [Int: @Sendable () -> Void] = [:]
-    private var watches = 0
-    /// Devices that refuse to become the default.
-    var stubborn: Set<UInt32> = []
-
-    var listenerCount: Int { lock.withLock { listeners.count } }
-    var watchCount: Int { lock.withLock { watches } }
-
-    func devices(_ direction: Direction) -> [SoundDevice] { lock.withLock { direction == .output ? out : into } }
-    func cameras() -> [Camera] { lock.withLock { lenses } }
-    func programs() -> [Program]? { lock.withLock { running } }
-
-    func choose(_ device: UInt32, for direction: Direction) -> Bool {
-        guard !stubborn.contains(device) else { return false }
-        return change(direction) { devices in
-            guard devices.contains(where: { $0.id == device }) else { return false }
-            for index in devices.indices { devices[index].isDefault = devices[index].id == device }
-            return true
-        }
-    }
-
-    func setVolume(_ volume: Double, of device: UInt32, _ direction: Direction) -> Bool {
-        change(direction) { devices in
-            guard let index = devices.firstIndex(where: { $0.id == device }), devices[index].volume != nil else { return false }
-            devices[index].volume = volume
-            return true
-        }
-    }
-
-    func setMuted(_ isMuted: Bool, of device: UInt32, _ direction: Direction) -> Bool {
-        change(direction) { devices in
-            guard let index = devices.firstIndex(where: { $0.id == device }), devices[index].isMuted != nil else { return false }
-            devices[index].isMuted = isMuted
-            return true
-        }
-    }
-
-    func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
-        let number = lock.withLock { watches += 1; listeners[watches] = onChange; return watches }
-        // As Core Audio does: the first word comes once the listeners are in place.
-        onChange()
-        return { [self] in lock.withLock { listeners[number] = nil } }
-    }
-
-    /// Something happens outside of the app, and Core Audio says so.
-    func happen(out change: ((inout [SoundDevice]) -> Void)? = nil, into other: ((inout [SoundDevice]) -> Void)? = nil,
-                programs: [Program]?? = nil, isCameraOn: Bool? = nil) {
-        lock.withLock {
-            change?(&out)
-            other?(&into)
-            if let programs { running = programs }
-            if let isCameraOn { lenses[0].isInUse = isCameraOn }
-            return Array(listeners.values)
-        }.forEach { $0() }
-    }
-
-    private func change(_ direction: Direction, _ work: (inout [SoundDevice]) -> Bool) -> Bool {
-        lock.withLock { direction == .output ? work(&out) : work(&into) }
-    }
-}
-
-/// A display with a volume of its own, which takes its time to say so.
-private final class Panel: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Reading?
-    private var asked = 0
-    private var gate: CheckedContinuation<Void, Never>?
-    var isSlow = false
-
-    init(_ volume: Int?) { value = volume.map { Reading(current: $0, maximum: 50) } }
-
-    var volume: Int? { lock.withLock { value?.current } }
-    var questions: Int { lock.withLock { asked } }
-    func turn(to volume: Int) { lock.withLock { value = Reading(current: volume, maximum: 50) } }
-
-    var sound: DisplaySound {
-        DisplaySound(ask: { [self] device in
-            guard device == "Wide Display" else { return nil }
-            let answer = lock.withLock { asked += 1; return value }
-            if isSlow { await withCheckedContinuation { gate in lock.withLock { self.gate = gate } } }
-            return answer.map { .init(display: 77, reading: $0) }
-        }, set: { [self] volume in lock.withLock { value = volume.reading } })
-    }
-
-    func answer() async {
-        while lock.withLock({ gate == nil }) { try? await Task.sleep(for: .milliseconds(2)) }
-        lock.withLock { (gate, gate = nil).0 }?.resume()
-    }
+/// Speakers, a display and buds, two microphones and a camera.
+private func studio() -> FakeSound {
+    FakeSound(outputs: [SoundDevice(id: 1, name: "Speakers", kind: .builtIn, volume: 0.5, isMuted: false, isDefault: true),
+                        SoundDevice(id: 2, name: "Wide Display", kind: .display),
+                        SoundDevice(id: 3, name: "Buds", kind: .bluetooth, volume: 0.3, isMuted: false)],
+              inputs: [SoundDevice(id: 4, uid: "built-in", name: "Built-in Mic", kind: .builtIn, volume: 0.8, isMuted: false, isDefault: true),
+                       SoundDevice(id: 5, uid: "desk", name: "Desk Mic", kind: .usb, volume: 0.6)],
+              cameras: [Camera(id: 9, name: "Lid Camera")])
 }
 
 @MainActor
@@ -114,7 +25,7 @@ struct SoundModelTests {
 
     /// Process 71 is a helper of the app with number 70, 90 is a service without an app, and
     /// nothing is known about any other.
-    private func model(_ studio: Studio, _ panel: Panel = Panel(nil), log: Log = Log()) -> (SoundModel, ModuleContext) {
+    private func model(_ studio: FakeSound, _ panel: FakeDisplaySound = FakeDisplaySound(nil), log: Log = Log()) -> (SoundModel, ModuleContext) {
         let context = ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: Pulse(), name: "Sound")
         let apps: [Int32: SoundApp] = [70: SoundApp(id: 70, name: "Huddle", path: "/Applications/Huddle.app"), 71: SoundApp(id: 70, name: "Huddle", path: "/Applications/Huddle.app"),
                                        80: SoundApp(id: 80, name: "Paperboat", path: "/Applications/Paperboat.app"), 90: SoundApp(id: 90, name: "Siri", path: "/usr/libexec/siri")]
@@ -127,9 +38,9 @@ struct SoundModelTests {
     }
 
     @Test func theDevicesAreOnlyFollowedWhileTheyCanBeSeen() async {
-        let studio = Studio(), (model, context) = model(studio)
+        let studio = studio(), (model, context) = model(studio)
         model.start()
-        #expect(studio.watchCount == 0 && model.outputs.isEmpty, "nothing is listened to before anybody looks")
+        #expect(studio.watches.count == 0 && model.outputs.isEmpty, "nothing is listened to before anybody looks")
         // The two shortcuts are on offer from the start, without keys of their own.
         #expect(context.host.shortcuts.entries.map(\.title) == ["Sound on or off", "Microphone on or off"])
         #expect(context.host.shortcuts.entries.allSatisfy { $0.group == "Sound" && $0.shortcut == nil })
@@ -140,7 +51,7 @@ struct SoundModelTests {
         #expect(model.cameras.count == 1)
         #expect(context.notes == ["Follows the sound devices and cameras"])
         model.attention(true)
-        #expect(studio.watchCount == 1, "looking again is not listening twice")
+        #expect(studio.watches.count == 1, "looking again is not listening twice")
         // An app opens the microphone and the camera: Core Audio says so, and it shows.
         studio.happen(programs: [Program(pid: 71, listening: [4])], isCameraOn: true)
         await settle { !model.listening.isEmpty }
@@ -152,7 +63,7 @@ struct SoundModelTests {
     }
 
     @Test func theHeadlineSaysWhereTheSoundGoesAndWhoPlays() async {
-        let studio = Studio(), (model, _) = model(studio)
+        let studio = studio(), (model, _) = model(studio)
         model.attention(true)
         #expect(model.scopes.map(\.title) == ["Output", "Microphone", "Camera"] && !model.isSearchable)
         #expect(model.headline == Headline(title: "Sound goes to Speakers.", detail: "At 50 %."))
@@ -185,7 +96,7 @@ struct SoundModelTests {
     }
 
     @Test func theHeadlineSaysWhoReallyListens() async {
-        let studio = Studio(), (model, _) = model(studio)
+        let studio = studio(), (model, _) = model(studio)
         model.attention(true)
         model.scope = "input"
         #expect(model.headline == Headline(title: "Nobody is listening.", detail: "Muted here, it is muted for every app."))
@@ -246,7 +157,7 @@ struct SoundModelTests {
     }
 
     @Test func aDeviceIsChosenTurnedUpAndMuted() async {
-        let studio = Studio(), log = Log(), (model, context) = model(studio, log: log)
+        let studio = studio(), log = Log(), (model, context) = model(studio, log: log)
         model.attention(true)
         model.choose(model.outputs[2], for: .output)
         #expect(model.chosen(.output)?.name == "Buds" && studio.devices(.output)[2].isDefault && model.headline.title == "Sound goes to Buds.")
@@ -276,7 +187,7 @@ struct SoundModelTests {
     }
 
     @Test func keptMutedIsASwitchThatHoldsOverARestart() async throws {
-        let studio = Studio()
+        let studio = studio()
         var (model, context) = model(studio)
         model.start()
         model.attention(true)
@@ -327,7 +238,7 @@ struct SoundModelTests {
     }
 
     @Test func aDisplayIsTurnedUpOverItsOwnChannel() async throws {
-        let studio = Studio(), panel = Panel(20), (model, context) = model(studio, panel)
+        let studio = studio(), panel = FakeDisplaySound(20), (model, context) = model(studio, panel)
         var said: [Headline] = []
         context.host.onAnnounce = { said.append($0) }
         model.attention(true)
@@ -378,7 +289,7 @@ struct SoundModelTests {
     }
 
     @Test func whatHasNoVolumeSaysSo() async throws {
-        let studio = Studio(), (model, context) = model(studio)
+        let studio = studio(), (model, context) = model(studio)
         var said: [Headline] = []
         context.host.onAnnounce = { said.append($0) }
         // The sound goes to a display that answers nobody: said, not pretended.
@@ -398,7 +309,7 @@ struct SoundModelTests {
     }
 
     @Test func thePaletteReachesEverythingWithoutAnybodyLooking() async throws {
-        let studio = Studio(), (model, context) = model(studio)
+        let studio = studio(), (model, context) = model(studio)
         var said: [Headline] = []
         context.host.onAnnounce = { said.append($0) }
         model.start()

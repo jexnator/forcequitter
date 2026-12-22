@@ -53,6 +53,15 @@ public struct PacketFilter: Sendable {
         run(Self.pfctl, ["-s", "info"], nil).output.contains("Status: Enabled")
     }
 
+    /// Whether the filter really asks this set: it runs, and its main rules lead here. Another
+    /// program that loads the main rules anew throws the way out, and the set then keeps its
+    /// rules without anybody asking them.
+    public var isInForce: Bool {
+        let main = run(Self.pfctl, ["-s", "rules"], nil)
+        let isHooked = main.status == 0 && main.output.split(separator: "\n").contains { $0.hasPrefix("anchor \"\(anchor.name)\"") }
+        return isHooked && isRunning
+    }
+
     /// Puts rules into this set, hooks the set in and makes sure the filter runs. Each step is
     /// undone if a later one fails: never half of it. Loading again replaces what was there.
     public func load(_ rules: String) -> Bool {
@@ -66,7 +75,7 @@ public struct PacketFilter: Sendable {
             let enabled = run(Self.pfctl, ["-E"], nil)
             if let reference = Self.token(in: enabled.output) { try? reference.write(to: token, atomically: true, encoding: .utf8) }
         }
-        guard isRunning else {
+        guard isInForce else {
             clear()
             return false
         }

@@ -63,6 +63,17 @@ struct PacketFilterTests {
         }
     }
 
+    @Test func aHookSomebodyElseThrewOutIsNoticed() {
+        let machine = FakeFilter(), radar = filter(.radar, machine)
+        #expect(!radar.isInForce && radar.load("block drop in quick from 10.0.0.9 to any\n") && radar.isInForce)
+        // Another program loads the main rules anew: the set still has its rules, and nobody asks them.
+        _ = machine.run("/sbin/pfctl", ["-f", "/etc/pf.conf"], nil)
+        #expect(!radar.rules.isEmpty && radar.isRunning && !radar.isInForce)
+        #expect(radar.load("block drop in quick from 10.0.0.9 to any\n") && radar.isInForce)
+        radar.clear()
+        #expect(!radar.isInForce)
+    }
+
     @Test func aSetThatYieldsLeavesTheFilterToAProgramWithRulesOfItsOwn() {
         let machine = FakeFilter()
         let polite = PacketFilter(.radar, yieldsToOthers: true, run: machine.run, base: { FakeFilter.base }, directory: directory)

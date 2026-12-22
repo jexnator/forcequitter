@@ -1,47 +1,29 @@
 import ForcequitterKit
 import Foundation
 import Testing
+import TestSupport
 @testable import LockdownCore
 
-/// A packet filter and a Wi-Fi switch that exist only here, with a record of every command.
-private final class Machine: @unchecked Sendable {
+/// A Wi-Fi switch that exists only here.
+private final class Switch: @unchecked Sendable {
     private let lock = NSLock()
-    private var commands: [String] = []
-    private var anchorRules = ""
-    private var mainRules = "anchor \"com.apple/*\"\n"
-    private var isEnabled = false
     private var wifi = true
-    /// Commands that fail, by a word they contain.
-    var broken: Set<String> = []
+    var isStuck = false
     var hasWifi = true
 
-    var log: [String] { lock.withLock { commands } }
-    var isWifiOn: Bool { lock.withLock { wifi } }
-    var loaded: String { lock.withLock { mainRules } }
+    var isOn: Bool { lock.withLock { wifi } }
 
     var run: Shield.Runner {
-        { tool, arguments, input in
+        { _, arguments, _ in
             self.lock.withLock {
-                let line = ([URL(fileURLWithPath: tool).lastPathComponent] + arguments).joined(separator: " ")
-                self.commands.append(line)
-                if self.broken.contains(where: { line.contains($0) }) { return (1, "pfctl: Syntax error") }
                 switch arguments {
-                case ["-a", Shield.anchor, "-f", "-"]: self.anchorRules = input ?? ""
-                case ["-f", "-"]: self.mainRules = input ?? ""
-                case ["-f", "/etc/pf.conf"]: self.mainRules = "anchor \"com.apple/*\"\n"
-                case ["-E"]:
-                    self.isEnabled = true
-                    return (0, "No ALTQ support in kernel\npf enabled\nToken : 15240948207134412345\n")
-                case ["-X", "15240948207134412345"]: self.isEnabled = false
-                case ["-a", Shield.anchor, "-F", "all"]: self.anchorRules = ""
-                case ["-a", Shield.anchor, "-s", "rules"]: return (0, self.anchorRules.isEmpty ? "" : "pass quick on lo0 all flags S/SA keep state\nblock drop quick all\n")
-                case ["-s", "info"]: return (0, "Status: \(self.isEnabled ? "Enabled" : "Disabled") for 0 days 00:01:00\n")
                 case ["-listallhardwareports"]:
-                    return (0, self.hasWifi ? "\nHardware Port: Ethernet\nDevice: en5\n\nHardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 00:00:00:00:00:00\n" : "\nHardware Port: Ethernet\nDevice: en5\n")
+                    return (0, "\nHardware Port: Ethernet\nDevice: en5\n" + (self.hasWifi ? "\nHardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 00:00:00:00:00:00\n" : ""))
                 case ["-getairportpower", "en0"]: return (0, "Wi-Fi Power (en0): \(self.wifi ? "On" : "Off")\n")
-                case ["-setairportpower", "en0", "off"]: self.wifi = false
-                case ["-setairportpower", "en0", "on"]: self.wifi = true
-                default: return (1, "unexpected: \(line)")
+                case ["-setairportpower", "en0", "off"], ["-setairportpower", "en0", "on"]:
+                    if self.isStuck { return (0, "") }
+                    self.wifi = arguments[2] == "on"
+                default: return (1, "unexpected: \(arguments)")
                 }
                 return (0, "")
             }
@@ -57,37 +39,48 @@ struct ShieldTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    private func shield(_ machine: Machine) -> Shield {
-        Shield(run: machine.run, base: { "scrub-anchor \"com.apple/*\"\nanchor \"com.apple/*\"\nload anchor \"com.apple\" from \"/etc/pf.anchors/com.apple\"\n" }, directory: directory)
+    private func shield(_ machine: FakeFilter) -> Shield {
+        Shield(run: machine.run, base: { FakeFilter.base }, directory: directory)
     }
 
     private var token: String { directory.appending(path: "\(Identity.helper).pf-token").path }
 
     @Test func theBlockGoesUpInOrderIsCheckedAndComesDownTheSameWay() {
-        let machine = Machine(), shield = shield(machine)
+        let machine = FakeFilter(), shield = shield(machine)
         #expect(!shield.isUp)
         #expect(shield.raise() == ShieldReport(isUp: true) && shield.isUp)
         // In this order: the rules into their own set, the set hooked in, the filter switched on.
         #expect(machine.log.filter { !$0.contains(" -s ") } == ["pfctl -a \(Shield.anchor) -f -", "pfctl -f -", "pfctl -E"])
         // Hooked in after the system's own filter rules, before anything is loaded.
         #expect(machine.loaded == "scrub-anchor \"com.apple/*\"\nanchor \"com.apple/*\"\nanchor \"\(Shield.anchor)\"\nload anchor \"com.apple\" from \"/etc/pf.anchors/com.apple\"\n")
-        #expect(FileManager.default.fileExists(atPath: token))
+        #expect(FileManager.default.fileExists(atPath: token) && machine.isEnabled)
 
         #expect(shield.lower() == ShieldReport(isUp: false) && !shield.isUp)
-        #expect(machine.loaded == "anchor \"com.apple/*\"\n" && !FileManager.default.fileExists(atPath: token))
-        #expect(machine.log.contains("pfctl -X 15240948207134412345"), "the filter is switched off again with the reference it was switched on with")
+        #expect(machine.loaded == FakeFilter.base && !FileManager.default.fileExists(atPath: token))
+        #expect(!machine.isEnabled, "the filter is switched off again with the reference it was switched on with")
         // Lowering what is not up is harmless.
         #expect(shield.lower() == ShieldReport(isUp: false))
     }
 
     @Test func neverHalfABlock() {
         for step in ["-f -", "-E", "-s rules"] {
-            let machine = Machine(), shield = shield(machine)
+            let machine = FakeFilter(), shield = shield(machine)
             machine.broken = [step]
             #expect(shield.raise() == ShieldReport(isUp: false, didWork: false), "\(step)")
             machine.broken = []
-            #expect(!shield.isUp && machine.loaded == "anchor \"com.apple/*\"\n", "\(step)")
+            #expect(!shield.isUp && machine.loaded == FakeFilter.base, "\(step)")
         }
+    }
+
+    @Test func aBlockNobodyAsksIsNotUpAndGoesUpAgain() {
+        let machine = FakeFilter(), shield = shield(machine)
+        #expect(shield.raise().isUp)
+        // Another program loads the main rules anew. The block keeps its rules, and nothing leads to
+        // them any more.
+        _ = machine.run("/sbin/pfctl", ["-f", "/etc/pf.conf"], nil)
+        #expect(!shield.isUp)
+        #expect(shield.raise() == ShieldReport(isUp: true) && shield.isUp)
+        #expect(machine.log.filter { $0 == "pfctl -E" }.count == 1, "one reference, however often it goes up")
     }
 
     @Test func rulesAndReferencesAreReadStrictly() {
@@ -97,15 +90,15 @@ struct ShieldTests {
 
 struct RadioTests {
     @Test func wifiIsFoundSwitchedAndCheckedAfterwards() {
-        let machine = Machine(), radio = Radio(run: machine.run)
+        let machine = Switch(), radio = Radio(run: machine.run)
         #expect(radio.device == "en0" && radio.isOn == true)
-        #expect(radio.set(false) && !machine.isWifiOn && radio.isOn == false)
-        #expect(radio.set(true) && machine.isWifiOn)
+        #expect(radio.set(false) && !machine.isOn && radio.isOn == false)
+        #expect(radio.set(true) && machine.isOn)
         // A switch that says yes and does nothing is not believed.
-        machine.broken = ["-setairportpower"]
-        #expect(!radio.set(false) && machine.isWifiOn)
+        machine.isStuck = true
+        #expect(!radio.set(false) && machine.isOn)
 
-        let wired = Machine()
+        let wired = Switch()
         wired.hasWifi = false
         #expect(Radio(run: wired.run).device == nil && Radio(run: wired.run).isOn == nil && !Radio(run: wired.run).set(false))
         // A device name is only taken if it looks like one.
@@ -120,7 +113,7 @@ struct LockdownCallTests {
     @Test func theHelperCarriesOutFourThingsAndSaysHowItStands() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let machine = Machine(), shield = Shield(run: machine.run, base: { "anchor \"com.apple/*\"\n" }, directory: directory), radio = Radio(run: machine.run)
+        let shield = Shield(run: FakeFilter().run, base: { FakeFilter.base }, directory: directory), radio = Radio(run: Switch().run)
         #expect(LockdownCall.report.perform(shield: shield, radio: radio) == .init(shield: ShieldReport(isUp: false), wifi: true))
         #expect(LockdownCall.block.perform(shield: shield, radio: radio).shield == ShieldReport(isUp: true))
         #expect(LockdownCall.wifi(false).perform(shield: shield, radio: radio) == .init(shield: ShieldReport(isUp: true), wifi: false))

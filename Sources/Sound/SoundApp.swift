@@ -1,6 +1,5 @@
 import AppKit
-import ForcequitterKit
-import Hardware
+import ModuleKit
 
 /// An app that plays or listens right now, or a service of macOS that does.
 struct SoundApp: Identifiable, Equatable, Sendable {
@@ -21,14 +20,7 @@ struct SoundApp: Identifiable, Equatable, Sendable {
     /// Who is behind a process that plays or listens. Browsers and chat apps leave that to a
     /// helper: the app it works for is the one to name.
     @MainActor static func behind(_ pid: Int32) -> SoundApp? {
-        for candidate in [Responsibility.patron(of: pid), pid].compactMap(\.self) {
-            guard let app = NSRunningApplication(processIdentifier: candidate), let bundle = app.bundleURL, bundle.pathExtension == "app",
-                  let name = app.localizedName else { continue }
-            return SoundApp(id: candidate, name: name, path: bundle.path)
-        }
-        guard let path = Executable.path(of: pid) else { return nil }
-        let executable = (path as NSString).lastPathComponent
-        return SoundApp(id: pid, name: services[executable] ?? executable, path: path)
+        Patron(of: pid).map { SoundApp(id: $0.id, name: services[$0.name] ?? $0.name, path: $0.path) }
     }
 
     /// Brings the app to the front, the way a click in the Dock does: also out of another desktop,
