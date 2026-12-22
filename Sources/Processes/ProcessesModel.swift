@@ -745,8 +745,8 @@ public final class ProcessesModel {
     }
 
     private func refresh() async {
-        let frontends = Self.frontends(), own = Self.ownRoot, reach = hasRoot ? Engine.Reach.all : .time
-        let fresh = await Engine.run { Engine.look(frontends, excluding: own, reach: reach) }
+        let own = Self.ownRoot, reach = hasRoot ? Engine.Reach.all : .time
+        let fresh = await Engine.run { Engine.look(Self.frontends(), excluding: own, reach: reach) }
         guard isOpen else { return }
         weigh(fresh)
         apply(fresh.programs)
@@ -771,9 +771,11 @@ public final class ProcessesModel {
     private func listen() {
         guard !isListening else { return }
         isListening = true
-        let asked = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }.map(\.processIdentifier)
         Task { [weak self] in
-            let silent = await background { Hang.silent(among: asked) }
+            let silent = await background {
+                Hang.silent(among: NSWorkspace.shared.runningApplications
+                    .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }.map(\.processIdentifier))
+            }
             guard let self else { return }
             isListening = false
             guard isOpen else { return }
@@ -839,7 +841,8 @@ public final class ProcessesModel {
         }
     }
 
-    static func frontends() -> [pid_t: Frontend] {
+    /// Asks macOS about every app one by one, so off the main thread where it can wait.
+    nonisolated static func frontends() -> [pid_t: Frontend] {
         NSWorkspace.shared.runningApplications.reduce(into: [:]) { result, app in
             let role: Frontend.Role = switch app.activationPolicy {
             case .regular: .regular

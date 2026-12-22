@@ -173,6 +173,31 @@ import Testing
             == ["Wake the display", "Awake for one hour", "Keep awake"])
     }
 
+    @Test func nobodyWaitsForMacOSAndAnOldAnswerDoesNotUndoASwitch() async {
+        // The question at the start is answered at once, every later one when the test allows it.
+        let answers = DispatchSemaphore(value: 0)
+        answers.signal()
+        let host = ModuleHost(Enrolment(root: { _ = answers.wait(timeout: .now() + 5); return .needsApproval }, setRoot: { $0 ? .on : .off },
+                                        atLogin: { true }, setAtLogin: { _ in }),
+                              shortcuts: ShortcutBook(directory: nil) { _, _ in true })
+        #expect(host.root == .needsApproval && host.launchesAtLogin)
+
+        // Switched off after macOS was asked and before it answered: the answer is the older of the two.
+        let start = ContinuousClock.now
+        host.refresh()
+        #expect(start.duration(to: .now) < .seconds(1))
+        host.setRoot(false)
+        answers.signal()
+        await settle()
+        #expect(host.root == .off)
+
+        // The next look is newer than the switch, and counts.
+        host.refresh()
+        answers.signal()
+        for _ in 0..<50 where host.root != .needsApproval { await settle() }
+        #expect(host.root == .needsApproval)
+    }
+
     @Test func aHostOfItsOwnNeverTouchesTheMachine() throws {
         let host = ModuleHost(root: .needsApproval, launchesAtLogin: true)
         // Reading the machine would turn this into whatever this Mac happens to be set to.

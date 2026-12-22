@@ -3,6 +3,19 @@ import ForcequitterKit
 import Observation
 import ServiceManagement
 
+/// What macOS keeps a register of for the app: the root helper, and the start at login.
+struct Enrolment: Sendable {
+    var root: @Sendable () -> RootAccess.State
+    var setRoot: @Sendable (Bool) -> RootAccess.State
+    var atLogin: @Sendable () -> Bool
+    var setAtLogin: @Sendable (Bool) throws -> Void
+
+    static let system = Enrolment(
+        root: { RootAccess.state }, setRoot: { $0 ? RootAccess.enable() : RootAccess.disable() },
+        atLogin: { SMAppService.mainApp.status == .enabled },
+        setAtLogin: { $0 ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() })
+}
+
 /// What the shell shares with every module: the state of the things only the app as a whole owns,
 /// and a few ways to be seen.
 @MainActor
@@ -27,25 +40,32 @@ public final class ModuleHost {
     /// Leads into another module. Set by the shell, which is the only one to know them all.
     @ObservationIgnored public var onWay: @MainActor (ModuleID, String) -> (@MainActor () -> Void)? = { _, _ in nil }
 
-    /// False for a host that keeps its state to itself and never touches the machine,
-    /// as previews and tests use it.
-    @ObservationIgnored private let isLive: Bool
+    /// Nil for a host that keeps its state to itself and never touches the machine, as previews
+    /// and tests use it.
+    @ObservationIgnored private let enrolment: Enrolment?
+    @ObservationIgnored private var isReading = false
+    /// Counts what was switched from here, to tell an answer of macOS that is older than that.
+    @ObservationIgnored private var switches = 0
 
     @ObservationIgnored private var unfinished: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextWork = 0
 
     /// The host of the running app.
-    public init() {
-        isLive = true
-        shortcuts = ShortcutBook(directory: Files.home)
-        root = RootAccess.state
-        launchesAtLogin = SMAppService.mainApp.status == .enabled
+    public convenience init() {
+        self.init(.system, shortcuts: ShortcutBook(directory: Files.home))
+    }
+
+    init(_ enrolment: Enrolment, shortcuts: ShortcutBook) {
+        self.enrolment = enrolment
+        self.shortcuts = shortcuts
+        root = enrolment.root()
+        launchesAtLogin = enrolment.atLogin()
     }
 
     /// A host that starts out as described and only changes when it is told to. It neither reads
     /// the machine nor registers anything with macOS.
     public init(root: RootAccess.State, launchesAtLogin: Bool = false, shortcuts: ShortcutBook? = nil) {
-        isLive = false
+        enrolment = nil
         // Kept in memory, and nothing is taken from the Mac.
         self.shortcuts = shortcuts ?? ShortcutBook(directory: nil) { _, _ in true }
         self.root = root
@@ -53,17 +73,27 @@ public final class ModuleHost {
     }
 
     /// Reads again what can change behind the app's back, e.g. an approval in System Settings.
+    /// macOS takes a frame or two to answer. It is asked in the background, because the panel
+    /// opens and scrolls meanwhile.
     public func refresh() {
-        guard isLive else { return }
-        let state = RootAccess.state, atLogin = SMAppService.mainApp.status == .enabled
-        // Assigning an equal value would still redraw everything that reads it.
-        if state != root { root = state }
-        if atLogin != launchesAtLogin { launchesAtLogin = atLogin }
+        guard let enrolment, !isReading else { return }
+        isReading = true
+        let switches = switches
+        Task { [weak self] in
+            let (state, atLogin) = await background { (enrolment.root(), enrolment.atLogin()) }
+            guard let self else { return }
+            isReading = false
+            // What was switched from here meanwhile is newer than the answer.
+            guard switches == self.switches else { return }
+            // Assigning an equal value would still redraw everything that reads it.
+            if state != root { root = state }
+            if atLogin != launchesAtLogin { launchesAtLogin = atLogin }
+        }
     }
 
     public func setRoot(_ isOn: Bool) {
-        guard isLive else { return root = isOn ? .on : .off }
-        root = isOn ? RootAccess.enable() : RootAccess.disable()
+        switches += 1
+        root = enrolment?.setRoot(isOn) ?? (isOn ? .on : .off)
     }
 
     /// What a message that takes root access offers: the lock itself, right where it is missed.
@@ -84,15 +114,16 @@ public final class ModuleHost {
     }
 
     public func setLaunchesAtLogin(_ isOn: Bool) throws {
-        guard isLive else { return launchesAtLogin = isOn }
-        defer { launchesAtLogin = SMAppService.mainApp.status == .enabled }
-        if isOn { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        switches += 1
+        guard let enrolment else { return launchesAtLogin = isOn }
+        defer { launchesAtLogin = enrolment.atLogin() }
+        try enrolment.setAtLogin(isOn)
     }
 
     /// An action has finished: the mark answers, and on a Force Touch trackpad it is felt as well.
     public func acknowledge() {
         beat += 1
-        if isLive { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
+        if enrolment != nil { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
     }
 
     /// Something happened while nobody was looking.
