@@ -44,7 +44,7 @@ public enum Diagnosis {
                 } else if megabits >= usable * 0.8 {
                     findings.append(Finding(title: "The Wi-Fi is the limit", detail: "The link runs at \(number(linkMegabits)) Mbit/s, of which about \(number(usable)) get through. \(where_).", grade: .fair))
                 } else {
-                    findings.append(Finding(title: "The line is the limit, not the Wi-Fi", detail: "The Wi-Fi link runs at \(number(linkMegabits)) Mbit/s, \(signal.isEmpty ? where_ : signal).", grade: .good))
+                    findings.append(Finding(title: "The line is the limit, not the Wi-Fi", detail: "Wi-Fi link: \(number(linkMegabits)) Mbit/s, \(signal.isEmpty ? where_ : signal).", grade: .good))
                 }
             } else if megabits >= linkMegabits * 0.9 {
                 findings.append(Finding(title: "The cable link is the limit", detail: "It runs at \(number(linkMegabits)) Mbit/s. A newer cable or port would let more through.", grade: .fair))

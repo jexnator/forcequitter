@@ -21,7 +21,7 @@ extension RadarModel: ForcequitterModule {
             return Headline(title: renaming == device.id ? "What do you call it?" : device.title,
                             detail: renaming == device.id ? "↩ keeps the name, Esc leaves it." : Self.facts(about: device, isFenced: isFenced))
         }
-        if isLooking, look == nil { return Headline(title: "Looking around.", detail: "Takes two or three seconds.") }
+        if isLooking, look == nil { return Headline(title: "Looking around.", detail: "Takes three or four seconds.") }
         switch look {
         case nil:
             return Headline(title: "Who is on this network?", detail: "One look tells.")
@@ -31,12 +31,15 @@ extension RadarModel: ForcequitterModule {
             return Headline(title: "macOS keeps the network to itself.", detail: "Radar needs the Local Network permission.", isAlert: true,
                             offer: .init("Open settings") { [weak self] in self?.openSettings() })
         case .unread:
-            return Headline(title: "macOS keeps the list to itself.", detail: "You allowed the network, yet the list of neighbours stays shut. With root access on, the helper reads it.",
-                            isAlert: true)
+            return Headline(title: "Nobody answers.", detail: "Who keeps silent, macOS tells root alone.", isAlert: true, offer: unlock)
         case .devices(let devices):
+            let count = devices.count == 1 ? "1 device" : "\(devices.count) devices"
+            guard !isPartial else {
+                return Headline(title: "At least \(count) on this network.", detail: "Phones often keep silent. Root access shows them too.", offer: unlock)
+            }
             let fresh = devices.count { $0.isNew }
-            return Headline(title: devices.count == 1 ? "1 device on this network." : "\(devices.count) devices on this network.",
-                            detail: fresh == 0 ? "None of them is new." : fresh == 1 ? "1 was not here the last time." : "\(fresh) were not here the last time.")
+            let news = fresh == 0 ? "None of them is new." : fresh == 1 ? "1 of them is new." : "\(fresh) of them are new."
+            return Headline(title: "\(count) on this network.", detail: news + (away.isEmpty ? "" : away.count == 1 ? " 1 other is away." : " \(away.count) others are away."))
         }
     }
 
@@ -44,8 +47,8 @@ extension RadarModel: ForcequitterModule {
     /// is shut out; under that what it announces, unless the first line needs the room of both.
     static func facts(about device: Device, isFenced: Bool) -> String {
         let waits = device.isBarred && !isFenced
-        let facts = [device.title == device.kind.title ? nil : device.kind.title,
-                     device.kind == .thisMac ? nil : device.latency.map { "answers in \(Latency.text($0))" } ?? "keeps silent",
+        let presence = device.lastSeen.map { "last here \(Age.text($0, now: Date()))" } ?? device.latency.map { "answers in \(Latency.text($0))" } ?? "keeps silent"
+        let facts = [device.title == device.kind.title ? nil : device.kind.title, device.kind == .thisMac ? nil : presence,
                      device.isBarred ? (waits ? "shut out once root access is on" : "shut out") : nil].compactMap { $0 }.joined(separator: " · ")
         let announces = device.offers.isEmpty || waits ? nil : "Announces " + device.offers.prefix(3).joined(separator: ", ")
         return [facts, announces].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
@@ -58,14 +61,12 @@ extension RadarModel: ForcequitterModule {
         case .failed:
             return Headline(title: "The measurement did not finish.", detail: "No connection to the internet, or it was called off.", isAlert: true)
         case .idle:
-            guard let speed else {
-                return Headline(title: "How fast is this line?", detail: canMeasure ? "A measurement takes about twenty seconds." : "This macOS has no tool to measure with.")
-            }
-            let down = speed.down / 1_000_000
-            guard let usual, usual > 0 else { return Headline(title: "\(Speed.number(speed.down)) down, \(Speed.number(speed.up)) up.", detail: "Megabits per second, measured \(Speed.age(speed.date, now: Date())).") }
-            let change = Int(((down * 1_000_000 - usual) / usual * 100).rounded())
-            return Headline(title: "\(Speed.number(speed.down)) down, \(Speed.number(speed.up)) up.",
-                            detail: abs(change) < 8 ? "About what this line usually delivers." : change > 0 ? "\(change) % above what it usually delivers." : "\(-change) % below what it usually delivers.")
+            guard let speed else { return Headline(title: "How fast is this line?", detail: "Press ▶ below. It takes about 15 seconds.") }
+            // The figures stand on the dial; up here is what they come to.
+            let title = SpeedVerdict.summary(of: SpeedVerdict.verdicts(for: speed))
+            guard let usual, usual > 0 else { return Headline(title: title, detail: "Measured \(Age.text(speed.date, now: Date())).") }
+            let change = Int(((speed.down - usual) / usual * 100).rounded())
+            return Headline(title: title, detail: abs(change) < 8 ? "Delivers about what it usually does." : change > 0 ? "\(change) % above what it usually delivers." : "\(-change) % below what it usually delivers.")
         }
     }
 
@@ -100,7 +101,7 @@ extension RadarModel: ForcequitterModule {
             // One layer at a time: the name that is being typed, then what is picked.
             if renaming != nil { stopRenaming() } else if selected != nil { select(selected) } else { return false }
         case .down, .up:
-            let devices = self.devices
+            let devices = self.devices + absent
             guard !devices.isEmpty, renaming == nil else { return false }
             let index = devices.firstIndex { $0.id == selected }
             let next: Int = switch (key, index) {
@@ -128,7 +129,7 @@ extension RadarModel: ForcequitterModule {
         let look = Action(id: "radar.look", symbol: "arrow.clockwise", label: "Look again", role: .primary, isEnabled: !isLooking) { [weak self] in self?.scan() }
         // With a device picked, Return asks it and ⌘Return looks closer: the keys reach what the
         // buttons under its row do. Looking again moves to the side.
-        guard let device = selection, device.kind != .thisMac else { return [look] }
+        guard let device = selection, device.kind != .thisMac, device.lastSeen == nil else { return [look] }
         return [Action(id: "radar.look", symbol: "arrow.clockwise", label: "Look again", role: .leading, isEnabled: !isLooking) { [weak self] in self?.scan() },
                 Action(id: "radar.closer", symbol: "eye", label: "Look closer at \(device.title)", role: .secondary, isEnabled: !lookingCloser.contains(device.id)) { [weak self] in
                     self?.lookCloser(at: device)
@@ -176,13 +177,16 @@ enum Speed {
         let megabits = bits / 1_000_000
         return megabits < 10 ? String(format: "%.1f", megabits) : String(Int(megabits.rounded()))
     }
+}
 
-    static func age(_ date: Date, now: Date) -> String {
+/// How long ago something was, the way it is said.
+enum Age {
+    static func text(_ date: Date, now: Date) -> String {
         let minutes = Int(now.timeIntervalSince(date) / 60)
         if minutes < 1 { return "just now" }
         if minutes < 60 { return "\(minutes) min ago" }
         if minutes < 60 * 36 { return "\(minutes / 60) h ago" }
-        return "\(minutes / 1440) days ago"
+        return "\(Int((Double(minutes) / 1440).rounded())) days ago"
     }
 }
 

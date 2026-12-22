@@ -22,6 +22,8 @@ public final class ModuleHost {
     @ObservationIgnored public var onAnnounce: @MainActor (Headline) -> Void = { _ in }
     /// Brings up the list of shortcuts. Set by the shell.
     @ObservationIgnored public var onShortcuts: @MainActor () -> Void = {}
+    /// Switches root access on, the way the lock in the header does. Set by the shell.
+    @ObservationIgnored public var onUnlock: @MainActor () -> Void = {}
 
     /// False for a host that keeps its state to itself and never touches the machine,
     /// as previews and tests use it.
@@ -59,6 +61,16 @@ public final class ModuleHost {
         root = isOn ? RootAccess.enable() : RootAccess.disable()
     }
 
+    /// What a message that takes root access offers: the lock itself, right where it is missed.
+    /// - Parameter work: What could not be done without. Done right away once the lock is open;
+    ///   not if macOS wants the user's approval in System Settings first.
+    public func unlock(then work: @escaping @MainActor () -> Void) -> Headline.Offer {
+        Headline.Offer("Unlock root access") { [weak self] in
+            self?.onUnlock()
+            if self?.root == .on { work() }
+        }
+    }
+
     public func setLaunchesAtLogin(_ isOn: Bool) throws {
         guard isLive else { return launchesAtLogin = isOn }
         defer { launchesAtLogin = SMAppService.mainApp.status == .enabled }
@@ -82,12 +94,12 @@ public final class ModuleHost {
         onAnnounce(Headline(title: title, detail: detail, isAlert: isAlert))
     }
 
-    /// Puts the panel away, for work that needs the screen to itself.
     /// Shows the list of all shortcuts, where each one can be given other keys.
     public func showShortcuts() {
         onShortcuts()
     }
 
+    /// Puts the panel away, for work that needs the screen to itself.
     public func dismiss() {
         onDismiss()
     }

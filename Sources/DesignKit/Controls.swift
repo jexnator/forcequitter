@@ -41,10 +41,12 @@ public struct Orb<Glyph: View>: View {
     }
 }
 
-public extension Orb where Glyph == Image {
+public extension Orb where Glyph == Text {
     init(_ symbol: String, label: String, size: CGFloat = 40, fill: Color = Theme.chrome, tint: Color = Theme.primary,
          action: @escaping () -> Void) {
-        self.init(label: label, size: size, fill: fill, tint: tint, action: action) { Image(systemName: symbol) }
+        // Set as text: an image that takes the place of another one comes out white in the
+        // pictures `--render` draws. On the screen both look the same.
+        self.init(label: label, size: size, fill: fill, tint: tint, action: action) { Text(Image(systemName: symbol)) }
     }
 }
 

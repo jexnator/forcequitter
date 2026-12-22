@@ -201,6 +201,13 @@ public struct SpeedVerdict: Equatable, Sendable {
         return verdicts
     }
 
+    /// All of them in one sentence.
+    public static func summary(of verdicts: [SpeedVerdict]) -> String {
+        let poor = verdicts.filter { $0.grade == .poor }.count
+        if poor > 0 { return poor < 3 ? "A line with weak spots." : "A slow line." }
+        return verdicts.contains { $0.grade == .fair } ? "A good line." : "A fast line."
+    }
+
     /// A length of time the way it is said: "40 s", "4 min", "1 h 20 min".
     static func duration(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "forever" }

@@ -104,7 +104,7 @@ struct RadarModelTests {
         let bench = Bench(), (model, context) = model(bench)
         bench.set(.devices([Bench.router, Bench.mac, Bench.speaker]))
         model.start()
-        #expect(bench.looks == 0 && context.isClear && model.headline.title == "Who is on this network?")
+        #expect(bench.looks == 0 && context.notes.isEmpty && model.headline.title == "Who is on this network?", "nothing runs before anybody looks")
 
         model.attention(true)
         #expect(model.isLooking && model.headline.title == "Looking around.")
@@ -114,7 +114,7 @@ struct RadarModelTests {
         model.attention(false)
         model.attention(true)
         #expect(bench.looks == 1)
-        bench.pass(301)
+        bench.pass(31)
         model.attention(true)
         await settle { bench.looks == 2 && !model.isLooking }
         #expect(bench.looks == 2)
@@ -123,7 +123,89 @@ struct RadarModelTests {
         #expect(!model.actions[0].isEnabled)
         model.scan()
         await settle { !model.isLooking }
-        #expect(bench.looks == 3 && context.isClear, "nothing runs or lingers between looks")
+        #expect(bench.looks == 3)
+    }
+
+    @Test func whileSomebodyWatchesRadarKeepsLookingAndNeverGetsInTheWay() async {
+        let bench = Bench(), pulse = Pulse(), context = ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: pulse)
+        let model = RadarModel(context: context, world: bench.world, isLive: false)
+        bench.set(.devices([Bench.router, Bench.mac, Bench.speaker]))
+        model.start()
+        pulse.beat()
+        #expect(bench.looks == 0, "out of sight the clock stands still")
+        context.watch(true)
+        model.attention(true)
+        await settle { model.total == 3 }
+        pulse.beat()
+        await settle { bench.looks == 2 && !model.isLooking }
+        #expect(bench.looks == 2)
+        // Not while a name is being typed, and not while the other area is on screen.
+        model.select(Bench.speaker.id)
+        model.startRenaming(Bench.speaker)
+        pulse.beat()
+        model.stopRenaming()
+        model.area = .speed
+        pulse.beat()
+        #expect(bench.looks == 2 && !model.isLooking)
+        // The speaker leaves: it stands with those that are away, still picked, and comes back as what it was.
+        model.area = .devices
+        bench.set(.devices([Bench.router, Bench.mac]))
+        bench.pass(3600)
+        pulse.beat()
+        await settle { model.total == 2 }
+        #expect(model.absent.map(\.title) == ["kitchen"] && model.selection?.lastSeen != nil && model.actions.map(\.label) == ["Look again"])
+        model.select(Bench.speaker.id)
+        #expect(model.headline == Headline(title: "2 devices on this network.", detail: "None of them is new. 1 other is away."))
+        model.query = "kitchen"
+        #expect(model.devices.isEmpty && model.absent.count == 1)
+        model.query = "router"
+        #expect(model.absent.isEmpty)
+        model.query = ""
+        bench.set(.devices([Bench.router, Bench.mac, Bench.speaker]))
+        pulse.beat()
+        await settle { model.total == 3 }
+        #expect(model.absent.isEmpty && model.devices.allSatisfy { !$0.isNew })
+        // Forgotten while it is away, it is new when it comes back.
+        bench.set(.devices([Bench.router, Bench.mac]))
+        pulse.beat()
+        await settle { model.absent.count == 1 }
+        model.select(Bench.speaker.id)
+        model.forget(Bench.speaker)
+        #expect(model.absent.isEmpty && model.selection == nil && model.headline.title == "kitchen is forgotten.")
+        bench.set(.devices([Bench.router, Bench.mac, Bench.speaker]))
+        pulse.beat()
+        await settle { model.total == 3 }
+        #expect(model.devices.filter(\.isNew).map(\.title) == ["kitchen"])
+        // A name given to one device does not take the mark off another.
+        model.name(Bench.router, "Attic")
+        #expect(model.devices.filter(\.isNew).map(\.title) == ["kitchen"])
+        model.stop()
+        context.revoke()
+        #expect(context.isClear)
+    }
+
+    @Test func withoutRootAccessWhatIsMissingIsSaidAndTheLockIsRightThere() async throws {
+        let bench = Bench(), host = ModuleHost(root: .off)
+        let model = RadarModel(context: ModuleContext(host: host, directory: directory, pulse: Pulse()), world: bench.world, isLive: false)
+        host.onUnlock = { host.setRoot(true) }
+        bench.set(.devices([Device(mac: nil, ip: "10.0.0.1", kind: .router), Device(mac: nil, ip: "10.0.0.20", kind: .thisMac), Device(mac: nil, ip: "10.0.0.56", name: "kitchen", kind: .speaker)]))
+        model.scan()
+        await settle { model.total == 3 }
+        #expect(model.isPartial && model.headline.title == "At least 3 devices on this network." && !model.headline.isAlert)
+        // Nothing to hold a name or a fence against.
+        model.bar(model.devices[2], true)
+        model.name(model.devices[2], "Kitchen speaker")
+        #expect(model.barredCount == 0 && model.devices[2].title == "kitchen")
+        // One press opens the lock and looks again, now at everybody.
+        bench.set(.devices([Bench.router, Bench.mac, Bench.speaker, Bench.guest]))
+        try #require(model.headline.offer).run()
+        await settle { model.total == 4 }
+        #expect(!model.isPartial && model.headline == Headline(title: "4 devices on this network.", detail: "None of them is new."))
+
+        bench.set(.unread)
+        model.scan()
+        await settle { model.look == .unread }
+        #expect(model.headline.title == "Nobody answers." && model.headline.offer != nil && model.away.isEmpty)
     }
 
     @Test func aDeviceThatWasNotThereBeforeStandsOutAndIsRememberedAcrossLaunches() async {
@@ -137,7 +219,7 @@ struct RadarModelTests {
         model.scan()
         await settle { model.total == 4 }
         #expect(model.devices.filter(\.isNew).map(\.ip) == ["10.0.0.9", "10.0.0.56"])
-        #expect(model.headline.detail == "2 were not here the last time.")
+        #expect(model.headline.detail == "2 of them are new.")
 
         // The next launch knows them all.
         let (next, _) = self.model(bench, isLive: true)
@@ -314,10 +396,11 @@ struct RadarModelTests {
         #expect(model.handle(.escape) && model.selection == nil && !model.handle(.escape))
         #expect(model.handle(.up(extending: false)) && model.selection?.ip == "10.0.0.9", "upward starts at the end")
         // A device that is gone at the next look is not picked any more.
-        bench.set(.devices([Bench.router, Bench.mac]))
+        model.forget(Bench.guest)
+        bench.set(.devices([Bench.router, Bench.mac, Bench.speaker]))
         bench.pass(400)
         model.scan()
-        await settle { model.total == 2 }
+        await settle { model.total == 3 }
         #expect(model.selection == nil)
         // In the other area the keys are not the devices'.
         model.area = .speed
@@ -329,9 +412,9 @@ struct RadarModelTests {
         let context = ModuleContext(host: ModuleHost(root: .on), directory: directory, pulse: pulse)
         let model = RadarModel(context: context, world: bench.world, isLive: false)
         bench.set(.devices([Bench.router, Bench.mac, Bench.speaker, Bench.guest]))
-        bench.tables = RadarReply(neighbors: [Neighbor(ip: "10.0.0.56", mac: Bench.speaker.mac, interface: "en0"), Neighbor(ip: "10.0.0.9", mac: Bench.guest.mac, interface: "en0"),
-                                              Neighbor(ip: "10.0.0.20", mac: Bench.mac.mac, interface: "en0", isOwn: true)],
-                                  others: [Neighbor(ip: "fe80::1c2d:3eff:fe4f:5a6b", mac: Bench.speaker.mac, interface: "en0")])
+        bench.tables = RadarReply(neighbors: [Neighbor(ip: "10.0.0.56", mac: Bench.speaker.id, interface: "en0"), Neighbor(ip: "10.0.0.9", mac: Bench.guest.id, interface: "en0"),
+                                              Neighbor(ip: "10.0.0.20", mac: Bench.mac.id, interface: "en0", isOwn: true)],
+                                  others: [Neighbor(ip: "fe80::1c2d:3eff:fe4f:5a6b", mac: Bench.speaker.id, interface: "en0")])
         model.scan()
         await settle { model.total == 4 }
 
@@ -352,7 +435,7 @@ struct RadarModelTests {
         pulse.beat()
         try? await Task.sleep(for: .milliseconds(40))
         #expect(bench.fences.count == 1)
-        bench.tables?.neighbors.append(Neighbor(ip: "10.0.0.77", mac: Bench.speaker.mac, interface: "en0"))
+        bench.tables?.neighbors.append(Neighbor(ip: "10.0.0.77", mac: Bench.speaker.id, interface: "en0"))
         pulse.beat()
         await settle { bench.fences.count == 2 }
         #expect(bench.fences.last?.map(\.address) == ["10.0.0.56", "10.0.0.77", "fe80::1c2d:3eff:fe4f:5a6b"])
@@ -374,12 +457,13 @@ struct RadarModelTests {
     @Test func withoutRootAccessTheMarkWaitsAndSwitchingTheModuleOffTakesTheFenceDown() async {
         let bench = Bench(), (waiting, _) = model(bench, root: .off)
         bench.set(.devices([Bench.router, Bench.mac, Bench.speaker]))
-        bench.tables = RadarReply(neighbors: [Neighbor(ip: "10.0.0.56", mac: Bench.speaker.mac, interface: "en0")])
+        bench.tables = RadarReply(neighbors: [Neighbor(ip: "10.0.0.56", mac: Bench.speaker.id, interface: "en0")])
         waiting.scan()
         await settle { waiting.total == 3 }
         waiting.bar(Bench.speaker, true)
         await settle { waiting.headline.isAlert }
-        #expect(waiting.headline.title == "Shutting a device out takes root access." && !waiting.isFenced && waiting.barredCount == 1 && bench.fences.isEmpty)
+        #expect(waiting.headline.title == "Shutting a device out takes root access." && waiting.headline.offer?.title == "Unlock root access")
+        #expect(!waiting.isFenced && waiting.barredCount == 1 && bench.fences.isEmpty)
 
         // The filter refuses the rule: said as what it is, and nothing is left open or half done.
         let (stubborn, _) = model(bench, root: .on)
@@ -414,21 +498,26 @@ struct RadarModelTests {
     @Test func theScopePutsEveryDeviceWhereItsAnswerSaysItIs() {
         // Ten times slower is one ring further out; what keeps silent sits on the rim.
         let one = ScopeView.distance(for: 0.001), ten = ScopeView.distance(for: 0.01), hundred = ScopeView.distance(for: 0.1)
-        #expect(abs(one - 0.34) < 0.001 && abs(ten - 0.61) < 0.001 && abs(hundred - 0.88) < 0.001 && ScopeView.distance(for: nil) == 1)
+        #expect(abs(one - 0.4) < 0.001 && abs(ten - 0.64) < 0.001 && abs(hundred - 0.88) < 0.001 && ScopeView.distance(for: nil) == 1)
         // Never on top of this Mac in the middle, never beyond the last ring.
-        #expect(ScopeView.distance(for: 0) == 0.17 && ScopeView.distance(for: 0.00001) == 0.17 && ScopeView.distance(for: 30) == 0.9)
+        #expect(ScopeView.distance(for: 0) == 0.37 && ScopeView.distance(for: 0.00001) == 0.37 && ScopeView.distance(for: 30) == 0.9)
         // The router at twelve o'clock, the rest clockwise in their order; this Mac is the middle and has no place.
         let places = ScopeView.places(for: [Bench.router, Bench.mac, Bench.speaker, Bench.guest])
         #expect(places.map(\.device.ip) == ["10.0.0.1", "10.0.0.56", "10.0.0.9"] && places.map(\.turn) == [0, 1.0 / 3, 2.0 / 3])
         #expect(ScopeView.places(for: [Bench.mac]).isEmpty)
-        // The dots shrink as the network fills up.
-        #expect(ScopeView.dot(for: 5) == 26 && ScopeView.dot(for: 20) == 22 && ScopeView.dot(for: 30) == 17 && ScopeView.dot(for: 120) == 12)
+        // The dots shrink as they come close to each other, and only then.
+        func dot(_ count: Int, _ distance: Double) -> CGFloat { ScopeView.dot(for: (0..<count).map { (Double($0) / Double(count), distance) }, reach: 86) }
+        #expect(dot(0, 1) == 26 && dot(1, 0.37) == 26 && dot(8, 0.5) == 26 && dot(14, 0.5) == 18 && dot(14, 1) == 26 && dot(30, 1) == 14 && dot(120, 1) == 10)
         // A ring's word stands where no dot sits on it, and is left out where there is no such place.
         let crowd = (0..<8).map { (turn: Double($0) / 8, distance: 0.34) }
-        let turn = ScopeView.labelTurn(onRing: 0.34, among: crowd, reach: 100, clearance: 10)
+        let turn = ScopeView.labelTurns(onRings: [0.34], among: crowd, reach: 100, clearance: 10)[0]
         #expect(turn.map { abs(($0 * 8).rounded() - $0 * 8) > 0.3 } == true, "between two dots, not on one")
-        #expect(ScopeView.labelTurn(onRing: 0.34, among: (0..<72).map { (turn: Double($0) / 72, distance: 0.34) }, reach: 100, clearance: 12) == nil)
-        #expect(ScopeView.labelTurn(onRing: 0.61, among: [], reach: 100, clearance: 12) == 0)
+        #expect(ScopeView.labelTurns(onRings: [0.34], among: (0..<72).map { (turn: Double($0) / 72, distance: 0.34) }, reach: 100, clearance: 12) == [nil])
+        #expect(ScopeView.labelTurns(onRings: [0.61], among: [], reach: 100, clearance: 12) == [0])
+        // Nor do two words sit on each other where the rings lie close.
+        #expect(ScopeView.labelTurns(onRings: [0.4, 0.64], among: [], reach: 86, clearance: 12) == [0, 0])
+        let near = ScopeView.labelTurns(onRings: [0.4, 0.45], among: [], reach: 86, clearance: 12)
+        #expect(near[0] == 0 && near[1].map { $0 > 0 } == true)
     }
 
     @Test func theConnectionIsMeasuredWithADialThatFollowsTheLine() async throws {
@@ -471,7 +560,7 @@ struct RadarModelTests {
 
         bench.report(SpeedResult(date: Date(timeIntervalSince1970: 1_797_768_612), down: 281_700_000, up: 74_900_000, latency: 56, responsiveness: 210, megabytes: 334, interface: "en0"))
         await settle { !model.isMeasuring }
-        #expect(model.speed?.down == 281_700_000 && model.headline.title == "282 down, 75 up." && model.states.isEmpty)
+        #expect(model.speed?.down == 281_700_000 && model.headline.title == "A good line." && model.states.isEmpty)
         // What only this Mac saw is part of the result: its link, its router, and the run itself.
         #expect(model.speed?.link?.rate == 1_200_000_000 && model.speed?.trace?.down.count == 4)
         #expect(model.speed?.router == RouterProbe(idle: nil, loaded: Spread([2]), asked: 2, lost: 1))
@@ -504,18 +593,18 @@ struct RadarModelTests {
         let context = ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: Pulse())
         let model = RadarModel(context: context, world: bench.world, isLive: false, speeds: earlier)
         model.scope = "speed"
-        #expect(model.headline.detail == "About what this line usually delivers.")
+        #expect(model.headline == Headline(title: "A fast line.", detail: "Delivers about what it usually does."))
         model.measure()
         await settle { bench.isWaiting }
         bench.report(SpeedResult(date: Date(timeIntervalSince1970: 1_797_768_612), down: 150_000_000, up: 70_000_000))
         await settle { !model.isMeasuring }
-        #expect(model.headline == Headline(title: "150 down, 70 up.", detail: "50 % below what it usually delivers."))
+        #expect(model.headline == Headline(title: "A fast line.", detail: "50 % below what it usually delivers."))
         #expect(Speed.number(4_260_000) == "4.3" && Speed.number(281_700_000) == "282")
         // Every tenfold takes the same stretch of the dial, whatever the line.
         let ten = SpeedScale.share(of: 10, top: 1000), hundred = SpeedScale.share(of: 100, top: 1000)
         #expect(abs((hundred - ten) - (ten - SpeedScale.share(of: 1, top: 1000))) < 0.0001 && SpeedScale.share(of: 1000, top: 1000) == 1)
         #expect(SpeedScale.share(of: 0, top: 1000) == 0 && SpeedScale.share(of: 0.5, top: 1000) == 0.02 && SpeedScale.share(of: 9000, top: 1000) == 1)
         #expect(SpeedScale.top(for: 320) == 1000 && SpeedScale.top(for: 2400) == 10_000 && SpeedScale.label(100) == "100" && SpeedScale.label(1000) == "1G")
-        #expect(Speed.age(Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 30)) == "just now" && Speed.age(Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 7300)) == "2 h ago")
+        #expect(Age.text(Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 30)) == "just now" && Age.text(Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 7300)) == "2 h ago")
     }
 }

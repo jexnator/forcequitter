@@ -5,16 +5,27 @@ import TestSupport
 @testable import RadarCore
 
 struct NeighborTests {
-    private let table = """
-    ? (10.0.0.1) at 44:df:65:1:2:3 on en0 ifscope [ethernet]
-    ? (10.0.0.20) at ae:22:90:aa:bb:cc on en0 ifscope permanent [ethernet]
-    ? (10.0.0.56) at 28:24:ff:0:0:9 on en0 ifscope [ethernet]
-    ? (10.0.0.77) at (incomplete) on en0 ifscope [ethernet]
-    ? (10.0.0.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]
-    ? (224.0.0.251) at 1:0:5e:0:0:fb on en0 ifscope permanent [ethernet]
-    ? (192.168.64.3) at 52:54:0:12:34:56 on bridge100 ifscope [bridge]
+    private let reach = """
+    Neighbor                Linklayer Address Expire(O) Expire(I)          Netif Refs Prbs
+    10.0.0.1                44:df:65:1:2:3    (none)    (none)               en0
+    10.0.0.1                44:df:65:1:2:3    expired   expired              en0    1
+    10.0.0.20               ae:22:90:aa:bb:cc (none)    (none)               en0
+    10.0.0.56               28:24:ff:0:0:9    1m21s     58s                  en0    1
+    10.0.0.77               ce:11:22:33:44:55 12s       expired              en0    1
+    10.0.0.78               (incomplete)      expired   expired              en0    1
+    224.0.0.251             1:0:5e:0:0:fb     (none)    expired              en0
     nonsense line
     """
+
+    /// One entry as the kernel lays it out: the header, the address, the hardware address.
+    private static func entry(_ ip: [UInt8], _ mac: [UInt8], flags: Int32, interface: UInt16 = UInt16(if_nametoindex("lo0"))) -> [UInt8] {
+        var header = rt_msghdr()
+        header.rtm_flags = flags
+        let address: [UInt8] = [16, UInt8(AF_INET), 0, 0] + ip + [UInt8](repeating: 0, count: 8)
+        let link: [UInt8] = [20, UInt8(AF_LINK), UInt8(interface & 0xFF), UInt8(interface >> 8), 6, 0, UInt8(mac.count), 0] + mac + [UInt8](repeating: 0, count: 12 - mac.count)
+        header.rtm_msglen = UInt16(MemoryLayout<rt_msghdr>.size + address.count + link.count)
+        return withUnsafeBytes(of: header, Array.init) + address + link
+    }
 
     private let others = """
     Neighbor                                Linklayer Address  Netif Expire    St Flgs Prbs
@@ -52,18 +63,30 @@ struct NeighborTests {
         #expect(neighbors.map(\.isOwn) == [false, false, true] && Neighbors.parseOthers("").isEmpty)
     }
 
-    @Test func theNeighbourTableIsReadAndOnlySingleDevicesCount() {
-        let neighbors = Neighbors.parse(table)
-        #expect(neighbors == [
-            Neighbor(ip: "10.0.0.1", mac: "44:df:65:01:02:03", interface: "en0"),
-            Neighbor(ip: "10.0.0.20", mac: "ae:22:90:aa:bb:cc", interface: "en0", isOwn: true),
-            Neighbor(ip: "10.0.0.56", mac: "28:24:ff:00:00:09", interface: "en0"),
-            Neighbor(ip: "192.168.64.3", mac: "52:54:00:12:34:56", interface: "bridge100"),
+    @Test func theKernelsTableIsReadAndOnlySingleDevicesCount() {
+        let router = Self.entry([10, 0, 0, 1], [0x44, 0xDF, 0x65, 1, 2, 3], flags: RTF_STATIC), own = Self.entry([10, 0, 0, 20], [0xAE, 0x22, 0x90, 0xAA, 0xBB, 0xCC], flags: RTF_LOCAL)
+        let table = router + own + Self.entry([10, 0, 0, 56], [0x28, 0x24, 0xFF, 0, 0, 9], flags: 0)
+            // Everybody at once, a group, one that never answered, one on an interface that is gone.
+            + Self.entry([10, 0, 0, 255], [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], flags: 0) + Self.entry([224, 0, 0, 251], [1, 0, 0x5E, 0, 0, 0xFB], flags: 0)
+            + Self.entry([10, 0, 0, 77], [], flags: 0) + Self.entry([10, 0, 0, 78], [0x28, 0x24, 0xFF, 0, 0, 10], flags: 0, interface: 0xFFF0)
+        // The router's entry is pinned and never expires. That does not make it this Mac.
+        #expect(Neighbors.entries(in: table) == [
+            Neighbor(ip: "10.0.0.1", mac: "44:df:65:01:02:03", interface: "lo0"),
+            Neighbor(ip: "10.0.0.20", mac: "ae:22:90:aa:bb:cc", interface: "lo0", isOwn: true),
+            Neighbor(ip: "10.0.0.56", mac: "28:24:ff:00:00:09", interface: "lo0"),
         ])
+        // All an app gets to see of it on macOS 27: the router, with an address that is none.
+        #expect(Neighbors.entries(in: Self.entry([10, 0, 0, 1], [2, 0, 0, 0, 0, 0], flags: RTF_STATIC)).isEmpty)
+        // Cut short anywhere, it is read up to there and no further.
+        for length in 0...table.count { #expect(Neighbors.entries(in: Array(table.prefix(length))).count <= 3) }
         // The second digit tells a made-up address from one a maker assigned.
-        #expect(neighbors.map(\.hasPrivateAddress) == [false, true, false, true])
-        #expect(Neighbors.parse("").isEmpty)
+        #expect(["44:df:65:01:02:03", "ae:22:90:aa:bb:cc", "28:24:ff:00:00:09", "52:54:00:12:34:56", ""].map(Neighbor.isPrivate) == [false, true, false, true, false])
         #expect(Neighbors.isHost("10.0.0.1") && !Neighbors.isHost("224.0.0.251") && !Neighbors.isHost("0.0.0.0") && !Neighbors.isHost("10.0.0") && !Neighbors.isHost("a.b.c.d"))
+    }
+
+    @Test func whoHasFallenSilentIsToldByWhatWasHeardLast() {
+        // Nothing heard of any more, whatever was sent there; one entry that is alive is enough.
+        #expect(Neighbors.parseQuiet(reach) == ["10.0.0.77", "10.0.0.78"] && Neighbors.parseQuiet("").isEmpty)
     }
 
     @Test func aNetworkOfHomeSizeIsKnockedOnAndALargeOneIsNot() {
@@ -151,9 +174,49 @@ struct DeviceTests {
         #expect(known.meet([router, mac], at: day).allSatisfy { !$0.isNew } && known.firstSeen.count == 2)
         let guest = Device(mac: "28:24:ff:00:00:09", ip: "10.0.0.56")
         let second = known.meet([router, mac, guest], at: day.addingTimeInterval(3600))
-        #expect(second.map(\.isNew) == [false, false, true] && known.firstSeen[guest.mac] == day.addingTimeInterval(3600))
+        #expect(second.map(\.isNew) == [false, false, true] && known.firstSeen["28:24:ff:00:00:09"] == day.addingTimeInterval(3600))
         #expect(known.meet([router, guest], at: day.addingTimeInterval(7200)).allSatisfy { !$0.isNew })
-        #expect(known.firstSeen[router.mac] == day, "the first time stays the first time")
+        #expect(known.firstSeen["44:df:65:01:02:03"] == day, "the first time stays the first time")
+        // Another network, looked at for the first time: again nothing is marked, however much is new there.
+        let elsewhere = Device(mac: "44:df:65:0a:0b:0c", ip: "192.168.1.1", kind: .router), stranger = Device(mac: "28:24:ff:00:00:10", ip: "192.168.1.9")
+        #expect(known.meet([elsewhere, stranger], at: day.addingTimeInterval(9000)).allSatisfy { !$0.isNew })
+        #expect(known.meet([elsewhere, stranger, Device(mac: "28:24:ff:00:00:11", ip: "192.168.1.10")], at: day.addingTimeInterval(9100)).map(\.isNew) == [false, false, true])
+        // Without a hardware address nobody can say whether it was here before, and nothing is kept.
+        let before = known
+        #expect(known.meet([Device(mac: nil, ip: "10.0.0.30")], at: day.addingTimeInterval(9200)) == [Device(mac: nil, ip: "10.0.0.30")] && known == before)
+    }
+
+    @Test func whoLeftIsAwayAndNotForgotten() throws {
+        var known = Acquaintances()
+        let router = Device(mac: "44:df:65:01:02:03", ip: "10.0.0.1", kind: .router), own = Device(mac: "ae:22:90:aa:bb:cc", ip: "10.0.0.20", kind: .thisMac)
+        let speaker = Device(mac: "28:24:ff:00:00:09", ip: "10.0.0.56", name: "kitchen", vendor: "Speaker Co.", kind: .speaker, model: "One")
+        let phone = Device(mac: "ce:11:22:33:44:55", ip: "10.0.0.9", kind: .hidden)
+        let day = Date(timeIntervalSince1970: 1_797_768_612), hour: TimeInterval = 3600
+        let all = known.meet([router, own, speaker, phone], at: day)
+        #expect(known.away(from: all, at: day).isEmpty)
+        _ = known.meet([router, own, phone], at: day.addingTimeInterval(hour))
+        known.name("28:24:ff:00:00:09", "Kitchen speaker")
+        known.bar("28:24:ff:00:00:09", true)
+        let now = known.meet([router, own], at: day.addingTimeInterval(2 * hour))
+        // The last one to leave comes first, with everything that was known about it.
+        let away = known.away(from: now, at: day.addingTimeInterval(2 * hour))
+        #expect(away.map(\.mac) == ["ce:11:22:33:44:55", "28:24:ff:00:00:09"] && away.map(\.lastSeen) == [day.addingTimeInterval(hour), day])
+        #expect(away[1].title == "Kitchen speaker" && away[1].name == "kitchen" && away[1].vendor == "Speaker Co." && away[1].model == "One" && away[1].ip == "10.0.0.56" && away[1].isBarred)
+        #expect(away[0].kind == .hidden && away.allSatisfy { $0.latency == nil && !$0.isNew })
+        // This Mac and the router are never away, not even under a new address of their own.
+        let moved = known.meet([router, Device(mac: "ae:22:90:00:00:01", ip: "10.0.0.21", kind: .thisMac)], at: day.addingTimeInterval(3 * hour))
+        #expect(known.away(from: moved, at: day.addingTimeInterval(3 * hour)).map(\.ip) == ["10.0.0.9", "10.0.0.56"])
+        // Elsewhere nobody is missed, and on a network without a known router nobody can say.
+        #expect(known.away(from: [Device(mac: "44:df:65:0a:0b:0c", ip: "192.168.1.1", kind: .router)], at: day).isEmpty && known.away(from: [own], at: day).isEmpty)
+        // After a month it is no longer missed; after half a year only what the user said about it is left.
+        #expect(known.away(from: now, at: day.addingTimeInterval(31 * 86_400)).isEmpty)
+        _ = known.meet([router, own], at: day.addingTimeInterval(200 * 86_400))
+        #expect(known.remembered?["ce:11:22:33:44:55"] == nil && known.firstSeen["ce:11:22:33:44:55"] == nil && known.remembered?["28:24:ff:00:00:09"] != nil)
+        // It survives being written down, and can be let go of altogether.
+        var again = try JSONDecoder().decode(Acquaintances.self, from: JSONEncoder().encode(known))
+        #expect(again == known)
+        again.forget("28:24:ff:00:00:09")
+        #expect(again.labels == nil && again.barred == nil && again.firstSeen["28:24:ff:00:00:09"] == nil && again.remembered?["28:24:ff:00:00:09"] == nil)
     }
 
     @Test func aDeviceKeepsTheNameItWasGivenAndStaysShutOut() throws {
@@ -161,9 +224,9 @@ struct DeviceTests {
         let router = Device(mac: "44:df:65:01:02:03", ip: "10.0.0.1", name: "gateway", kind: .router), tv = Device(mac: "28:24:ff:00:00:09", ip: "10.0.0.56", vendor: "Sony")
         let day = Date(timeIntervalSince1970: 1_797_768_612)
         #expect(known.meet([router, tv], at: day).map(\.title) == ["gateway", "Sony device"])
-        known.name(tv.mac, "  Living room TV  ")
-        known.bar(tv.mac, true)
-        known.bar(router.mac, true)
+        known.name("28:24:ff:00:00:09", "  Living room TV  ")
+        known.bar("28:24:ff:00:00:09", true)
+        known.bar("44:df:65:01:02:03", true)
         let met = known.meet([router, tv], at: day.addingTimeInterval(60))
         #expect(met[1].title == "Living room TV" && met[1].label == "Living room TV" && met[1].isBarred && met[1].firstSeen == day)
         #expect(!met[0].isBarred, "the way to everything else is never shut out, whatever the file says")
@@ -172,16 +235,16 @@ struct DeviceTests {
         var copy = again
         #expect(copy.meet([Device(mac: tv.mac, ip: "10.0.0.99")], at: day)[0].title == "Living room TV")
         // An empty name takes the name away; letting a device in takes it off the list.
-        known.name(tv.mac, " ")
-        known.bar(tv.mac, false)
-        known.bar(router.mac, false)
+        known.name("28:24:ff:00:00:09", " ")
+        known.bar("28:24:ff:00:00:09", false)
+        known.bar("44:df:65:01:02:03", false)
         #expect(known.labels == nil && known.barred == nil)
         // A file from before there were names is read as it is.
         let old = try JSONDecoder().decode(Acquaintances.self, from: Data(#"{"firstSeen":{"28:24:ff:00:00:09":788918400}}"#.utf8))
         #expect(old.firstSeen.count == 1 && old.labels == nil && old.barred == nil && old.remembered == nil)
         // A name is cut at a length that still fits a row.
-        known.name(tv.mac, String(repeating: "x", count: 90))
-        #expect(known.labels?[tv.mac]?.count == 40)
+        known.name("28:24:ff:00:00:09", String(repeating: "x", count: 90))
+        #expect(known.labels?["28:24:ff:00:00:09"]?.count == 40)
     }
 }
 
@@ -193,14 +256,14 @@ struct MemoryTests {
         let mac = "ce:11:22:33:44:55"
         // The first look hears the name, the model and what it is.
         let heard = known.meet([Device(mac: mac, ip: "10.0.0.9", name: "Annas MacBook Air", kind: .laptop, model: "Mac14,2", offers: ["AirPlay"])], at: day)[0]
-        #expect(heard.title == "Annas MacBook Air" && known.remembered?[mac] == .init(name: "Annas MacBook Air", model: "Mac14,2", kind: .laptop))
+        #expect(heard.title == "Annas MacBook Air" && known.remembered?[mac] == .init(name: "Annas MacBook Air", model: "Mac14,2", kind: .laptop, ip: "10.0.0.9", lastSeen: day))
         // The next one hears nothing: a private address without a name. It is still the laptop it was.
         let silent = known.meet([Device(mac: mac, ip: "10.0.0.9", kind: .hidden)], at: day.addingTimeInterval(60))[0]
         #expect(silent.name == "Annas MacBook Air" && silent.model == "Mac14,2" && silent.kind == .laptop && silent.offers.isEmpty)
         // What it offers is of the moment and is not remembered; what is learned anew replaces the old.
         let renamed = known.meet([Device(mac: mac, ip: "10.0.0.9", name: "Studio", kind: .computer)], at: day.addingTimeInterval(120))[0]
         #expect(renamed.name == "Studio" && renamed.kind == .computer && renamed.model == "Mac14,2")
-        #expect(known.remembered?[mac] == .init(name: "Studio", model: "Mac14,2", kind: .computer))
+        #expect(known.remembered?[mac] == .init(name: "Studio", model: "Mac14,2", kind: .computer, ip: "10.0.0.9", lastSeen: day.addingTimeInterval(120)))
         // It survives being written down and read again.
         var again = try JSONDecoder().decode(Acquaintances.self, from: JSONEncoder().encode(known))
         #expect(again == known && again.meet([Device(mac: mac, ip: "10.0.0.77")], at: day)[0].title == "Studio")
@@ -210,8 +273,8 @@ struct MemoryTests {
         var known = Acquaintances()
         let router = Device(mac: "44:df:65:01:02:03", ip: "10.0.0.1", kind: .router), own = Device(mac: "ae:22:90:aa:bb:cc", ip: "10.0.0.20", name: "Adas-MacBook", kind: .thisMac)
         _ = known.meet([router, own, Device(mac: "28:24:ff:00:00:09", ip: "10.0.0.56")], at: day)
-        // Nothing to remember about a device that said nothing; the name of this Mac is one, its place is not.
-        #expect(known.remembered == ["ae:22:90:aa:bb:cc": .init(name: "Adas-MacBook")])
+        // About a device that said nothing, when and where it was here; the name of this Mac is one, its place is not.
+        #expect(known.remembered == ["ae:22:90:aa:bb:cc": .init(name: "Adas-MacBook"), "28:24:ff:00:00:09": .init(ip: "10.0.0.56", lastSeen: day, network: "44:df:65:01:02:03")])
         // The old router, put to other use, is whatever it then says it is.
         let demoted = known.meet([Device(mac: router.mac, ip: "10.0.0.7", kind: .unknown)], at: day)[0]
         #expect(demoted.kind == .unknown)
@@ -316,11 +379,16 @@ struct FenceTests {
         let machine = FakeFilter(), queue = DispatchQueue(label: "fence.test")
         let keeper = FenceKeeper(fence: fence(machine), queue: queue, directory: directory) {
             ([Neighbor(ip: "10.0.0.56", mac: "28:24:ff:00:00:09", interface: "en0")], [Neighbor(ip: "fe80::1", mac: "28:24:ff:00:00:09", interface: "en0")])
+        } quiet: {
+            ["10.0.0.56"]
         }
         let app = Peer()
         // The table is handed over as it is, both kinds of address.
         let table = keeper.answer(.neighbors, from: app)
-        #expect(table?.neighbors.map(\.ip) == ["10.0.0.56"] && table?.others.map(\.ip) == ["fe80::1"] && table?.isFenced == false)
+        #expect(table?.neighbors.map(\.ip) == ["10.0.0.56"] && table?.others.map(\.ip) == ["fe80::1"] && table?.quiet == [] && table?.isFenced == false)
+        // For a look, who has fallen silent goes along; the other kind of address does not.
+        let look = keeper.answer(.look, from: app)
+        #expect(look?.neighbors.map(\.ip) == ["10.0.0.56"] && look?.others == [] && look?.quiet == ["10.0.0.56"])
 
         let tv = [Barred(address: "10.0.0.56", interface: "en0"), Barred(address: "fe80::1", interface: "en0")]
         #expect(keeper.answer(.fence(tv), from: app) == RadarReply(isFenced: true, filterRuns: true) && machine.isEnabled && machine.rules(in: .radar).contains("from 10.0.0.56 to any"))
@@ -545,29 +613,77 @@ struct RadarTests {
         #expect(again.map(\.kind) == [.router, .thisMac, .tv, .speaker] && again[2].title == "Den" && again[3].name == "kitchen")
     }
 
+    /// A look at a network where macOS shows an app nobody, as it does since macOS 27.
+    private func shut(answers: [String: TimeInterval] = [:], offers: [String: Offer]? = [:], isOpen: Bool = true) -> (Radar.World, asked: () -> [String]) {
+        final class Asked: @unchecked Sendable { var addresses: [String] = [] }
+        let asked = Asked()
+        var (world, _) = world(link: Link(interface: "en0", address: "10.0.0.20", prefix: 24, gateway: "10.0.0.1"))
+        world.neighbors = { [] }
+        world.announcements = { [:] }
+        world.names = { _ in [:] }
+        world.ask = { asked.addresses.append($0) }
+        world.isOpen = { _ in isOpen }
+        world.offers = { offers }
+        world.echo = { ips in answers.filter { ips.contains($0.key) } }
+        return (world, { asked.addresses })
+    }
+
+    private func devices(_ look: Look) -> [Device] {
+        if case .devices(let devices) = look { return devices }
+        Issue.record("the look came back as \(look)")
+        return []
+    }
+
     @Test func withoutANetworkOrWithoutPermissionThereIsNothingToShow() {
         let (offline, knocks) = world(link: nil)
         #expect(Radar.scan(offline) == .offline && knocks().isEmpty)
-        // macOS hands an app that may not look an empty table, without saying why.
-        var (blocked, _) = world(link: Link(interface: "en0", address: "10.0.0.20", prefix: 24, gateway: "10.0.0.1"))
-        final class Asked: @unchecked Sendable { var addresses: [String] = [] }
-        let asked = Asked()
-        blocked.neighbors = { [] }
-        blocked.ask = { asked.addresses.append($0) }
-        blocked.isOpen = { _ in false }
-        blocked.helper = { [Neighbor(ip: "10.0.0.1", mac: "44:df:65:01:02:03", interface: "en0")] }
-        // The question is put through the router's address, which is the one sure to be local.
-        // Without the user's yes the helper is not asked, whatever it could read.
-        #expect(Radar.scan(blocked) == .blocked && asked.addresses == ["10.0.0.1"])
+        // The user has not said yes. macOS says so for the announcements, or lets nothing out.
+        // The question is put through the router's address, which is the one sure to be local,
+        // and the helper is not asked, whatever it could read.
+        for (offers, isOpen) in [([String: Offer]?.none, true), ([:], false)] {
+            var (blocked, asked) = shut(offers: offers, isOpen: isOpen)
+            blocked.helper = {
+                Issue.record("the helper was asked behind the user's back")
+                return nil
+            }
+            #expect(Radar.scan(blocked) == .blocked && asked() == ["10.0.0.1"])
+        }
+    }
 
-        // The user said yes and macOS still keeps the table from the app: now the helper may.
-        var caught = blocked
-        caught.isOpen = { _ in true }
-        if case .devices(let devices) = Radar.scan(caught) { #expect(devices.map(\.kind) == [.router]) } else { Issue.record("the helper's table was not used") }
-        #expect(asked.addresses == ["10.0.0.1"], "nobody is asked twice")
-        // No root access: said as what it is.
-        caught.helper = { [] }
-        #expect(Radar.scan(caught) == .unread)
+    @Test func whatMacOSKeepsFromAppsTheHelperTells() {
+        var (world, asked) = shut(answers: ["10.0.0.1": 0.002])
+        world.helper = {
+            Neighborhood(neighbors: [
+                // The router is in the table twice, once pinned by macOS.
+                Neighbor(ip: "10.0.0.1", mac: "44:df:65:01:02:03", interface: "en0"), Neighbor(ip: "10.0.0.1", mac: "44:df:65:01:02:03", interface: "en0"),
+                Neighbor(ip: "10.0.0.20", mac: "ae:22:90:aa:bb:cc", interface: "en0", isOwn: true), Neighbor(ip: "10.0.0.9", mac: "ce:11:22:33:44:55", interface: "en0"),
+                Neighbor(ip: "10.0.0.56", mac: "28:24:ff:00:00:09", interface: "en0"),
+            ])
+        }
+        let all = devices(Radar.scan(world))
+        #expect(all.map(\.kind) == [.router, .thisMac, .hidden, .unknown] && all.map(\.mac) == ["44:df:65:01:02:03", "ae:22:90:aa:bb:cc", "ce:11:22:33:44:55", "28:24:ff:00:00:09"])
+        #expect(asked().isEmpty && all.map(\.latency) == [0.002, 0, nil, nil])
+
+        // The kernel keeps an entry for twenty minutes. Who was just asked and has not been heard
+        // from for two is gone, unless it answers after all.
+        let whole = world.helper
+        world.helper = { whole().map { Neighborhood(neighbors: $0.neighbors, quiet: ["10.0.0.9", "10.0.0.56", "10.0.0.1"]) } }
+        #expect(devices(Radar.scan(world)).map(\.ip) == ["10.0.0.1", "10.0.0.20"])
+        // Nobody else is here, and the helper would know: that is an answer as well.
+        world.helper = { Neighborhood(neighbors: []) }
+        world.echo = { _ in [:] }
+        #expect(devices(Radar.scan(world)).map(\.kind) == [.thisMac])
+    }
+
+    @Test func withoutTheHelperWhoAnswersIsStillFound() {
+        let kitchen = Offer(name: "Kitchen", says: ["AirPlay"], kind: .speaker)
+        let (world, _) = shut(answers: ["10.0.0.1": 0.002, "10.0.0.30": 0.05], offers: ["10.0.0.56": kitchen, "192.168.64.3": kitchen, "10.0.0.20": Offer(name: "Adas MacBook")])
+        let found = devices(Radar.scan(world))
+        // By a ping, by what it announces; not from another network, and this Mac once.
+        #expect(found.map(\.ip) == ["10.0.0.1", "10.0.0.20", "10.0.0.30", "10.0.0.56"] && found.map(\.kind) == [.router, .thisMac, .unknown, .speaker])
+        #expect(found.allSatisfy { $0.mac == nil && !$0.canBeBarred } && Set(found.map(\.id)).count == 4 && found[1].name == "Adas MacBook" && found[3].title == "Kitchen")
+        // Not a soul: then only root can tell whether somebody keeps silent.
+        #expect(Radar.scan(shut().0) == .unread)
     }
 }
 
@@ -642,7 +758,7 @@ struct SpeedTests {
         let strong = LinkFacts(isWireless: true, rate: 1_200_000_000, signal: -48, noise: -92, channel: 36, band: "5 GHz", width: 80, standard: "Wi-Fi 6")
         // A fast Wi-Fi link and a slower line: the line is the limit.
         let line = result(down: 190) { $0.link = strong }
-        #expect(line.first == Finding(title: "The line is the limit, not the Wi-Fi", detail: "The Wi-Fi link runs at 1200 Mbit/s, very strong signal, -48 dBm.", grade: .good))
+        #expect(line.first == Finding(title: "The line is the limit, not the Wi-Fi", detail: "Wi-Fi link: 1200 Mbit/s, very strong signal, -48 dBm.", grade: .good))
         // The line delivers about all the Wi-Fi link lets through: the Wi-Fi is the limit.
         let wifi = result(down: 82) { $0.link = LinkFacts(isWireless: true, rate: 144_000_000, signal: -66, band: "2.4 GHz", standard: "Wi-Fi 4") }
         #expect(wifi.first?.title == "The Wi-Fi is the limit" && wifi.first?.detail == "The link runs at 144 Mbit/s, of which about 86 get through. Wi-Fi 4 · 2.4 GHz." && wifi.first?.grade == .fair)
@@ -699,6 +815,12 @@ struct SpeedTests {
         #expect(slow["Sending 1 GB"]?.0 == "About 2 h 47 min" && slow["Loading 10 GB"]?.1 == .poor)
         // No latency measured: nothing is claimed about what depends on it.
         #expect(verdicts(down: 50, up: 10, latency: nil, rpm: nil)["Games and remote desktops"] == nil)
+        // And all of it in one sentence.
+        func summary(down: Double, up: Double, latency: Double = 20) -> String {
+            SpeedVerdict.summary(of: SpeedVerdict.verdicts(for: SpeedResult(date: Date(), down: down * 1_000_000, up: up * 1_000_000, latency: latency, responsiveness: 900)))
+        }
+        #expect(summary(down: 280, up: 75) == "A fast line." && summary(down: 280, up: 75, latency: 56) == "A good line.")
+        #expect(summary(down: 280, up: 3) == "A line with weak spots." && summary(down: 6, up: 0.8, latency: 140) == "A slow line.")
         #expect(SpeedVerdict.duration(40) == "40 s" && SpeedVerdict.duration(0.2) == "1 s" && SpeedVerdict.duration(.infinity) == "forever")
     }
 

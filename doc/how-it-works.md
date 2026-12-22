@@ -122,7 +122,7 @@ Each module stands on what macOS offers for its job. Where that is not a documen
 | **Battery**, **Fans** | Keys of the SMC, read as the user and written by the helper within the limits the hardware reports                                                                                |
 | **Boost**             | The background priority of macOS for what is slowed, `SIGSTOP` and `SIGCONT` for what is frozen                                                                                   |
 | **Capture**           | ScreenCaptureKit for pictures and recordings, AVFoundation for the movie (H.264 in an MP4), Vision for text                                                                       |
-| **Radar**             | Echo requests over an unprivileged socket, the neighbour table of the kernel, Bonjour for what devices announce, `networkQuality` for the speed test, a `pf` anchor for the fence |
+| **Radar**             | Echo requests over an unprivileged socket, Bonjour for what devices announce, the [neighbour table](#who-is-on-the-network) of the kernel, `networkQuality` for the speed test, a `pf` anchor for the fence |
 | **Lockdown**          | A `pf` anchor that blocks all traffic, hooked in next to whatever rules are there                                                                                                 |
 | **Storage**           | A walk like the one of `du`: no link followed, no volume left, a file with several names counted once, nothing fetched from a cloud                                               |
 | **Launcher**          | The folders apps live in, and the index Spotlight keeps anyway                                                                                                                    |
@@ -140,6 +140,19 @@ No documented interface knows the desktops one swipes between. The window server
 | An update of macOS takes the function away                                                 | Places each window on the desktop it is on                                     |
 
 `--check-windows-desktops` shows whether an app still follows, with a small window of its own.
+
+## Who Is on the Network
+
+No single source knows every device. Radar asks all of them at once and puts together what they say:
+
+| **Source**                 | **Knows**                                                        | **Misses**                                    |
+| -------------------------- | ---------------------------------------------------------------- | --------------------------------------------- |
+| A ping to every address    | Who answers, and how fast                                        | Phones and firewalls that keep silent         |
+| Bonjour and SSDP           | Names, models and services                                       | Whoever announces nothing                     |
+| Neighbour table, as an app | The router: macOS 27 leaves the rest out                         | Everyone else, and every hardware address     |
+| Neighbour table, as root   | Whoever is awake: the ping makes each one say its hardware address | Whom the router keeps apart, as on a guest network |
+
+The helper reads the table only once you allowed Local Network. Without it Radar says "At least" and offers the lock. A hardware address is what a device is recognised by, so names, _New_ and _Away_ take root access as well. What is new or away counts for each network on its own.
 
 ## Files on Disk
 

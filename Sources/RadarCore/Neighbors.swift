@@ -21,22 +21,22 @@ public struct Neighbor: Codable, Equatable, Sendable {
 
     /// Phones, tablets, watches and newer laptops show every network an address they made up
     /// instead of the one their hardware has. Such an address says nothing about who built it.
-    public var hasPrivateAddress: Bool {
+    public static func isPrivate(_ mac: String) -> Bool {
         mac.count > 1 && "26ae".contains(mac[mac.index(after: mac.startIndex)])
     }
 }
 
-/// Reads the neighbour table. Any user may; nothing is sent.
+/// Reads the neighbour table. Nothing is sent.
+///
+/// How much of it the kernel hands out depends on who asks. An app needs the user's yes to
+/// "Local Network", and since macOS 27 gets no more than the router even then, with a made-up
+/// hardware address. Root sees all of it, which is why the helper reads it as well.
 public enum Neighbors {
-    /// The table as the kernel hands it to this very process. Asking in person matters: since
-    /// macOS 15 the answer depends on who asks, and a helper tool started by the app is not
-    /// always counted as the app the user said yes to.
-    public static func current() -> [Neighbor] {
-        let own = table()
-        return own.isEmpty ? parse(Tool.run("/usr/sbin/arp", ["-an"]) ?? "") : own
-    }
+    /// What stands in place of a hardware address that macOS keeps to itself. An entry with it
+    /// is no neighbour anybody could know.
+    static let withheld = "02:00:00:00:00:00"
 
-    /// Reads the table straight from the kernel, the way `arp` itself does.
+    /// The table as the kernel hands it to this very process, the way `arp` itself reads it.
     public static func table() -> [Neighbor] {
         entries(in: read(AF_INET))
     }
@@ -90,31 +90,36 @@ public enum Neighbors {
             }
             // Addresses that stand for many devices at once are no device.
             guard let first = hardware.first, first & 1 == 0 else { continue }
+            let mac = hardware.map { String(format: "%02x", $0) }.joined(separator: ":")
             var interface = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
             let index = UInt32(bytes[link + 2]) | UInt32(bytes[link + 3]) << 8
-            guard if_indextoname(index, &interface) != nil else { continue }
-            neighbors.append(Neighbor(ip: ip, mac: hardware.map { String(format: "%02x", $0) }.joined(separator: ":"),
-                                      interface: String(decoding: interface.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self),
-                                      // An entry that never expires is the Mac's own.
-                                      isOwn: message.rtm_rmx.rmx_expire == 0))
+            guard mac != withheld, if_indextoname(index, &interface) != nil else { continue }
+            neighbors.append(Neighbor(ip: ip, mac: mac, interface: String(decoding: interface.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self),
+                                      // Said by the kernel in so many words. That an entry never
+                                      // expires does not make it the Mac's own: macOS pins the router's.
+                                      isOwn: message.rtm_flags & RTF_LOCAL != 0))
         }
         return neighbors
     }
 
-    /// Reads the lines of `arp -an`: "? (10.0.0.1) at 44:df:65:1:2:3 on en0 ifscope [ethernet]".
-    public static func parse(_ text: String) -> [Neighbor] {
-        text.split(separator: "\n").compactMap { line in
+    /// The addresses in the table nothing has been heard from for about two minutes, although
+    /// this Mac asked. The kernel keeps an entry for twenty minutes, so a device that left is in
+    /// the table long after; how recently it was heard, only `arp` tells. Empty if it does not.
+    public static func quiet() -> Set<String> {
+        parseQuiet(Tool.run("/usr/sbin/arp", ["-anl"]) ?? "")
+    }
+
+    /// Reads the lines of `arp -anl`, whose fourth column says how long what was heard still
+    /// counts: "10.0.0.56  28:24:ff:0:0:9  1m21s  expired  en0  1".
+    static func parseQuiet(_ text: String) -> Set<String> {
+        var heard = Set<String>(), quiet = Set<String>()
+        for line in text.split(separator: "\n") {
             let words = line.split(separator: " ").map(String.init)
-            guard words.count >= 6, words[2] == "at", words[4] == "on", words[1].hasPrefix("("), words[1].hasSuffix(")") else { return nil }
-            let ip = String(words[1].dropFirst().dropLast())
-            let parts = words[3].split(separator: ":", omittingEmptySubsequences: false).map { $0.count == 1 ? "0" + $0 : String($0) }
-            guard parts.count == 6, parts.allSatisfy({ $0.count == 2 && UInt8($0, radix: 16) != nil }), isHost(ip) else { return nil }
-            let mac = parts.joined(separator: ":").lowercased()
-            // Addresses that stand for many devices at once are no device: broadcast and multicast
-            // have the lowest bit of the first part set.
-            guard let first = UInt8(parts[0], radix: 16), first & 1 == 0 else { return nil }
-            return Neighbor(ip: ip, mac: mac, interface: words[5], isOwn: words.contains("permanent"))
+            guard words.count >= 5, isHost(words[0]) else { continue }
+            if words[3] == "expired" { quiet.insert(words[0]) } else { heard.insert(words[0]) }
         }
+        // An address can have two entries, as the router's has. One that is alive is enough.
+        return quiet.subtracting(heard)
     }
 
     /// The neighbours by their newer kind of address. A device has such addresses next to its
@@ -159,6 +164,12 @@ public struct Link: Equatable, Sendable {
         self.address = address
         self.prefix = prefix
         self.gateway = gateway
+    }
+
+    /// Whether an address belongs to another device on this very network.
+    func reaches(_ ip: String) -> Bool {
+        guard (1...32).contains(prefix), ip != address, let own = Self.number(address), let other = Self.number(ip) else { return false }
+        return (own ^ other) >> UInt32(32 - prefix) == 0
     }
 
     /// Every other address of the network, or none if the network is larger than a home or an

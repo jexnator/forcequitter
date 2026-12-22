@@ -105,6 +105,8 @@ public struct RadarReply: Codable, Equatable, Sendable {
     public var neighbors: [Neighbor]
     /// The same for the newer kind of address, which a device has as well.
     public var others: [Neighbor]
+    /// The addresses in the table that have fallen silent. Only for a look.
+    public var quiet: [String]
     /// Whether devices are shut out right now.
     public var isFenced: Bool
     /// Whether the last request did what it was asked to.
@@ -113,9 +115,10 @@ public struct RadarReply: Codable, Equatable, Sendable {
     /// anything else. Nil where it was not looked at.
     public var filterRuns: Bool?
 
-    public init(neighbors: [Neighbor] = [], others: [Neighbor] = [], isFenced: Bool = false, didWork: Bool = true, filterRuns: Bool? = nil) {
+    public init(neighbors: [Neighbor] = [], others: [Neighbor] = [], quiet: [String] = [], isFenced: Bool = false, didWork: Bool = true, filterRuns: Bool? = nil) {
         self.neighbors = neighbors
         self.others = others
+        self.quiet = quiet
         self.isFenced = isFenced
         self.didWork = didWork
         self.filterRuns = filterRuns
@@ -126,7 +129,10 @@ public struct RadarReply: Codable, Equatable, Sendable {
 /// devices the user picked. The app only asks for the table once the user has opened the local
 /// network to it.
 public enum RadarCall: HelperCall, Equatable {
+    /// The table, by both kinds of address: where the devices are that are shut out.
     case neighbors
+    /// The table as a look needs it: who is in it, and who has fallen silent.
+    case look
     /// Shut exactly these addresses out of this Mac. None lifts the fence.
     case fence([Barred])
 
@@ -140,14 +146,18 @@ public final class FenceKeeper: @unchecked Sendable {
     private let fence: Fence
     private let lease: Lease
     private let neighbors: @Sendable () -> (four: [Neighbor], six: [Neighbor])
+    private let quiet: @Sendable () -> Set<String>
 
     /// - Parameters:
     ///   - queue: The helper's serial queue.
     ///   - neighbors: Reads the two neighbour tables.
+    ///   - quiet: Reads which addresses have fallen silent.
     public init(fence: Fence = Fence(), queue: DispatchQueue, directory: URL = URL(fileURLWithPath: "/var/run"),
-                neighbors: @escaping @Sendable () -> (four: [Neighbor], six: [Neighbor]) = { (Neighbors.table(), Neighbors.others()) }) {
+                neighbors: @escaping @Sendable () -> (four: [Neighbor], six: [Neighbor]) = { (Neighbors.table(), Neighbors.others()) },
+                quiet: @escaping @Sendable () -> Set<String> = { Neighbors.quiet() }) {
         self.fence = fence
         self.neighbors = neighbors
+        self.quiet = quiet
         // Nothing has to be looked after while the fence stands; the lease is what takes it
         // down when the app lets go, quits or crashes.
         lease = Lease("fence", queue: queue, every: 60, directory: directory) { true } release: { fence.lower() }
@@ -164,6 +174,8 @@ public final class FenceKeeper: @unchecked Sendable {
         case .neighbors:
             let tables = neighbors()
             return RadarReply(neighbors: Array(tables.four.prefix(2048)), others: Array(tables.six.prefix(2048)), isFenced: lease.isHeld)
+        case .look:
+            return RadarReply(neighbors: Array(neighbors().four.prefix(2048)), quiet: Array(quiet().prefix(2048)), isFenced: lease.isHeld)
         case .fence(let barred):
             guard barred.count <= Fence.limit else { return nil }
             let didWork = fence.raise(barred)

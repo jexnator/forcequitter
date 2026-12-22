@@ -111,7 +111,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Fans**      | Cool, full or a speed of your own, with the heat as guard                                                                 | Root access                                   |
 | **Boost**     | The app in front gets the machine; the others are slowed or frozen while they wait                                        | Root access, for High Power Mode              |
 | **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; screen recordings                         | Screen Recording                              |
-| **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for the fence      |
+| **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for silent devices and the fence |
 | **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
 | **Storage**   | Where the disk space went, what can go without being missed, apps removed with their leftovers                            | Full Disk Access                              |
 | **Tools**     | Keep awake, mic lock, clean mode for wiping the keyboard, eject all, quiet sleep                                          | Accessibility for clean mode, root access for quiet sleep |
@@ -329,7 +329,7 @@ Every display freezes, you drag a frame or click a window, and its tools stand u
 
 ### The Network Around You
 
-Radar shows the devices on your network by how fast they answer, says what each most likely is and which ones are new. It listens to what they announce over Bonjour: the name their owner gave them, their model, and what they offer. A shared folder, a shared screen or a remote login opens from the list. A device can be asked, looked at closer, named, and shut out of this Mac, and the list copied as a table. The speed test measures both ways, the delay while the line is busy, and says what holds it back. Lockdown locks, mutes and clears in one move, and seals the Mac off from every network if asked.
+Radar shows the devices on your network by how fast they answer, says what each most likely is, which ones are new and which were here before and are away. macOS shows an app only who answers; with root access Radar finds the silent ones too. It listens to what they announce over Bonjour: the name their owner gave them, their model, and what they offer. A shared folder, a shared screen or a remote login opens from the list. A device can be asked, looked at closer, named, and shut out of this Mac, and the list copied as a table. The speed test measures both ways and the delay while the line is busy, and says what the line is good for and what holds it back. Lockdown locks, mutes and clears in one move, and seals the Mac off from every network if asked.
 
 <div align="center">
   <img src="doc/img/radar-picked-dark.png" alt="Devices on the network, one of them picked" width="285">

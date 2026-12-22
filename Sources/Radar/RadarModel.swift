@@ -66,7 +66,7 @@ public final class RadarModel {
         var scan: @Sendable () async -> Look = {
             await background {
                 var world = Radar.World()
-                world.helper = { (try? RootAccess.send(RadarCall.neighbors).get())?.neighbors ?? [] }
+                world.helper = { (try? RootAccess.send(RadarCall.look).get()).map { Neighborhood(neighbors: $0.neighbors, quiet: Set($0.quiet)) } }
                 return Radar.scan(world)
             }
         }
@@ -111,6 +111,8 @@ public final class RadarModel {
 
     /// What the last look came back with; nil before the first one.
     private(set) var look: Look?
+    /// The devices that were on this network before and are not here now.
+    private(set) var away: [Device] = []
     private(set) var isLooking = false
     var area = Area.devices
     var search = ""
@@ -153,17 +155,17 @@ public final class RadarModel {
     @ObservationIgnored private var fenced: Set<Barred> = []
     /// How often the addresses of shut-out devices are looked up again while the fence stands.
     private static let vigilance: TimeInterval = 30
-    /// A look is good for this long before opening the module takes another one.
-    private static let freshness: TimeInterval = 300
+    /// How often Radar looks while somebody watches: who comes and who goes shows by itself.
+    private static let rhythm: TimeInterval = 30
 
     public convenience init(context: ModuleContext) {
         self.init(context: context, world: World(), isLive: true)
     }
 
     /// - Parameters:
-    ///   - seen: Hardware addresses that count as seen before, for previews and tests.
+    ///   - past: Looks that count as taken before, for previews and tests.
     ///   - speeds: Measurements that count as taken before, likewise.
-    init(context: ModuleContext, world: World, isLive: Bool, seen: [String] = [], speeds earlier: [SpeedResult] = []) {
+    init(context: ModuleContext, world: World, isLive: Bool, past: [(devices: [Device], at: Date)] = [], speeds earlier: [SpeedResult] = []) {
         self.context = context
         self.world = world
         self.isLive = isLive
@@ -176,7 +178,7 @@ public final class RadarModel {
             history = speeds.load() ?? SpeedHistory()
             speed = history.results.last
         }
-        seen.forEach { known.firstSeen[$0] = .distantPast }
+        past.forEach { _ = known.meet($0.devices, at: $0.at) }
         earlier.forEach { history.add($0) }
         if !earlier.isEmpty { speed = earlier.last }
     }
@@ -184,19 +186,26 @@ public final class RadarModel {
     // MARK: Lifecycle
 
     /// Devices that were shut out stay shut out: the fence goes up again as soon as the module
-    /// runs, without looking at the network.
+    /// runs, without looking at the network. The network itself is only ever asked while the
+    /// user is here to see it: this clock stands still while the module is out of sight.
     public func start() {
+        context.sample(every: Self.rhythm, "Looks at the network while Radar is on screen") { [weak self] in self?.glance() }
         if hasBarred { Task { [weak self] in await self?.fence() } }
     }
 
-    /// Looks when the module comes on screen, unless it has looked a moment ago. Nothing runs
-    /// while it is out of sight: the network is only ever asked when the user is here to see it.
+    /// Looks when the module comes on screen, unless it has looked a moment ago.
     public func attention(_ isOnScreen: Bool) {
         guard isOnScreen else {
             noticeEnd?.release()
             return notice = nil
         }
-        if area != .speed, world.now().timeIntervalSince(lookedAt) > Self.freshness { scan() }
+        if world.now().timeIntervalSince(lookedAt) >= Self.rhythm { glance() }
+    }
+
+    /// Looks again by itself, and never into the middle of something the user is doing.
+    private func glance() {
+        guard area == .devices, renaming == nil, pinging?.isRunning != true, lookingCloser.isEmpty else { return }
+        scan()
     }
 
     public func stop() {
@@ -290,18 +299,29 @@ public final class RadarModel {
 
     // MARK: Looking
 
-    var devices: [Device] {
-        guard case .devices(let devices) = look else { return [] }
-        let needle = search.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return devices }
-        return devices.filter { device in
-            ([device.title, device.name ?? "", device.kind.title, device.ip, device.mac, device.vendor ?? "", device.announcement ?? "", device.model ?? ""] + device.offers)
-                .contains { $0.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
+    /// Everything the last look found, whatever is searched for.
+    private var present: [Device] {
+        if case .devices(let devices) = look { devices } else { [] }
     }
 
-    var total: Int {
-        if case .devices(let devices) = look { devices.count } else { 0 }
+    /// The devices that are here, and match what is searched for.
+    var devices: [Device] { present.filter(matches) }
+    /// The devices that were here before, likewise.
+    var absent: [Device] { away.filter(matches) }
+    var total: Int { present.count }
+
+    /// macOS keeps the hardware addresses from apps, and without root access there is nobody to
+    /// ask for them: only the devices that answer are seen, and none of them can be told apart
+    /// from another one tomorrow.
+    var isPartial: Bool {
+        let others = present.filter { $0.kind != .thisMac }
+        return !others.isEmpty && others.allSatisfy { $0.mac == nil }
+    }
+
+    private func matches(_ device: Device) -> Bool {
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty || ([device.title, device.name, device.kind.title, device.ip, device.mac, device.vendor, device.announcement, device.model] + device.offers)
+            .contains { $0?.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
     func scan() {
@@ -317,23 +337,23 @@ public final class RadarModel {
     private func take(_ look: Look) {
         isLooking = false
         guard case .devices(let devices) = look else {
-            selected = nil
+            (selected, away) = (nil, [])
             return self.look = look
         }
         let met = known.meet(devices, at: world.now())
         self.look = .devices(met)
+        away = known.away(from: met, at: world.now())
         if isLive { try? store.save(known) }
-        // What a closer look found belongs to the look before; a device that left is not picked any more.
+        // What a closer look found belongs to the device as it was; one that left is known no longer.
         services = services.filter { id, _ in met.contains { $0.id == id } }
-        if let selected, !met.contains(where: { $0.id == selected }) { self.selected = nil }
+        if selection == nil { selected = nil }
         if hasBarred { Task { [weak self] in await self?.fence() } }
     }
 
     // MARK: One device
 
     var selection: Device? {
-        guard case .devices(let devices) = look, let selected else { return nil }
-        return devices.first { $0.id == selected }
+        selected.flatMap { id in (present + away).first { $0.id == id } }
     }
 
     /// Picks a device, or lets go of the one that is picked.
@@ -416,16 +436,25 @@ public final class RadarModel {
 
     /// Gives the device a name of the user's own; an empty one takes it away again.
     func keepName() {
-        guard let device = selection, renaming == device.id else { return stopRenaming() }
-        known.name(device.mac, draft)
+        if let device = selection, renaming == device.id { name(device, draft) }
         stopRenaming()
-        remark()
     }
 
     /// Gives a device a name without going through the text field.
     func name(_ device: Device, _ label: String) {
-        known.name(device.mac, label)
+        guard let mac = device.mac else { return }
+        known.name(mac, label)
         remark()
+    }
+
+    /// Lets go of a device that is away, with everything that was known about it.
+    func forget(_ device: Device) {
+        guard let mac = device.mac else { return }
+        known.forget(mac)
+        if selected == device.id { select(device.id) }
+        remark()
+        show(Headline(title: "\(device.title) is forgotten.", detail: "Should it come back, it is new."))
+        if device.isBarred { Task { [weak self] in await self?.fence() } }
     }
 
     #if DEBUG
@@ -451,8 +480,8 @@ public final class RadarModel {
 
     /// Shuts a device out of this Mac, or lets it in again.
     func bar(_ device: Device, _ isBarred: Bool) {
-        guard device.canBeBarred else { return }
-        known.bar(device.mac, isBarred)
+        guard device.canBeBarred, let mac = device.mac else { return }
+        known.bar(mac, isBarred)
         remark()
         Task { [weak self] in
             await self?.fence()
@@ -472,7 +501,8 @@ public final class RadarModel {
         if isFenced {
             show(Headline(title: "\(device.title) is shut out.", detail: "It can start nothing with this Mac. On the network itself it goes on as before."))
         } else if context.host.root != .on {
-            show(Headline(title: "Shutting a device out takes root access.", detail: "Unlock it at the top right. \(device.title) is shut out from then on.", isAlert: true))
+            show(Headline(title: "Shutting a device out takes root access.", detail: "With it, \(device.title) is shut out at once.", isAlert: true,
+                          offer: context.host.unlock { [weak self] in self?.bar(device, true) }))
         } else {
             show(Headline(title: "\(device.title) could not be shut out.", detail: "The packet filter of macOS did not take the rule, or another program has rules of its own in it.", isAlert: true))
         }
@@ -482,7 +512,8 @@ public final class RadarModel {
     private func remark() {
         if isLive { try? store.save(known) }
         guard case .devices(let devices) = look else { return }
-        look = .devices(known.meet(devices, at: world.now()))
+        look = .devices(devices.map(known.marked))
+        away = known.away(from: devices, at: world.now())
     }
 
     /// Stands the fence around every address of every device that is shut out, or takes it down.
@@ -548,7 +579,7 @@ public final class RadarModel {
 
     /// Copies the devices that are listed, with everything known about each, as a table.
     func copyList() {
-        let devices = self.devices
+        let devices = self.devices + absent
         guard !devices.isEmpty else { return }
         world.copy(devices.table)
         show(Headline(title: "List copied.", detail: devices.count == 1 ? "1 device, as a table to paste." : "\(devices.count) devices, as a table to paste."))
@@ -557,6 +588,9 @@ public final class RadarModel {
     func openSettings() {
         world.openSettings()
     }
+
+    /// Opens the lock and looks again: with root access nobody is missed.
+    var unlock: Headline.Offer { context.host.unlock { [weak self] in self?.scan() } }
 }
 
 /// An answer time, the way it is said: "0.4 ms", "3.2 ms", "48 ms".

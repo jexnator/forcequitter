@@ -84,6 +84,7 @@ final class ShellModel {
         oldShortcut = Store(file: directory.appending(path: "shortcut.json"))
         host.onAnnounce = { [weak self] in self?.show($0) }
         host.onShortcuts = { [weak self] in self?.openShortcuts() }
+        host.onUnlock = { [weak self] in if self?.host.root != .on { self?.switchRoot() } }
     }
 
     /// Undoes everything Forcequitter changed on this Mac: `Forcequitter --reset`, used by `make uninstall`.

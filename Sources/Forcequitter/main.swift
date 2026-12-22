@@ -429,26 +429,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             close(socket)
         }
         Probes.knock(on: link.hosts)
-        Thread.sleep(forTimeInterval: 0.8)
-        lines.append("Neighbours read from the kernel by the app itself: \(Neighbors.table().count).")
-        lines.append("Neighbours read through the arp tool: \(Neighbors.parse(Tool.run("/usr/sbin/arp", ["-an"]) ?? "").count).")
-        let viaHelper = (try? RootAccess.send(RadarCall.neighbors).get())?.neighbors ?? []
-        lines.append("Neighbours read by the root helper: \(viaHelper.count).")
+        let answers = Echo.times(to: link.hosts)
+        lines.append("Answered a ping across the whole network: \(answers.count).")
+        lines.append("Neighbours macOS shows the app itself: \(Neighbors.table().count).")
+        let told = (try? RootAccess.send(RadarCall.look).get()).map { Neighborhood(neighbors: $0.neighbors, quiet: Set($0.quiet)) }
+        lines.append("Neighbours read by the root helper: \(told.map { "\($0.neighbors.count), \($0.quiet.count) of them quiet, \($0.neighbors.count { $0.isOwn }) of them this Mac" } ?? "none, it did not answer").")
         // What the devices announce, heard by the app itself: how many, and what, never who.
-        let offers = Bonjour.listen()
+        let heard = Bonjour.listen()
+        if heard == nil { lines.append("Bonjour: macOS says no.") }
+        let offers = heard ?? [:]
         let said = Dictionary(grouping: offers.values.flatMap(\.says)) { $0 }.map { "\($0.key) \($0.value.count)" }.sorted()
         lines.append("Heard over Bonjour: \(offers.count) addresses announce something" + (said.isEmpty ? "." : " (\(said.joined(separator: ", "))).")
             + " \(offers.values.count { $0.name != nil }) with a name, \(offers.values.count { $0.model != nil }) with a model, \(offers.values.count { $0.kind != nil }) that tell what they are.")
         var world = Radar.World()
-        world.helper = { viaHelper }
-        world.offers = { offers }
-        switch Radar.scan(world) {
+        world.helper = { told }
+        let start = Date(), look = Radar.scan(world)
+        lines.append(String(format: "A look took %.1f s.", Date().timeIntervalSince(start)))
+        switch look {
         case .offline: lines.append("A look says: offline.")
-        case .unread: lines.append("A look says: the network is open to the app, but the list of neighbours is not, and the helper did not answer.")
-        case .blocked: lines.append("A look says: blocked. macOS did not let the app see its neighbours.")
+        case .unread: lines.append("A look says: nobody answers, and there is no helper to read the list.")
+        case .blocked: lines.append("A look says: blocked. macOS did not let the app look.")
         case .devices(let devices):
             lines.append("A look says: \(devices.count) devices (\(devices.map(\.kind.rawValue).joined(separator: ", "))).")
-            lines.append("Of them \(devices.count { !$0.offers.isEmpty || $0.model != nil }) announce something, \(devices.count { $0.kind == .hidden || $0.kind == .unknown }) stay unknown.")
+            lines.append("Of them \(devices.count { !$0.offers.isEmpty || $0.model != nil }) announce something, \(devices.count { $0.latency == nil }) keep silent, "
+                + "\(devices.count { $0.kind == .hidden || $0.kind == .unknown }) stay unknown, \(devices.count { $0.mac == nil }) have no hardware address.")
+            // The same without root access: what an app sees by its own means.
+            world.helper = { nil }
+            if case .devices(let own) = Radar.scan(world) { lines.append("Without the helper: \(own.count) devices (\(own.map(\.kind.rawValue).joined(separator: ", "))).") }
         }
         return lines.joined(separator: "\n")
     }

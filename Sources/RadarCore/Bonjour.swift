@@ -186,13 +186,15 @@ public enum Bonjour {
     // MARK: Listening
 
     /// Listens for a moment and returns what each address offers. Blocks for that long, so not
-    /// on the main thread. Empty if macOS keeps the local network shut to the app.
-    public static func listen(for seconds: TimeInterval = 2) -> [String: Offer] {
+    /// on the main thread. Nil if macOS says no: the user has not opened the local network to
+    /// the app.
+    public static func listen(for seconds: TimeInterval = 2) -> [String: Offer]? {
         let listener = Listener()
         guard listener.start(types) else { return [:] }
         // Nothing to wait for if macOS says no right away.
-        _ = listener.isDenied.wait(timeout: .now() + seconds)
-        return gather(listener.stop())
+        let isDenied = listener.isDenied.wait(timeout: .now() + seconds) == .success
+        let heard = listener.stop()
+        return isDenied ? nil : gather(heard)
     }
 }
 

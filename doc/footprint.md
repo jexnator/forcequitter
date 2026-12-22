@@ -73,4 +73,4 @@ So the menu bar is changed less often, not drawn differently: see the rule in [A
 | The panel exists while open     | Its window and its views are given back when it closes                                       |
 | Nothing for dark displays       | The one clock rests while every display sleeps, also for an app started behind a dark screen |
 | The menu bar only for news      | Readings there change when something moved, a recording shows that it runs, not its seconds  |
-| A look is a look                | Radar knocks, asks and listens for the seconds of a look and keeps nothing open between two  |
+| A look is a look                | Radar knocks and listens for a few seconds, again every 30 s while on screen, else never     |

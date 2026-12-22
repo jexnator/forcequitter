@@ -7,10 +7,8 @@ import SwiftUI
 struct DevicesView: View {
     let model: RadarModel
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        let devices = model.devices
+        let devices = model.devices, absent = model.absent
         if case .blocked = model.look, devices.isEmpty {
             // The first look on a new Mac ends here: the way to the switch, step by step.
             ScrollView {
@@ -20,23 +18,25 @@ struct DevicesView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
             }
-        } else if devices.isEmpty {
+        } else if devices.isEmpty, absent.isEmpty {
             EmptyState(text)
         } else {
             VStack(spacing: 0) {
                 // The scope stays where it is; the list moves under it. What is picked on the
                 // scope is brought into view in the list, with what can be done with it.
-                // While a device is picked the scope steps back a little: what can be done with
-                // the device then fits under its row without scrolling.
                 ScopeView(model: model, devices: devices)
-                    .frame(height: model.selected == nil ? ScopeView.height : ScopeView.compactHeight)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.selected == nil)
+                    .frame(height: ScopeView.height)
                     .padding(.horizontal, 8)
                     .padding(.top, 4)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(devices) { DeviceRow(model: model, device: $0).id($0.id) }
+                            // Who left does not vanish: it stands apart, with when it was last here.
+                            if !absent.isEmpty {
+                                SectionTitle("Away").frame(maxWidth: .infinity, alignment: .leading)
+                                ForEach(absent) { DeviceRow(model: model, device: $0).id($0.id) }
+                            }
                             // With the details shown, the whole list can be taken along.
                             if model.settings.showsDetails, !devices.isEmpty {
                                 PillButton("Copy the list") { model.copyList() }
@@ -64,10 +64,9 @@ struct DevicesView: View {
         if model.isLooking { return "Looking around." }
         if model.total > 0 { return "No match for “\(model.search)”." }
         switch model.look {
-        case .blocked: return "Allow “Local Network” for Forcequitter, then look again."
-        case .unread: return "Unlock root access at the top right, then look again."
         case .offline: return "No network, no neighbours."
-        default: return "Nothing has answered yet."
+        case .unread: return "Quiet all around."
+        default: return "One look tells who is here."
         }
     }
 }
@@ -80,8 +79,7 @@ struct ScopeView: View {
     let model: RadarModel
     let devices: [Device]
 
-    static let height: CGFloat = 236
-    static let compactHeight: CGFloat = 192
+    static let height: CGFloat = 196
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The rings, by how long an answer takes in milliseconds.
@@ -89,10 +87,11 @@ struct ScopeView: View {
 
     /// How far from the middle a device sits, between 0 and 1, for the time it took to answer.
     /// Every ring is ten times the one before: a network has devices at a third of a
-    /// millisecond and at a third of a second, and both have to fit.
+    /// millisecond and at a third of a second, and both have to fit. The quickest sits right
+    /// beside this Mac, never on it.
     static func distance(for latency: TimeInterval?) -> Double {
         guard let latency else { return 1 }
-        return min(max(0.34 + 0.27 * log10(max(latency * 1000, 0.01)), 0.17), 0.9)
+        return min(max(0.4 + 0.24 * log10(max(latency * 1000, 0.01)), 0.37), 0.9)
     }
 
     /// Where each device goes: which way from the middle, in turns clockwise from twelve
@@ -102,24 +101,32 @@ struct ScopeView: View {
         return others.enumerated().map { index, device in (device, Double(index) / Double(max(others.count, 1)), distance(for: device.latency)) }
     }
 
-    /// Where on a ring its word can stand without a dot sitting on it: the way from the middle,
-    /// out of seventy-two, that is farthest from every dot. Nil if even that is too near.
-    static func labelTurn(onRing ring: Double, among dots: [(turn: Double, distance: Double)], reach: CGFloat, clearance: CGFloat) -> Double? {
-        func gap(_ turn: Double) -> CGFloat {
-            let place = point(turn, ring, around: .zero, reach: reach)
-            return dots.map { dot in
-                let other = point(dot.turn, dot.distance, around: .zero, reach: reach)
-                return hypot(place.x - other.x, place.y - other.y)
-            }.min() ?? .infinity
+    /// Where on each ring its word can stand without a dot or another ring's word sitting on
+    /// it: the way from the middle, out of seventy-two, that is farthest from every dot. Nil if
+    /// even that is too near.
+    static func labelTurns(onRings rings: [Double], among dots: [(turn: Double, distance: Double)], reach: CGFloat, clearance: CGFloat) -> [Double?] {
+        let dots = dots.map { point($0.turn, $0.distance, around: .zero, reach: reach) }
+        var words: [CGPoint] = []
+        return rings.map { ring in
+            var best: (turn: Double, place: CGPoint, gap: CGFloat)?
+            // Clockwise from the top, where the eye starts: among equals the earliest wins.
+            for turn in stride(from: 0, to: 1, by: 1.0 / 72) {
+                let place = point(turn, ring, around: .zero, reach: reach)
+                if words.contains(where: { abs($0.x - place.x) < 34 && abs($0.y - place.y) < 14 }) { continue }
+                let gap = dots.map { hypot(place.x - $0.x, place.y - $0.y) }.min() ?? .greatestFiniteMagnitude
+                if gap >= clearance, gap > (best?.gap ?? 0) + 0.01 { best = (turn, place, gap) }
+            }
+            if let best { words.append(best.place) }
+            return best?.turn
         }
-        // The upper right is tried first, where the eye starts: among equals the earliest wins.
-        let best = (0..<72).map { Double($0) / 72 }.max { gap($0) < gap($1) - 0.01 } ?? 0
-        return gap(best) >= clearance ? best : nil
     }
 
-    /// The dots shrink as the network fills up, so that they never sit on each other.
-    static func dot(for count: Int) -> CGFloat {
-        count <= 12 ? 26 : count <= 22 ? 22 : count <= 36 ? 17 : 12
+    /// How large the dots are: as large as they can be without two neighbours sitting on each
+    /// other, in a few steps, so that not every answer changes them.
+    static func dot(for places: [(turn: Double, distance: Double)], reach: CGFloat) -> CGFloat {
+        let points = places.map { point($0.turn, $0.distance, around: .zero, reach: reach) }
+        let room = points.count < 2 ? .infinity : zip(points, points.dropFirst() + points.prefix(1)).map { hypot($0.x - $1.x, $0.y - $1.y) }.min() ?? .infinity
+        return [26, 22, 18, 14].first { $0 <= room } ?? 10
     }
 
     var body: some View {
@@ -129,7 +136,7 @@ struct ScopeView: View {
         .overlay(alignment: .topTrailing) { details }
         .overlay(alignment: .topLeading) {
             // What the picture means, in the corner where no device ever sits.
-            Text("Nearer answers faster.\nThe outer ring keeps silent.")
+            Text("Near answers fast.\nThe rim keeps silent.")
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.tertiary.opacity(0.85))
                 // In line with what the rows below begin with.
@@ -150,15 +157,14 @@ struct ScopeView: View {
     private func content(in size: CGSize) -> some View {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let reach = min(size.width / 2 - 30, size.height / 2 - 12)
-        let places = Self.places(for: devices)
-        let dot = Self.dot(for: places.count)
+        let places = Self.places(for: devices), dots = places.map { ($0.turn, $0.distance) }
+        let dot = Self.dot(for: dots, reach: reach)
         let picked = places.first { $0.device.id == model.selected }
         return ZStack {
             // A press on the dark of the scope lets go of what is picked.
             Color.clear.contentShape(Rectangle()).onTapGesture { if model.selected != nil { model.select(model.selected) } }
-            rings(center: center, reach: reach, labels: Self.rings.map { ring in
-                Self.labelTurn(onRing: Self.distance(for: ring.milliseconds / 1000), among: places.map { ($0.turn, $0.distance) }, reach: reach, clearance: dot / 2 + 16)
-            })
+            rings(center: center, reach: reach, labels: Self.labelTurns(onRings: Self.rings.map { Self.distance(for: $0.milliseconds / 1000) },
+                                                                       among: dots, reach: reach, clearance: dot / 2 + 16))
             if model.isLooking { beam(center: center, reach: reach) }
             if let picked {
                 Path { path in
@@ -170,9 +176,12 @@ struct ScopeView: View {
             ForEach(places, id: \.device.id) { place in
                 Blip(model: model, device: place.device, size: dot)
                     .position(Self.point(place.turn, place.distance, around: center, reach: reach))
+                    .transition(.opacity)
             }
             home.position(center)
         }
+        // While somebody watches, dots come, go and move with every look: seen, not jumped to.
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: devices)
     }
 
     /// The face of the scope: a soft light in the middle, the rings, and a scale around the rim.
@@ -317,11 +326,11 @@ private struct DeviceRow: View {
     let device: Device
 
     var body: some View {
-        let isPicked = model.selected == device.id
+        let isPicked = model.selected == device.id, isAway = device.lastSeen != nil
         VStack(alignment: .leading, spacing: 0) {
             Button { model.select(device.id) } label: {
                 ListRow(title: device.title, detail: detail, detailTint: device.isNew ? Theme.accent : Theme.tertiary, detailLines: model.settings.showsDetails ? 2 : 1, isLit: isPicked) {
-                    SymbolIcon(device.kind.symbol)
+                    SymbolIcon(device.kind.symbol).opacity(isAway ? 0.45 : 1)
                 } trailing: {
                     HStack(spacing: 6) {
                         // With details the second line says "new today"; the room goes to the addresses.
@@ -333,7 +342,9 @@ private struct DeviceRow: View {
                                 .help(model.isFenced ? "Shut out of this Mac" : "Shut out as soon as root access is on")
                                 .accessibilityLabel(model.isFenced ? "Shut out" : "Shut out once root access is on")
                         }
-                        if device.kind != .thisMac {
+                        if let lastSeen = device.lastSeen {
+                            Text(Age.text(lastSeen, now: Date())).font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(Theme.tertiary)
+                        } else if device.kind != .thisMac {
                             Text(device.latency.map(Latency.text) ?? "silent")
                                 .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                                 .foregroundStyle(device.latency == nil ? Theme.tertiary.opacity(0.7) : Theme.secondary)
@@ -344,7 +355,7 @@ private struct DeviceRow: View {
             .buttonStyle(.plain)
             .contextMenu {
                 Button("Copy address") { model.copy(device.ip, as: "Address") }
-                Button("Copy hardware address") { model.copy(device.mac, as: "Hardware address") }
+                if let mac = device.mac { Button("Copy hardware address") { model.copy(mac, as: "Hardware address") } }
             }
             .accessibilityAddTraits(isPicked ? .isSelected : [])
             if isPicked { strip.padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 10) }
@@ -362,7 +373,7 @@ private struct DeviceRow: View {
         // maker where the title already is the maker.
         let kind = device.title == device.kind.title ? nil : device.kind.title
         let maker = device.label == nil && device.name == nil ? nil : device.vendor
-        return [device.ip, device.mac].joined(separator: " · ") + "\n" + [kind, device.model ?? maker, known].compactMap { $0 }.joined(separator: " · ")
+        return [device.ip, device.mac].compactMap { $0 }.joined(separator: " · ") + "\n" + [kind, device.model ?? maker, known].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// What can be done with the device, unfolded under it as a menu.
@@ -379,7 +390,8 @@ private struct DeviceRow: View {
 
     private var choices: [Option] {
         var choices: [Option] = []
-        if device.kind != .thisMac {
+        let isAway = device.lastSeen != nil
+        if device.kind != .thisMac, !isAway {
             let isAsking = model.pinging?.device == device.id && model.pinging?.isRunning == true
             choices.append(Option("Ping", symbol: "dot.radiowaves.left.and.right", note: isAsking ? "Asking…" : nil, help: "Asks it five times how long it takes to answer") {
                 model.ping(device)
@@ -387,7 +399,7 @@ private struct DeviceRow: View {
             choices.append(Option("Look closer", symbol: "scope", note: model.lookingCloser.contains(device.id) ? "Looking…" : nil,
                                   help: "Finds out what it offers: a web page, file sharing, printing") { model.lookCloser(at: device) })
         }
-        for service in model.doors(of: device) {
+        for service in isAway ? [] : model.doors(of: device) {
             choices.append(Option("Open \(service.title.lowercased())", symbol: Self.symbol(of: service), note: service.address(on: device.ip)?.absoluteString) {
                 model.open(service, on: device)
             })
@@ -397,8 +409,12 @@ private struct DeviceRow: View {
                 model.bar(device, !device.isBarred)
             })
         }
-        choices.append(Option(device.label == nil ? "Name it" : "Rename", symbol: "pencil") { model.startRenaming(device) })
+        // A name sticks to the hardware address. A device without one has nothing to hold it.
+        if device.mac != nil { choices.append(Option(device.label == nil ? "Name it" : "Rename", symbol: "pencil") { model.startRenaming(device) }) }
         choices.append(Option("Copy address", symbol: "doc.on.doc", note: device.ip) { model.copy(device.ip, as: "Address") })
+        if isAway {
+            choices.append(Option("Forget it", symbol: "eraser", help: "Drops what is known about it; should it come back, it is new") { model.forget(device) })
+        }
         return choices
     }
 

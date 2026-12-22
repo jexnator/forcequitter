@@ -109,16 +109,7 @@ private struct Header: View {
                     .minimumScaleFactor(0.62)
                     .truncationMode(.middle)
                 if states.isEmpty {
-                    HStack(spacing: 6) {
-                        if let detail = headline.detail {
-                            Text(detail.holdingUnits).foregroundStyle(Theme.tertiary).lineLimit(2).multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let offer = headline.offer {
-                            Button(offer.title, action: offer.run).buttonStyle(.plain).foregroundStyle(Theme.accent)
-                        }
-                    }
-                    .font(.system(size: 12))
+                    small(headline).font(.system(size: 12))
                 } else {
                     StateChips(states: states).padding(.top, 2)
                 }
@@ -131,6 +122,21 @@ private struct Header: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 14)
+    }
+
+    /// The small print, and what can be done about it: behind it if both fit on a line, else on
+    /// a line of its own.
+    @ViewBuilder private func small(_ headline: Headline) -> some View {
+        let detail = headline.detail.map { Text($0.holdingUnits).foregroundStyle(Theme.tertiary) }
+        if let offer = headline.offer {
+            let button = Button(offer.title, action: offer.run).buttonStyle(.plain).foregroundStyle(Theme.accent).fixedSize()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { detail.fixedSize(); button }
+                VStack(spacing: 3) { detail.lineLimit(1).minimumScaleFactor(0.85); button }
+            }
+        } else {
+            detail.lineLimit(2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var root: (symbol: String, label: String) {
@@ -165,7 +171,7 @@ private struct StateChips: View {
     private func chip(_ state: ActiveState) -> some View {
         Button(action: state.end) {
             HStack(spacing: 5) {
-                // Set as text: drawn as an image, some signs lost their colour in the header and came out white.
+                // Set as text, for the pictures `--render` draws: see `Orb`.
                 Text(Image(systemName: state.symbol)).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
                 Text(state.title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.secondary)
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.tertiary)
