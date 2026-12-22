@@ -75,25 +75,12 @@ struct SpeedView: View {
                     DialArc(share: 1).stroke(Theme.control, style: StrokeStyle(lineWidth: 5, lineCap: .round)).padding(17)
                     DialArc(share: SpeedScale.share(of: shown.up / 1_000_000, top: top)).stroke(Theme.accent.opacity(isEmpty ? 0 : 0.8), style: StrokeStyle(lineWidth: 5, lineCap: .round)).padding(17)
                     if isLive { DialPeaks(top: top, down: peak.down / 1_000_000, up: peak.up / 1_000_000) }
-                    VStack(spacing: 0) {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Image(systemName: isSending ? "arrow.up" : "arrow.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(isSending ? Theme.accent : Theme.signal)
-                            Text(Speed.number(isSending ? shown.up : shown.down))
-                                .font(.system(size: 42, weight: .light).monospacedDigit()).foregroundStyle(Theme.primary).contentTransition(.numericText())
-                        }
-                        Text(isLive ? (shown.isSending == nil ? "Finding a server" : isSending ? "Mbit/s, sending" : "Mbit/s, loading") : "Mbit/s down")
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.tertiary)
-                        HStack(spacing: 4) {
-                            Image(systemName: isSending ? "arrow.down" : "arrow.up").font(.system(size: 9.5, weight: .bold)).foregroundStyle(isSending ? Theme.signal : Theme.accent)
-                            Text("\(Speed.number(isSending ? shown.down : shown.up)) \(isSending ? "down" : "up")")
-                                .font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(Theme.secondary)
-                        }
-                        .padding(.top, 7)
-                    }
-                    .padding(.top, 18)
                     // Nothing measured is not a speed of zero.
-                    .opacity(isEmpty ? 0 : 1)
-                    if isEmpty { Text("Mbit/s").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.tertiary).padding(.top, 18) }
+                    if isEmpty || isLive && shown.isSending == nil {
+                        DialCenter { Text(isEmpty ? "Mbit/s" : "Finding a server").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.tertiary) }
+                    } else {
+                        DialFigure(isUp: isSending, isLive: isLive, value: isSending ? shown.up : shown.down, other: isSending ? shown.down : shown.up)
+                    }
                 }
                 .frame(height: 190)
                 .padding(.top, 10)
@@ -251,6 +238,73 @@ private struct DialArc: Shape {
         let frame = Self.frame(in: rect)
         path.addArc(center: frame.center, radius: frame.radius, startAngle: .degrees(Self.angle(at: 0)), endAngle: .degrees(Self.angle(at: max(share, 0.001))), clockwise: false)
         return path
+    }
+}
+
+/// Puts something exactly into the middle of the dial, which is not the middle of its frame:
+/// the circle is open at the bottom.
+private struct DialCenter<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        GeometryReader { box in
+            let center = DialArc.frame(in: CGRect(origin: .zero, size: box.size)).center
+            content.fixedSize().position(center)
+        }
+    }
+}
+
+/// The large figure in the very middle of the dial, both ways. What belongs to it stands above
+/// and below it on the same axis: a sign at its side would push it off the middle, or make it
+/// look as if it were.
+private struct DialFigure: View {
+    let isUp: Bool
+    let isLive: Bool
+    /// Megabits per second: the way the large figure is about, and the other one.
+    let value: Double
+    let other: Double
+
+    private static let font: NSFont = {
+        let plain = NSFont.systemFont(ofSize: 46, weight: .light)
+        return plain.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: plain.pointSize) } ?? plain
+    }()
+
+    var body: some View {
+        DialCenter {
+            Color.clear.frame(width: 150, height: 120)
+                .overlay { figure }
+                .overlay { arrow(isUp, 15, .semibold).offset(y: -34) }
+                .overlay { rest.fixedSize().alignmentGuide(VerticalAlignment.center) { $0[.top] - 25 } }
+        }
+    }
+
+    /// Centred by its ink, not by its box: a figure that ends in a one has empty room behind it,
+    /// which the eye does not count. While it counts, digits of one width hold still instead.
+    private var figure: some View {
+        let text = Speed.number(value), middle = isLive ? nil : Self.ink(of: text).midX, rise = Self.font.capHeight / 2
+        return Text(text).font(isLive ? Font(Self.font).monospacedDigit() : Font(Self.font)).foregroundStyle(Theme.primary).contentTransition(.numericText())
+            .fixedSize()
+            .alignmentGuide(HorizontalAlignment.center) { box in middle.map { box[.leading] + $0 } ?? box.width / 2 }
+            .alignmentGuide(VerticalAlignment.center) { $0[.firstTextBaseline] - rise }
+    }
+
+    /// The part of a line that is drawn, counted from where the line begins.
+    private static func ink(of text: String) -> CGRect {
+        CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font])), .useGlyphPathBounds)
+    }
+
+    private var rest: some View {
+        VStack(spacing: 6) {
+            Text(isLive ? "Mbit/s, \(isUp ? "sending" : "loading")" : "Mbit/s \(isUp ? "up" : "down")").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.tertiary)
+            HStack(spacing: 4) {
+                arrow(!isUp, 9.5, .bold)
+                Text("\(Speed.number(other)) \(isUp ? "down" : "up")").font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+
+    private func arrow(_ isUp: Bool, _ size: CGFloat, _ weight: Font.Weight) -> some View {
+        Image(systemName: isUp ? "arrow.up" : "arrow.down").font(.system(size: size, weight: weight)).foregroundStyle(isUp ? Theme.accent : Theme.signal)
     }
 }
 
