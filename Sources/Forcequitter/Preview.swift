@@ -136,15 +136,20 @@ enum Preview {
                 write(render(toolbar, size: CGSize(width: 914, height: 84), appearance: appearance), to: directory.appending(path: "toolbar-loose-\(suffix).png"))
             }
         }
+        if wanted("clean-mode") {
+            write(render(ToolsPreview.sign, size: CGSize(width: 960, height: 600), appearance: .darkAqua), to: directory.appending(path: "clean-mode.png"))
+        }
         // What is said below the status item while the panel is closed.
         if wanted("toasts") {
             let said = [Headline(title: "Sound is muted.", detail: "Studio Headphones"), Headline(title: "Safari has the machine.", detail: "3 slowed, 1 frozen."),
                         Headline(title: "Capture in 4 s.", detail: "Open what should be in it.", offer: .init("Cancel") {}),
                         Headline(title: "No text in that frame.", detail: "Nothing was copied.", isAlert: true),
+                        Headline(title: "Field Drive is still in use.", detail: "Preview has files open there.", isAlert: true, offer: .init("Quit Preview") {}),
+                        Headline(title: "npm run build is done.", detail: "After 12 min. This Mac may sleep again."),
                         Headline(title: "Fans need root access.", detail: "The boost is on, the fans stay with macOS.", isAlert: true, offer: .init("Unlock root access") {})]
             let sheet = VStack(spacing: 14) { ForEach(said.indices, id: \.self) { ToastView(headline: said[$0]) {} } }.frame(maxWidth: .infinity, maxHeight: .infinity).background(.gray)
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
-                write(render(sheet, size: CGSize(width: 520, height: 400), appearance: appearance), to: directory.appending(path: "toasts-\(appearance == .darkAqua ? "dark" : "light").png"))
+                write(render(sheet, size: CGSize(width: 520, height: 560), appearance: appearance), to: directory.appending(path: "toasts-\(appearance == .darkAqua ? "dark" : "light").png"))
             }
         }
         // The arrow keys on a control: a slider of a display, and a switch in the list of modules.

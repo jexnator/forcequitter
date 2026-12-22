@@ -16,6 +16,7 @@ import ScreenCaptureKit
 import Sound
 import StorageCore
 import Telemetry
+import Tools
 import Windows
 import os
 
@@ -48,6 +49,7 @@ enum Checks {
             "--check-speed": { _ in speed() },
             "--check-storage": { _ in storage() },
             "--check-telemetry": { _ in TelemetryCheck.report() },
+            "--check-tools": { _ in ToolsCheck.report() },
             "--check-windows": { _ in WindowsCheck.report(moves: false) },
             "--check-windows-move": { _ in WindowsCheck.report(moves: true) },
             "--check-windows-desktops": { _ in WindowsCheck.desktops() },

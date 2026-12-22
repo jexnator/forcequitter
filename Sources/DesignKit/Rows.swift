@@ -34,7 +34,8 @@ public struct ListRow<Icon: View, Trailing: View>: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.primary).lineLimit(1)
                 if !shorter.isEmpty {
-                    ViewThatFits(in: .horizontal) { ForEach([detail] + shorter, id: \.self, content: line) }
+                    // Told apart by their place: two that read the same would end the app.
+                    ViewThatFits(in: .horizontal) { ForEach(Array(([detail] + shorter).enumerated()), id: \.offset) { line($0.element) } }
                 } else if !detail.isEmpty {
                     line(detail)
                 }

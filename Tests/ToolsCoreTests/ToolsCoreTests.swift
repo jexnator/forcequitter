@@ -42,6 +42,17 @@ import XPC
         #expect(profile.values.allSatisfy { !$0.isEmpty })
     }
 
+    @Test func quietIsWhereNothingIsOnAndBackIsTheWayAMacComes() {
+        let usual: PowerProfile = [.battery: [.powernap: false, .womp: false, .tcpkeepalive: true], .charger: [.powernap: true, .womp: true]]
+        #expect(!usual.isQuiet && usual.silenced.isQuiet)
+        // The same switches, and none this Mac does not have.
+        #expect(usual.silenced == [.battery: [.powernap: false, .womp: false, .tcpkeepalive: false], .charger: [.powernap: false, .womp: false]])
+        #expect(usual.silenced.factory == [.battery: [.powernap: true, .womp: false, .tcpkeepalive: true], .charger: [.powernap: true, .womp: true]])
+        #expect(usual.silenced.joined(usual) == usual && usual.joined(usual.silenced) == usual)
+        // A Mac that says nothing is not called quiet.
+        #expect(!PowerProfile().isQuiet)
+    }
+
     @Test func onlyTheNamedSwitchesCanReachPmset() throws {
         let call = ToolsCall.power(source: .battery, switches: [.womp: false, .powernap: true])
         #expect(call.arguments == ["-b", "powernap", "1", "womp", "0"])
@@ -77,8 +88,83 @@ import XPC
         #expect(Volume.isRemovable(internal: nil, ejectable: nil, removable: nil, local: false))
         // What macOS cannot say anything about is left alone.
         #expect(!Volume.isRemovable(internal: nil, ejectable: nil, removable: nil, local: nil))
-        // On this Mac the startup disk is never on the list.
-        #expect(!Volume.removable().contains { $0.url.path == "/" })
+        // On this Mac the startup disk is never on the list, nor the one with the user's folder.
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        #expect(!Volume.removable().contains { $0.url.path == "/" || home.hasPrefix($0.url.path + "/") })
+    }
+
+    @Test func severalVolumesGoAtTheSameTime() async {
+        /// Lets nobody through before everybody is there.
+        actor Gate {
+            private var waiting: [CheckedContinuation<Void, Never>] = []
+            private(set) var names: [String] = []
+
+            func pass(_ name: String, of count: Int) async {
+                names.append(name)
+                guard names.count < count else { return waiting.forEach { $0.resume() } }
+                await withCheckedContinuation { waiting.append($0) }
+            }
+        }
+        let gate = Gate(), volumes = ["Backup", "Field Drive", "Team Share"].map { Volume(url: URL(fileURLWithPath: "/Volumes/\($0)"), name: $0) }
+        // One after the other, this would never come back.
+        await Volume.eject(volumes) { volume in
+            await gate.pass(volume.name, of: 3)
+            return volume.name != "Backup"
+        }
+        #expect(await gate.names.sorted() == volumes.map(\.name))
+    }
+
+    @Test func theKernelNamesWhoHoldsAVolume() {
+        // The volume the tests run from is held by the tests themselves.
+        let volume = Volume(url: URL(fileURLWithPath: "/System/Volumes/Data"), name: "Data")
+        #expect(volume.users().contains(getpid()))
+        #expect(Volume(url: URL(fileURLWithPath: "/Volumes/\(UUID().uuidString)"), name: "Gone").users().isEmpty)
+    }
+}
+
+@MainActor
+@Suite struct EndingTests {
+    /// Starts a process that ends by itself or waits to be ended.
+    private func sleeper(_ seconds: String) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = [seconds]
+        try process.run()
+        return process
+    }
+
+    private func settle(_ condition: () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func theKernelTellsWhenAProcessEnds() async throws {
+        let process = try sleeper("30")
+        var ends = 0
+        let ending = Ending(of: process.processIdentifier) { ends += 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ends == 0)
+        process.terminate()
+        await settle { ends > 0 }
+        #expect(ends == 1)
+        ending.cancel()
+
+        // One that was gone before anybody asked is told of as well, or somebody would wait for ever.
+        process.waitUntilExit()
+        let late = Ending(of: process.processIdentifier) { ends += 1 }
+        await settle { ends > 1 }
+        #expect(ends == 2)
+        late.cancel()
+    }
+
+    @Test func nobodyIsToldAfterLettingGo() async throws {
+        let process = try sleeper("30")
+        var ends = 0
+        let ending = Ending(of: process.processIdentifier) { ends += 1 }
+        ending.cancel()
+        process.terminate()
+        process.waitUntilExit()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ends == 0)
     }
 }
 

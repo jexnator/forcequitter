@@ -110,8 +110,10 @@ public final class ModuleContext {
 
     /// Runs `work` once after a delay, unless the returned hold is released or the module is
     /// switched off first.
+    /// - Parameter countsSleep: The time the Mac sleeps counts as well, as it has to for what is
+    ///   promised by the clock on the wall.
     @discardableResult
-    public func after(_ seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) -> Hold {
+    public func after(_ seconds: TimeInterval, countsSleep: Bool = false, _ work: @escaping @MainActor () -> Void) -> Hold {
         final class Pending: @unchecked Sendable {
             var item: DispatchWorkItem?
         }
@@ -124,7 +126,11 @@ public final class ModuleContext {
             }
         }
         pending.item = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+        if countsSleep {
+            DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds, execute: item)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+        }
         return hold
     }
 

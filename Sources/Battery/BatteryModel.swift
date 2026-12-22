@@ -39,7 +39,7 @@ public final class BatteryModel {
         /// The page with the charge limit, behind the button next to "Charging". macOS has no
         /// name for that place itself.
         var openSettings: @MainActor @Sendable () -> Void = {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.Battery-Settings.extension") { NSWorkspace.shared.open(url) }
+            SystemSettings.open("com.apple.Battery-Settings.extension")
         }
 
         /// The world as it is.

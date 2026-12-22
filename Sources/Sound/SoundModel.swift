@@ -38,7 +38,7 @@ public final class SoundModel {
         var show: @MainActor @Sendable (SoundApp) -> Void = { SoundApp.show($0) }
         /// Opens the page of System Settings where the user says which apps may use something.
         var openPrivacy: @MainActor @Sendable (String) -> Void = { page in
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(page)") { NSWorkspace.shared.open(url) }
+            SystemSettings.open("com.apple.preference.security?\(page)")
         }
     }
 

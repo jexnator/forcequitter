@@ -21,9 +21,19 @@ public struct ProcessEntry: Hashable, Sendable {
 
 /// Read access to the kernel's process table.
 public enum ProcessTable {
-    /// Every process that has an executable on disk. One sysctl returns the whole table,
-    /// including owner and parent of processes that belong to other users.
+    /// Every process that has an executable on disk.
     public static func snapshot() -> [ProcessEntry] {
+        table().compactMap { info in
+            let pid = info.kp_proc.p_pid
+            guard let path = Executable.path(of: pid) else { return nil }
+            return ProcessEntry(pid: pid, parent: info.kp_eproc.e_ppid, uid: info.kp_eproc.e_ucred.cr_uid, path: path,
+                                isStopped: info.kp_proc.p_stat == CChar(SSTOP))
+        }
+    }
+
+    /// The table as the kernel keeps it. One sysctl returns all of it, including owner and parent
+    /// of processes that belong to other users.
+    static func table() -> [kinfo_proc] {
         var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
         let stride = MemoryLayout<kinfo_proc>.stride
         // The table can grow between sizing and reading it; retry with fresh headroom.
@@ -33,12 +43,7 @@ public enum ProcessTable {
             var table = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 32)
             size = table.count * stride
             guard sysctl(&name, 3, &table, &size, nil, 0) == 0 else { continue }
-            return table.prefix(size / stride).compactMap { info in
-                let pid = info.kp_proc.p_pid
-                guard pid > 0, let path = Executable.path(of: pid) else { return nil }
-                return ProcessEntry(pid: pid, parent: info.kp_eproc.e_ppid, uid: info.kp_eproc.e_ucred.cr_uid, path: path,
-                                    isStopped: info.kp_proc.p_stat == CChar(SSTOP))
-            }
+            return table.prefix(size / stride).filter { $0.kp_proc.p_pid > 0 }
         }
         return []
     }

@@ -117,7 +117,7 @@ public final class CaptureModel {
         /// Length of a recording and a picture out of it.
         var reel: @Sendable (URL) async -> (seconds: TimeInterval, poster: CGImage?)? = { await Export.reel(of: $0, side: CaptureModel.previewSide) }
         var openSettings: @MainActor () -> Void = {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
+            SystemSettings.open("com.apple.preference.security?Privacy_ScreenCapture")
         }
         /// Asks under which name and where a capture is saved, with a name and a folder
         /// filled in. Nil if the user backed out.

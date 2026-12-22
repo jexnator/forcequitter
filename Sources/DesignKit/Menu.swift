@@ -4,6 +4,8 @@ import SwiftUI
 public struct Option: Identifiable {
     public let id: String
     let symbol: String
+    /// A file or an app whose own icon stands in for the symbol.
+    let file: String?
     let title: String
     /// A word at the far end: where it leads, what it stands at.
     let note: String?
@@ -14,10 +16,13 @@ public struct Option: Identifiable {
     let isOn: Bool?
     let action: () -> Void
 
-    public init(_ title: String, symbol: String, note: String? = nil, help: String? = nil, isGrave: Bool = false, isOn: Bool? = nil, action: @escaping () -> Void) {
-        id = title
+    /// - Parameter id: Tells lines apart that may read the same.
+    public init(_ title: String, symbol: String = "", file: String? = nil, id: String? = nil, note: String? = nil, help: String? = nil,
+                isGrave: Bool = false, isOn: Bool? = nil, action: @escaping () -> Void) {
+        self.id = id ?? title
         self.title = title
         self.symbol = symbol
+        self.file = file
         self.note = note
         self.help = help
         self.isGrave = isGrave
@@ -60,10 +65,14 @@ public struct OptionMenu: View {
         var body: some View {
             Button(action: choice.action) {
                 HStack(spacing: 10) {
-                    Image(systemName: choice.symbol)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(choice.isGrave ? Theme.accent : Theme.secondary)
-                        .frame(width: 18)
+                    if let file = choice.file {
+                        FileIcon(file).frame(width: 18, height: 18)
+                    } else {
+                        Image(systemName: choice.symbol)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(choice.isGrave ? Theme.accent : Theme.secondary)
+                            .frame(width: 18)
+                    }
                     Text(choice.title).font(.system(size: 13)).foregroundStyle(Theme.primary).lineLimit(1)
                     Spacer(minLength: isNarrow ? 0 : 10)
                     if let note = choice.note, !isNarrow {

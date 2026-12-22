@@ -94,7 +94,7 @@ extension StorageModel {
 
         var reveal: @MainActor @Sendable (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         var openSettings: @MainActor @Sendable () -> Void = {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
+            SystemSettings.open("com.apple.preference.security?Privacy_AllFiles")
         }
 
         var library: URL { home.appending(path: "Library") }

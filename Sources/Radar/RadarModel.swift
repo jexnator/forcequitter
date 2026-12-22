@@ -76,7 +76,7 @@ public final class RadarModel {
             NSPasteboard.general.setString(text, forType: .string)
         }
         var openSettings: @MainActor @Sendable () -> Void = {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") { NSWorkspace.shared.open(url) }
+            SystemSettings.open("com.apple.preference.security?Privacy_LocalNetwork")
         }
         /// Starts a measurement of the connection. Returns how to wait for it and how to call it off.
         var measure: @Sendable () -> (result: @Sendable () async -> SpeedResult?, cancel: @Sendable () -> Void) = {

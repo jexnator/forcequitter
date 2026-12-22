@@ -18,7 +18,7 @@ public final class TelemetryModel {
         var end: @Sendable (ListeningPort) -> Bool = { Ports.end($0) }
         /// Opens a page of System Settings.
         var openSettings: @MainActor @Sendable (String) -> Void = { page in
-            if let url = URL(string: "x-apple.systempreferences:\(page)") { NSWorkspace.shared.open(url) }
+            SystemSettings.open(page)
         }
 
         static func real() -> World {
