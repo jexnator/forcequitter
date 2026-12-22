@@ -7,7 +7,7 @@ public enum Location {
 
     /// Bundle types that own every executable inside them. Frameworks are left out on purpose:
     /// they host unrelated daemons side by side.
-    private static let bundleSuffixes = [".app", ".appex", ".xpc", ".systemextension", ".dext"]
+    private static let bundleSuffixes = [".app", ".appex", ".xpc", ".systemextension", ".dext"].map { Array($0.utf8) }
 
     /// Locations sealed by System Integrity Protection, i.e. software that ships with macOS.
     private static let systemPrefixes = ["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"]
@@ -16,17 +16,26 @@ public enum Location {
     private static let critical: Set<Substring> = ["launchd", "kernel_task", "WindowServer", "loginwindow"]
 
     /// The outermost bundle containing `path`, or `path` itself for a bare executable.
+    ///
+    /// Reads bytes, not characters: every look asks this about every process of the Mac.
     public static func root(of path: String) -> String {
-        var start = path.startIndex
-        while let slash = path[start...].firstIndex(of: "/") {
-            if isBundle(path[start..<slash]) { return String(path[..<slash]) }
-            start = path.index(after: slash)
-        }
-        return path
+        var path = path
+        return path.withUTF8 { bytes in
+            var start = bytes.startIndex
+            while let slash = bytes[start...].firstIndex(of: UInt8(ascii: "/")) {
+                if isBundle(bytes[start..<slash]) { return String(decoding: bytes[..<slash], as: UTF8.self) }
+                start = slash + 1
+            }
+            return nil
+        } ?? path
     }
 
-    public static func isBundle(_ path: some StringProtocol) -> Bool {
-        bundleSuffixes.contains { path.hasSuffix($0) && path.count > $0.count }
+    public static func isBundle(_ path: String) -> Bool {
+        isBundle(path.utf8)
+    }
+
+    private static func isBundle(_ name: some BidirectionalCollection<UInt8>) -> Bool {
+        bundleSuffixes.contains { name.count > $0.count && name.suffix($0.count).elementsEqual($0) }
     }
 
     /// System extensions and driver extensions are started and supervised by macOS itself.
@@ -56,8 +65,8 @@ public enum Location {
 
     /// Human-readable fallback name: the last path component without its bundle extension.
     public static func name(of root: String) -> String {
-        let last = root.split(separator: "/").last.map(String.init) ?? root
-        guard isBundle(last), let dot = last.lastIndex(of: ".") else { return last }
-        return String(last[..<dot])
+        let last = root.utf8.split(separator: UInt8(ascii: "/")).last ?? root.utf8[...]
+        guard isBundle(last), let dot = last.lastIndex(of: UInt8(ascii: ".")) else { return String(Substring(last)) }
+        return String(Substring(last[..<dot]))
     }
 }

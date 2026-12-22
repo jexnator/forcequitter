@@ -19,7 +19,8 @@ public struct Look: Sendable {
                             others: (uid_t) -> [pid_t: Usage] = { _ in [:] }) -> Look {
         let table = ProcessTable.snapshot()
         let now = ProcessInfo.processInfo.systemUptime
-        let usages = Usage.read(table.lazy.map(\.pid)).merging(others(getuid())) { own, _ in own }
+        let user = getuid()
+        let usages = Usage.read(table.lazy.filter { $0.uid == user }.map(\.pid)).merging(others(user)) { own, _ in own }
         return Look(programs: Program.group(table, frontends: frontends, excluding: own, patron: Responsibility.patron), usages: usages, at: now)
     }
 }

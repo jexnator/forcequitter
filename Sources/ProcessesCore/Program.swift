@@ -72,7 +72,8 @@ public struct Program: Identifiable, Equatable, Sendable {
             .compactMap { root, members -> Program? in
                 guard root != own else { return nil }
                 // The main executable sits closest to the bundle root, so its name wins over helper names.
-                let fronts = members.filter { $0.path.hasPrefix(root) }.sorted { $0.path.count < $1.path.count }.compactMap { frontends[$0.pid] }
+                let fronts = members.filter { frontends[$0.pid] != nil && $0.path.hasPrefix(root) }
+                    .sorted { $0.path.utf8.count < $1.path.utf8.count }.compactMap { frontends[$0.pid] }
                 let roles = fronts.map(\.role)
                 let kind: Kind = roles.contains(.regular) ? .app
                     : Location.isSystem(root) ? .system
@@ -81,6 +82,9 @@ public struct Program: Identifiable, Equatable, Sendable {
                 return Program(id: root, name: lead?.name ?? Location.name(of: root), kind: kind,
                                processes: members.sorted { $0.pid < $1.pid })
             }
+            // By small letters first, which is cheap and nearly the order people expect. That one is
+            // not cheap, and has little left to do this way.
+            .map { (key: $0.name.lowercased(), program: $0) }.sorted { $0.key < $1.key }.map(\.program)
             .sorted { lhs, rhs in
                 // Finder-like ordering by name; the path settles ties so the list never reshuffles.
                 switch lhs.name.localizedStandardCompare(rhs.name) {

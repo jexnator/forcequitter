@@ -11,6 +11,8 @@ import Testing
         ("/System/Library/Frameworks/CoreServices.framework/Versions/A/Support/mds", "/System/Library/Frameworks/CoreServices.framework/Versions/A/Support/mds"),
         ("/opt/homebrew/bin/fish", "/opt/homebrew/bin/fish"),
         ("/Users/me/.app/tool", "/Users/me/.app/tool"),
+        ("/Users/me/Bücher/Café.app/Contents/MacOS/Café", "/Users/me/Bücher/Café.app"),
+        ("/Users/me/Bu\u{308}cher/本.app/Contents/MacOS/本", "/Users/me/Bu\u{308}cher/本.app"),
     ])
     func rootIsTheOutermostBundle(path: String, root: String) {
         #expect(Location.root(of: path) == root)
@@ -50,5 +52,7 @@ import Testing
         #expect(Location.name(of: "/opt/homebrew/bin/fish") == "fish")
         #expect(Location.name(of: "/Library/X/com.vendor.ext.systemextension") == "com.vendor.ext")
         #expect(Location.name(of: "/usr/bin/some.tool") == "some.tool")
+        #expect(Location.name(of: "/Applications/Café 2.0.app") == "Café 2.0" && Location.name(of: "/Applications/本.app") == "本")
+        #expect(Location.name(of: "tool") == "tool" && Location.name(of: "/opt/tool/") == "tool" && Location.name(of: "/") == "/")
     }
 }

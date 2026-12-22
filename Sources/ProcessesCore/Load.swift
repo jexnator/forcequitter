@@ -40,15 +40,16 @@ extension Usage {
     }
 
     /// Reads lines of a process id, a user id and a time in minutes, seconds and hundredths:
-    /// "  342     0   1:55.87".
+    /// "  342     0   1:55.87". There is one for every process of the Mac, so by the byte.
     static func parse(_ report: String, without reader: uid_t) -> [pid_t: Usage] {
-        report.split(separator: "\n").reduce(into: [:]) { usages, line in
-            let words = line.split(separator: " ")
-            // The hundredths follow a comma where the language of the Mac asks for one.
-            let time = words.last?.split(whereSeparator: { ":.,".contains($0) }).map { UInt64($0) } ?? []
-            guard words.count == 3, let pid = pid_t(words[0]), let user = uid_t(words[1]), user != reader,
-                  time.count == 3, let minutes = time[0], let seconds = time[1], let hundredths = time[2] else { return }
-            usages[pid] = Usage(time: ((minutes * 60 + seconds) * 100 + hundredths) * 10_000_000, memory: nil)
+        var report = report
+        return report.withUTF8 { bytes in
+            bytes.split(separator: UInt8(ascii: "\n")).reduce(into: [:]) { usages, line in
+                // The hundredths follow a comma where the language of the Mac asks for one.
+                let numbers = line.split { " :.,".utf8.contains($0) }.compactMap { UInt64(String(decoding: $0, as: UTF8.self)) }
+                guard numbers.count == 5, let pid = pid_t(exactly: numbers[0]), numbers[1] != UInt64(reader) else { return }
+                usages[pid] = Usage(time: ((numbers[2] * 60 + numbers[3]) * 100 + numbers[4]) * 10_000_000, memory: nil)
+            }
         }
     }
 }
