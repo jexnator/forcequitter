@@ -206,7 +206,8 @@ struct DisplaysModelTests {
 
     @Test func aLiveModelAsksTheDisplaysAndWritesThroughTheirChannel() async throws {
         let display = FakeDisplay([.brightness: (70, 100), .contrast: (75, 100)])
-        let screens = [Screen(id: 2, identity: dell, isMain: true), Screen(id: 3, identity: lcd)]
+        // Numbers no display has: a real one of the same number would lend the model its name.
+        let screens = [Screen(id: 90_002, identity: dell, isMain: true), Screen(id: 90_003, identity: lcd)]
         let engine = Monitors(screens: { screens }, buses: { [.init(bus: display, identity: self.dell, name: "MERIDIAN 34W")] }, probe: { DDC(probing: $0, settle: 0) })
         let context = context()
         var model: DisplaysModel? = DisplaysModel(context: context, fixture: nil, engine: engine)
