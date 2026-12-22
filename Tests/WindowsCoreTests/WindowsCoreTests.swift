@@ -113,15 +113,48 @@ struct ArrangerTests {
         #expect(onRight[0].deskIndex == 1 && Arranger.frame(for: onRight[0], in: twins) == CGRect(x: 2000, y: 100, width: 600, height: 400))
     }
 
+    @Test func amongWindowsThatAreCalledAlikeTheShortestWayWins() {
+        let left = CGRect(x: 0, y: 25, width: 1720, height: 1415), right = CGRect(x: 1720, y: 25, width: 1720, height: 1415)
+        func browser(_ ticket: Int, _ title: String, _ frame: CGRect, on desktop: String? = "one") -> OpenWindow {
+            var window = window(ticket, "safari", title, frame)
+            window.desktop = desktop
+            return window
+        }
+        let placements = Arranger.capture([browser(1, "News", left), browser(2, "Weather", right)], in: home)
+        // Both windows show other pages by now, and the one on the right came to the front: each
+        // still is where it belongs, and neither changes places with the other.
+        #expect(Arranger.match(placements, to: [browser(2, "Maps", right), browser(1, "Recipes", left)], in: home) == [1, 0])
+        // What a window is called counts for more than where it is.
+        #expect(Arranger.match(placements, to: [browser(2, "News", right), browser(1, "Weather", left)], in: home) == [0, 1])
+        // One that is on its desktop is nearer than one in the right place on another.
+        #expect(Arranger.match([placements[0]], to: [browser(3, "Maps", left, on: "two"), browser(4, "Recipes", right)], in: home) == [1])
+        // Three windows for two places: the one that would come from farthest is left where it is.
+        let far = browser(5, "Mail", CGRect(x: 3440, y: 496, width: 1512, height: 944))
+        #expect(Arranger.match(placements, to: [far, browser(2, "Maps", right), browser(1, "Recipes", left)], in: home) == [2, 1])
+    }
+
+    @Test func theIconOfAWindowGoesWhereNothingCoversIt() {
+        let back = CGRect(x: 0, y: 0, width: 300, height: 200)
+        #expect(Arranger.spot(for: 20, in: back, behind: []) == CGPoint(x: 150, y: 100))
+        // The right two thirds are covered: it moves over to the strip that is left, at the same height.
+        let covered = Arranger.spot(for: 20, in: back, behind: [CGRect(x: 100, y: 0, width: 200, height: 200)])
+        #expect(covered.map { $0.x <= 90 && $0.x > 75 && abs($0.y - 100) <= 5 } == true)
+        // Covered as a whole, or by several together, there is no place; nor in one too small for it.
+        #expect(Arranger.spot(for: 20, in: back, behind: [back]) == nil)
+        #expect(Arranger.spot(for: 20, in: back, behind: [CGRect(x: 0, y: 0, width: 160, height: 200), CGRect(x: 150, y: 0, width: 150, height: 200)]) == nil)
+        #expect(Arranger.spot(for: 20, in: CGRect(x: 0, y: 0, width: 300, height: 12), behind: []) == nil)
+        #expect(Arranger.spot(for: 20, in: CGRect(x: 0, y: 0, width: 20, height: 20), behind: []) == CGPoint(x: 10, y: 10))
+    }
+
     @Test func windowsAreFoundAgainByWhatTheyAreCalled() {
         let placements = Arranger.capture([window(1, "notes", "Ideas", .init(x: 0, y: 25, width: 500, height: 500)), window(2, "notes", "report.txt — Edited", .init(x: 500, y: 25, width: 500, height: 500)),
                                            window(3, "notes", "Untitled", .init(x: 1000, y: 25, width: 500, height: 500))], in: home)
         let now = [window(7, "notes", "Something new", .zero), window(8, "notes", "report.txt", .zero), window(9, "notes", "Ideas", .zero)]
         // The same title first, then the same beginning, then what is left.
-        #expect(Arranger.match(placements, to: now) == [2, 1, 0])
+        #expect(Arranger.match(placements, to: now, in: home) == [2, 1, 0])
         // Fewer windows than places: the ones called alike are served, the rest goes without.
-        #expect(Arranger.match(placements, to: [now[1]]) == [nil, 0, nil] && Arranger.match(placements, to: []) == [nil, nil, nil])
-        #expect(Arranger.match([], to: now).isEmpty)
+        #expect(Arranger.match(placements, to: [now[1]], in: home) == [nil, 0, nil] && Arranger.match(placements, to: [], in: home) == [nil, nil, nil])
+        #expect(Arranger.match([], to: now, in: home).isEmpty)
         #expect(Arranger.stem("report.txt — Edited") == "report.txt" && Arranger.stem("Inbox - 3 messages") == "Inbox" && Arranger.stem("well-known") == "well-known")
         #expect(Arranger.apps(of: placements + Arranger.capture([window(4, "mail", "Inbox", .init(x: 0, y: 25, width: 10, height: 10))], in: home)).map(\.name) == ["Notes", "Mail"])
     }

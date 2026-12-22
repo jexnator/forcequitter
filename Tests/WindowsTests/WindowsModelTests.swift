@@ -10,6 +10,9 @@ private let wide = Desk(identity: DeskIdentity(vendor: 1, model: 34, serial: 7),
 private let lid = Desk(identity: DeskIdentity(vendor: 2, model: 14, serial: 0), name: "Lid", frame: CGRect(x: 3440, y: 458, width: 1512, height: 982),
                        visible: CGRect(x: 3440, y: 496, width: 1512, height: 944))
 
+/// The lid on its own, away from the desk.
+private let alone = Desk(identity: lid.identity, name: "Lid", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visible: CGRect(x: 0, y: 38, width: 1512, height: 944), isMain: true)
+
 private func window(_ ticket: Int, _ app: String, _ title: String, _ frame: CGRect, isMinimized: Bool = false) -> OpenWindow {
     OpenWindow(ticket: ticket, app: app, appName: app.capitalized, title: title, frame: frame, isMinimized: isMinimized)
 }
@@ -39,7 +42,8 @@ private final class Office: WindowSystem, @unchecked Sendable {
     private var shelf: [String: [OpenWindow]] = [:]
     private var coming: [OpenWindow] = []
     private var running: Set<String> = ["safari", "terminal", "notes", "music"]
-    private var watchers: [Int: @Sendable () -> Void] = [:]
+    private var watchers: [Int: (what: Attention, tell: @Sendable () -> Void)] = [:]
+    private var attended = true
     private var fixed: Set<Int> = []
     private var record: [String] = []
     private var requests = 0
@@ -55,6 +59,7 @@ private final class Office: WindowSystem, @unchecked Sendable {
 
     var events: [String] { lock.withLock { record } }
     var watchCount: Int { lock.withLock { watchers.count } }
+    func isWatched(for what: Attention) -> Bool { lock.withLock { watchers.values.contains { $0.what == what } } }
     var asked: Int { lock.withLock { requests } }
 
     func frame(_ ticket: Int) -> CGRect? { lock.withLock { all.first { $0.ticket == ticket }?.frame } }
@@ -129,8 +134,34 @@ private final class Office: WindowSystem, @unchecked Sendable {
     func swipe() {
         lock.withLock {
             away = Set(all.map(\.ticket)).subtracting(away)
-            return Array(watchers.values)
-        }.forEach { $0() }
+        }
+        tell(.reach)
+    }
+
+    private func tell(_ what: Attention) {
+        lock.withLock { watchers.values.filter { $0.what == what }.map(\.tell) }.forEach { $0() }
+    }
+
+    /// The user takes the Mac away from the desk, or comes back to it. macOS says so, more than once.
+    func dock(_ isDocked: Bool) {
+        lock.withLock { desks = isDocked ? [wide, lid] : [alone] }
+        for what in [Attention.displays, .reach, .displays, .displays] { tell(what) }
+    }
+
+    /// The user locks the screen or walks away; comes back and unlocks it.
+    func leave() { lock.withLock { attended = false } }
+    func arrive() {
+        lock.withLock { attended = true }
+        tell(.arrival)
+    }
+
+    /// Lays a window elsewhere by hand, or calls it something else.
+    func change(_ ticket: Int, title: String? = nil, frame: CGRect? = nil) {
+        lock.withLock {
+            guard let index = all.firstIndex(where: { $0.ticket == ticket }) else { return }
+            if let title { all[index].title = title }
+            if let frame { all[index].frame = frame }
+        }
     }
 
     var isAllowed: Bool { lock.withLock { allowed } }
@@ -194,7 +225,6 @@ private final class Office: WindowSystem, @unchecked Sendable {
         }
     }
 
-
     func bring(appOf ticket: Int, to desktop: String) -> Bool {
         lock.withLock {
             guard let app = all.first(where: { $0.ticket == ticket })?.app, !tied.contains(app), rows.contains(where: { $0.name == desktop }) else { return false }
@@ -207,7 +237,9 @@ private final class Office: WindowSystem, @unchecked Sendable {
             return true
         }
     }
+
     func isRunning(_ app: String) -> Bool { lock.withLock { running.contains(app) } }
+    func path(of app: String) -> String? { "/Applications/\(app.capitalized).app" }
 
     func open(_ app: String) async -> Bool {
         lock.withLock {
@@ -219,10 +251,13 @@ private final class Office: WindowSystem, @unchecked Sendable {
         }
     }
 
-    func watch(_ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
+    var isAttended: Bool { lock.withLock { attended } }
+
+    func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
         let id = lock.withLock {
-            watchers[watchers.count + 1000 * (watchers.keys.max() ?? 0)] = onChange
-            return watchers.keys.max() ?? 0
+            let id = (watchers.keys.max() ?? 0) + 1
+            watchers[id] = (what, onChange)
+            return id
         }
         return { self.lock.withLock { _ = self.watchers.removeValue(forKey: id) } }
     }
@@ -237,12 +272,17 @@ struct WindowsModelTests {
         final class Log: @unchecked Sendable { var said: [Headline] = [] }
         let log = Log(), context = ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: Pulse(), name: "Windows")
         context.host.onAnnounce = { log.said.append($0) }
-        let world = WindowsModel.World(system: office, pace: 0.01, launch: 2, calm: 0.04, patience: patience, swipe: 0.01, arrival: 0.2)
+        let world = WindowsModel.World(system: office, pace: 0.01, launch: 2, calm: 0.04, patience: patience, swipe: 0.01, arrival: 0.2, settle: 0.03)
         return (WindowsModel(context: context, world: world), context, { log.said })
     }
 
     private func settle(_ condition: () -> Bool) async {
         for _ in 0..<600 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// What the headline says once windows have moved: with the way back.
+    private func done(_ title: String, _ detail: String) -> Headline {
+        Headline(title: title, detail: detail, offer: .init("Undo") {})
     }
 
     /// Keeps the windows under a name and waits for the picture, which is taken off the main thread.
@@ -283,7 +323,7 @@ struct WindowsModelTests {
         model.start()
         model.attention(true)
         #expect(model.headline == Headline(title: "Keep your windows as they are.", detail: "One press brings them back, apps and all."))
-        #expect(model.isSearchable && model.prompt == "A name for the windows as they are" && model.actions.map(\.isEnabled) == [false])
+        #expect(model.isSearchable && model.prompt == "A name for the windows as they are" && model.actions.map(\.isEnabled) == [true])
         // Typing a name and pressing Return keeps them.
         model.query = "  Work "
         #expect(model.actions.map(\.label) == ["Keep the windows as Work"])
@@ -331,7 +371,7 @@ struct WindowsModelTests {
         // Every window moved once, the one that was minimized is minimized again, and they were
         // raised from the back to the front, so that what was in front is in front again.
         #expect(office.events == ["move 1", "move 2", "move 3", "move 4", "minimize 4", "raise 3", "raise 2", "raise 1"])
-        #expect(model.headline == Headline(title: "Work is in place.", detail: "4 windows.") && !model.isFollowing && model.states.isEmpty)
+        #expect(model.headline == done("Work is in place.", "4 windows.") && !model.isFollowing && model.states.isEmpty)
 
         // On a desk it was not saved on, it goes by proportion, and says so.
         office.unplug()
@@ -339,7 +379,7 @@ struct WindowsModelTests {
         model.arrange(work)
         await settle { model.arranging == nil }
         #expect(office.frame(1) == places[0] && office.frame(3) == wide.visible, "what filled the second display fills the only one")
-        #expect(model.headline.detail == "4 windows. Placed by proportion: it was saved on another desk.")
+        #expect(model.headline.detail == "4 windows, by proportion: saved on another desk.")
         #expect(model.picture(of: work).isExact == false)
     }
 
@@ -365,7 +405,7 @@ struct WindowsModelTests {
         // what is in front is raised: raising a window elsewhere could bring its desktop along.
         #expect([1, 2, 3, 4].map { office.frame($0) } == places && office.isMinimized(4) == true)
         #expect(office.events == ["move 1", "move 4", "minimize 4", "move 2", "move 3", "raise 1"])
-        #expect(model.headline == Headline(title: "Work is in place.", detail: "4 windows.") && !model.isFollowing && model.states.isEmpty)
+        #expect(model.headline == done("Work is in place.", "4 windows.") && !model.isFollowing && model.states.isEmpty)
 
         // A window that is closed is waited for, and nobody is sent to another desktop for it.
         office.quit("notes")
@@ -401,7 +441,7 @@ struct WindowsModelTests {
         #expect([1, 2, 3, 4].map { office.frame($0) } == frames && [1, 2, 3, 4].map { office.place($0) } == ["one", "two", "lid", "lid"])
         // It is brought once and by itself, and not raised: that would bring its desktop to the front.
         #expect(office.events.filter { $0.hasPrefix("bring") } == ["bring terminal to two"] && office.events.filter { $0.hasPrefix("raise") } == ["raise 3", "raise 1"])
-        #expect(model.headline == Headline(title: "Work is in place.", detail: "4 windows. 1 went back to its desktop."))
+        #expect(model.headline == done("Work is in place.", "4 windows, 1 of them back on its desktop."))
 
         // Everything where it belongs: no app goes anywhere.
         office.forget()
@@ -415,13 +455,13 @@ struct WindowsModelTests {
         office.forget()
         model.arrange(work)
         await settle { model.arranging == nil }
-        #expect(office.place(2) == "two" && !office.events.contains("raise 2") && model.headline.detail == "4 windows. 1 went back to its desktop.")
+        #expect(office.place(2) == "two" && !office.events.contains("raise 2") && model.headline.detail == "4 windows, 1 of them back on its desktop.")
         // One that never arrives, although macOS took the order, is not said to be there.
         office.spread([1: "one", 2: "one", 3: "lid", 4: "lid"])
         office.dawdle(nil)
         model.arrange(work)
         await settle { model.arranging == nil }
-        #expect(office.place(2) == "one" && model.headline == Headline(title: "Work is in place as far as it goes.", detail: "4 windows. 1 stays on another desktop."))
+        #expect(office.place(2) == "one" && model.headline == done("Work is in place as far as it goes.", "4 windows. 1 stays on another desktop."))
         office.dawdle(0)
 
         // The other way round: what lies on a desktop out of sight comes back to the front, and up.
@@ -449,8 +489,7 @@ struct WindowsModelTests {
         await settle { model.arranging == nil }
         // The app with windows on two desktops stays, the other one goes.
         #expect(office.events.filter { $0.hasPrefix("bring") } == ["bring terminal to two"] && office.place(5) == "one" && office.place(2) == "two")
-        #expect(model.headline == Headline(title: "Work is in place as far as it goes.",
-                                           detail: "5 windows. 1 went back to its desktop. 1 stays on another desktop: macOS moves an app's windows only together."))
+        #expect(model.headline == done("Work is in place as far as it goes.", "5 windows. 1 stays on another desktop: macOS moves whole apps only."))
         // An app the user tied to a desktop stays too, for another reason: none is given then.
         office.spread([1: "one", 2: "one", 3: "lid", 4: "lid", 5: "one"])
         office.tie("terminal")
@@ -481,7 +520,7 @@ struct WindowsModelTests {
         model.arrange(work)
         await settle { model.arranging == nil }
         #expect(office.isMinimized(2) == true && office.isMinimized(1) == false && !office.events.contains("raise 2"))
-        #expect(model.headline == Headline(title: "Work is in place as far as it goes.", detail: "4 windows. 1 stays minimized, on a desktop out of sight."))
+        #expect(model.headline == done("Work is in place as far as it goes.", "4 windows. 1 stays minimized, on a desktop out of sight."))
         // Minimized in sight, but at home on another desktop: it comes up here and is brought over then.
         office.spread([1: "one", 2: "one", 3: "lid", 4: "lid"])
         office.forget()
@@ -506,7 +545,7 @@ struct WindowsModelTests {
         office.forget()
         model.arrange(plain)
         await settle { model.arranging == nil }
-        #expect(!office.events.contains { $0.hasPrefix("bring") } && model.headline == Headline(title: "Work is in place.", detail: "4 windows."))
+        #expect(!office.events.contains { $0.hasPrefix("bring") } && model.headline == Headline(title: "Work is in place.", detail: "4 windows."), "nothing moved, so there is no way back")
         await keep(model, as: "Work")
         let full = try #require(model.profiles.first)
         #expect(!model.lacksDesktops(full))
@@ -516,7 +555,7 @@ struct WindowsModelTests {
         office.forget()
         model.arrange(full)
         await settle { model.arranging == nil }
-        #expect(!office.events.contains { $0.hasPrefix("bring") } && model.headline.detail == "4 windows. Placed by proportion: it was saved on another desk.")
+        #expect(!office.events.contains { $0.hasPrefix("bring") } && model.headline.detail == "4 windows, by proportion: saved on another desk.")
     }
 
     @Test func closedAppsAreOpenedAndTheirWindowsPlacedAsTheyComeUp() async throws {
@@ -549,7 +588,7 @@ struct WindowsModelTests {
         #expect([21, 22, 20].map { office.frame($0) } == places)
         #expect(office.events.filter { $0.hasPrefix("open") } == ["open music", "open notes"])
         // The window Music did not bring was waited for like one on another desktop, and then let go.
-        #expect(model.headline == Headline(title: "Work is in place as far as it goes.", detail: "5 of 6 windows. The others were not within reach."))
+        #expect(model.headline == done("Work is in place as far as it goes.", "5 of 6 windows. The others were not within reach."))
         #expect(!context.notes.contains("Arranges the windows of Work"), "nothing is left running")
     }
 
@@ -567,7 +606,7 @@ struct WindowsModelTests {
         await settle { model.arranging == nil }
         // What can be placed is placed, nothing is waited for, and what is missing is said by name.
         #expect(office.frame(1) == places[0] && office.frame(3) == places[2] && office.events.filter { $0.hasPrefix("open") } == ["open terminal", "open music"])
-        #expect(model.headline == Headline(title: "Work is in place as far as it goes.", detail: "2 of 4 windows. Terminal and Music are not on this Mac."))
+        #expect(model.headline == done("Work is in place as far as it goes.", "2 of 4 windows. Terminal and Music are not on this Mac."))
         #expect(!model.isFollowing)
     }
 
@@ -586,13 +625,13 @@ struct WindowsModelTests {
         #expect(office.frame(1) == places[0] && office.frame(2) != places[1])
         #expect(model.headline == Headline(title: "2 of 4 windows of Work are in place.", detail: "The others are on another desktop, or closed. Go to their desktop and they follow."))
         #expect(model.states.map(\.title) == ["Work follows you across desktops"] && model.arranging == work.id)
-        #expect(model.actions.map(\.label) == ["Type a name to keep the windows as they are"])
+        #expect(model.actions.map(\.label) == ["Keep the windows as they are"])
         model.pickProfile(work.id)
         #expect(model.actions.map(\.label) == ["Stop waiting for the windows of Work"])
         // The user swipes over: the two come within reach and go to their places.
         office.swipe()
         await settle { model.arranging == nil }
-        #expect([1, 2, 3, 4].map { office.frame($0) } == places && model.headline == Headline(title: "Work is in place.", detail: "4 windows."))
+        #expect([1, 2, 3, 4].map { office.frame($0) } == places && model.headline == done("Work is in place.", "4 windows."))
         #expect(model.states.isEmpty && context.notes == ["Follows which windows are within reach"], "the wait is over and nothing of it is left")
     }
 
@@ -622,27 +661,294 @@ struct WindowsModelTests {
         #expect(model.arranging == nil && office.watchCount == 0 && context.isClear)
     }
 
+    @Test func aProfileCanBeTakenBack() async throws {
+        let office = Office(), (model, _, said) = model(office)
+        office.spread([1: "one", 2: "two", 3: "lid", 4: "lid"])
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        let work = try #require(model.profiles.first)
+        #expect(!model.canTakeBack && !model.canTakeBack(work) && !model.commands(matching: "").contains { $0.title == "Put the windows back" })
+        // The user has laid everything out anew since: one press on the wrong button must not cost that.
+        office.spread([1: "one", 2: "one", 3: "lid", 4: "lid"])
+        office.change(1, frame: CGRect(x: 1720, y: 25, width: 1720, height: 1415))
+        office.change(2, frame: CGRect(x: 0, y: 25, width: 1720, height: 1415))
+        _ = office.setMinimized(false, 4)
+        let before = [1, 2, 3, 4].map { office.frame($0) }
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect([1, 2, 3, 4].map { office.frame($0) } != before && office.place(2) == "two" && office.isMinimized(4) == true)
+        #expect(model.canTakeBack && model.canTakeBack(work) && model.commands(matching: "").contains { $0.title == "Put the windows back" })
+        // Pressed a second time everything is in place already. The way back still leads to where the windows were.
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(model.headline == done("Work is in place.", "4 windows."))
+        office.forget()
+        model.headline.offer?.run()
+        #expect(!model.canTakeBack, "one at a time")
+        await settle { model.headline.title.hasPrefix("Everything") }
+        #expect([1, 2, 3, 4].map { office.frame($0) } == before && office.place(2) == "one" && office.isMinimized(4) == false)
+        // What was in front is in front again, and there is no way back from the way back.
+        #expect(office.events.last == "raise 1" && model.headline == Headline(title: "Everything is back where it was.", detail: "4 windows, 1 of them back on its desktop."))
+        #expect(!model.canTakeBack && !model.canTakeBack(work))
+
+        // A window that was closed in between is missed, the others go back all the same. An app
+        // that was only opened for the profile was nowhere before, and stays.
+        office.quit("music")
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        office.quit("terminal")
+        office.forget()
+        model.takeBack()
+        await settle { !model.canTakeBack && model.headline.title.hasPrefix("Back") || model.headline.title.hasPrefix("Everything") }
+        #expect(office.frame(1) == before[0] && office.frame(3) == before[2] && !office.events.contains { $0.hasPrefix("open") })
+
+        // With the panel closed the keys of a profile say the same in the header, way back included.
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        model.takeBack()
+        await settle { !model.canTakeBack }
+        model.attention(false)
+        office.change(1, frame: before[0])
+        model.arrange(work)
+        await settle { said().last?.title.hasPrefix("Work is in place") == true }
+        #expect(said().last?.offer?.title == "Undo")
+        // The key that takes one window back knows what the profile did to it.
+        model.takeBackFront()
+        #expect(office.frame(1) == before[0])
+    }
+
+    @Test func aNewPictureCanBeTakenBack() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        let work = try #require(model.profiles.first)
+        model.setComesBack(true, work)
+        // Everything lies on a heap when the user saves again by mistake.
+        office.scatter()
+        await keep(model, as: "Work")
+        #expect(model.headline == Headline(title: "Work is kept.", detail: "4 windows in 4 apps, for this desk.", offer: .init("Undo") {}))
+        #expect(model.picture(of: model.profiles[0]).placements != work.variants[model.setup.key]?.placements && model.comesBack(model.profiles[0]), "what was chosen for the profile stays")
+        model.headline.offer?.run()
+        #expect(model.profiles.count == 1 && model.picture(of: model.profiles[0]).placements == work.variants[model.setup.key]?.placements && model.comesBack(model.profiles[0]))
+        #expect(model.headline.title == "1 profile for your windows.")
+    }
+
+    @Test func aWindowIsLeftOutOfAProfile() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        let work = try #require(model.profiles.first)
+        model.leaveOut(1, of: work)
+        #expect(model.picture(of: model.profiles[0]).placements.map(\.app) == ["safari", "notes", "music"])
+        #expect(model.headline == Headline(title: "Terminal is left out.", detail: "Work no longer moves that window.", offer: .init("Undo") {}))
+        // The window itself stays where it is, and the profile lets go of it.
+        #expect(!office.events.contains { $0.hasSuffix(" 2") })
+        office.scatter()
+        office.forget()
+        model.arrange(model.profiles[0])
+        await settle { model.arranging == nil }
+        #expect(office.events.contains("move 1") && !office.events.contains("move 2"))
+        // Taken back, it is in its old place.
+        model.leaveOut(0, of: model.profiles[0])
+        model.headline.offer?.run()
+        #expect(model.picture(of: model.profiles[0]).placements.map(\.app) == ["safari", "notes", "music"])
+        // Without its last window it is no profile any more, and that can be taken back as well.
+        for _ in 0..<3 { model.leaveOut(0, of: try #require(model.profiles.first)) }
+        #expect(model.profiles.isEmpty && model.headline.title == "Work is gone.")
+        model.headline.offer?.run()
+        #expect(model.picture(of: try #require(model.profiles.first)).placements.map(\.app) == ["music"])
+        // Nothing can be left out of a picture that was made for another desk.
+        office.dock(false)
+        await settle { model.setup.title == "Lid" }
+        model.leaveOut(0, of: model.profiles[0])
+        #expect(model.picture(of: model.profiles[0]).placements.count == 1)
+    }
+
+    @Test func onePressKeepsTheWindowsAndThenAsksForAName() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        model.start()
+        model.attention(true)
+        try #require(model.actions.first).run()
+        await settle { !model.isCapturing }
+        // It is kept already; the name comes after, into an empty field.
+        #expect(model.profiles.map(\.name) == ["Profile 1"] && model.picked == model.profiles[0].id && model.renaming == model.profiles[0].id && model.query.isEmpty)
+        #expect(model.headline == Headline(title: "What do you call it?", detail: "↩ keeps the name, Esc leaves Profile 1 as it is.") && model.prompt == "A new name for Profile 1")
+        model.query = "Work"
+        try #require(model.actions.first).run()
+        #expect(model.profiles.map(\.name) == ["Work"] && model.renaming == nil)
+        // Nobody has to think of one: the next one gets a name that is free.
+        model.keepNow()
+        await settle { !model.isCapturing }
+        try #require(model.actions.first).run()
+        model.keepNow()
+        await settle { !model.isCapturing }
+        #expect(model.handle(.escape) && model.profiles.map(\.name) == ["Work", "Profile 1", "Profile 2"])
+    }
+
+    @Test func aProfileComesBackWithItsDesk() async throws {
+        let office = Office(), (model, context, said) = model(office)
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Desk")
+        await keep(model, as: "Other")
+        model.attention(false)
+        let places = [1, 2, 3, 4].map { office.frame($0) }
+        #expect(!office.isWatched(for: .displays) && context.notes.isEmpty, "nobody asked for it, so nothing listens")
+        model.setComesBack(true, model.profiles[1])
+        model.setComesBack(true, model.profiles[0])
+        #expect(model.comesBack(model.profiles[0]) && !model.comesBack(model.profiles[1]), "two would undo each other")
+        #expect(office.isWatched(for: .displays) && office.watchCount == 1 && context.notes == ["Waits for a desk to come back"])
+
+        // Displays that only blink, or say something without anything being different: nothing moves.
+        office.scatter()
+        office.forget()
+        office.dock(true)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(office.events.isEmpty)
+        // Away from the desk macOS throws everything onto the lid. There is no profile for that desk.
+        office.dock(false)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(office.events.isEmpty)
+        // Back at the desk every window goes to its place, by itself and once, however often macOS says it.
+        // An app that is closed by now stays closed: nobody pressed anything.
+        office.quit("terminal")
+        office.dock(true)
+        await settle { said().last?.title.hasPrefix("Desk") == true }
+        #expect([1, 3, 4].map { office.frame($0) } == [places[0], places[2], places[3]] && !office.events.contains { $0.hasPrefix("open") })
+        #expect(said().last == done("Desk is in place.", "This desk is back: 3 windows.") && said().count == 1 && !model.isFollowing)
+        #expect(office.events.filter { $0.hasPrefix("move") }.count == 3)
+
+        // Docked with the lid shut and the screen locked: macOS hands out no window then. It waits
+        // for somebody to be there, and listens for that only as long.
+        office.dock(false)
+        try await Task.sleep(for: .milliseconds(100))
+        office.scatter()
+        office.leave()
+        office.forget()
+        office.dock(true)
+        await settle { office.isWatched(for: .arrival) }
+        #expect(office.events.isEmpty && context.notes.contains("Waits until the screen is unlocked"))
+        office.arrive()
+        await settle { said().count == 2 }
+        #expect(office.frame(1) == places[0] && !office.isWatched(for: .arrival))
+
+        // Another start of the app remembers it, and starts out from the desk it finds.
+        let (later, _, _) = self.model(office)
+        later.start()
+        #expect(later.comesBack(later.profiles[0]) == false && office.watchCount == 2, "the desk is only known once somebody looks")
+        later.attention(true)
+        #expect(later.comesBack(later.profiles[0]))
+        later.attention(false)
+        // Switched off, for the profile or as a module, nothing listens any more.
+        later.setComesBack(false, later.profiles[0])
+        #expect(office.watchCount == 1)
+        context.revoke()
+        #expect(office.watchCount == 0 && context.isClear)
+    }
+
+    @Test func aDeskThatComesBackDoesNotGetInTheWay() async throws {
+        let office = Office(), (model, _, said) = model(office)
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Desk")
+        model.setComesBack(true, model.profiles[0])
+        model.attention(false)
+        // Nothing of it is open: there is nothing to move, and nothing to say.
+        office.dock(false)
+        try await Task.sleep(for: .milliseconds(100))
+        for app in ["safari", "terminal", "notes", "music"] { office.quit(app) }
+        office.forget()
+        office.dock(true)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(office.events.isEmpty && said().isEmpty)
+        // Without the permission it keeps quiet as well: a question nobody expects helps nobody.
+        office.dock(false)
+        try await Task.sleep(for: .milliseconds(100))
+        office.shut()
+        office.dock(true)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(office.asked == 0 && said().isEmpty)
+    }
+
+    @Test func aProfileIsShownDesktopByDesktop() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        office.spread([1: "one", 2: "two", 3: "lid", 4: "lid"])
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        let sheets = model.sheets(of: try #require(model.profiles.first))
+        #expect(sheets.map(\.desk.name) == ["Wide", "Wide", "Lid"] && sheets.map(\.desktop) == ["one", "two", "lid"])
+        #expect(sheets.map { $0.windows.map(\.placement.app) } == [["safari"], ["terminal"], ["notes", "music"]] && sheets[1].windows.map(\.index) == [3])
+        #expect(model.path(of: "safari") == "/Applications/Safari.app")
+        // On another desk the desktops say nothing: one picture for each display that is there.
+        office.dock(false)
+        await settle { model.setup.title == "Lid" }
+        #expect(model.sheets(of: model.profiles[0]).map { $0.windows.count } == [4] && model.sheets(of: model.profiles[0])[0].desktop == nil)
+    }
+
+    @Test func thePlaceUnderThePointerIsShownBeforeAnythingMoves() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        model.start()
+        model.attention(true)
+        await settle { model.windows.count == 4 }
+        #expect(model.destination(of: .tile(.rightHalf)) == CGRect(x: 1720, y: 25, width: 1720, height: 1415) && model.keys(of: .tile(.rightHalf)) == "⌃⌥→")
+        #expect(model.destination(of: .display(1))?.minX == 3440 && model.keys(of: .display(1)) == "⌃⌥⌘→" && model.keys(of: .display(-1)) == "⌃⌥⌘←")
+        #expect(office.events.isEmpty)
+        // It is where the window then goes, the second press included.
+        for _ in 0..<2 {
+            let shown = model.destination(of: .tile(.rightHalf))
+            model.send(to: .tile(.rightHalf))
+            #expect(office.frame(1) == shown)
+        }
+        // With one display there is no next one to go to.
+        office.dock(false)
+        await settle { model.setup.title == "Lid" }
+        #expect(model.destination(of: .display(1)) == nil)
+        model.pointed = .tile(.center)
+        model.attention(false)
+        #expect(model.pointed == nil)
+    }
+
+    @Test func aProfileGetsKeysInItsRow() async throws {
+        let office = Office(), (model, context, _) = model(office)
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        let work = try #require(model.profiles.first)
+        #expect(model.keys(of: work) == nil && !model.isWaitingForKeys(of: work))
+        model.askForKeys(of: work)
+        #expect(model.isWaitingForKeys(of: work) && model.headline == Headline(title: "Press the keys for Work.", detail: "With ⌘, ⌥ or ⌃ among them. Esc leaves it as it is."))
+        #expect(context.host.shortcuts.take(.controlOption(13, "W")) == nil && model.keys(of: work) == "⌃⌥W" && !model.isWaitingForKeys(of: work))
+        // A second press on the line gives up on it.
+        model.askForKeys(of: work)
+        model.askForKeys(of: work)
+        #expect(!model.isWaitingForKeys(of: work) && model.keys(of: work) == "⌃⌥W")
+    }
+
     @Test func aWindowGoesToAPlaceOnItsDisplay() async throws {
         let office = Office(), (model, _, said) = model(office)
         model.start()
         model.attention(true)
         await settle { model.windows.count == 4 }
-        model.scope = "arrange"
+        model.scope = "places"
         #expect(model.headline == Headline(title: "Safari is in front.", detail: "Release notes · Wide") && !model.isSearchable && model.actions.isEmpty)
         // Without a pick the window in front goes; the same place again leads on to two thirds.
-        model.send(.rightHalf)
+        model.send(to: .tile(.rightHalf))
         #expect(office.frame(1) == CGRect(x: 1720, y: 25, width: 1720, height: 1415) && model.windows[0].frame.minX == 1720)
-        model.send(.rightHalf)
+        model.send(to: .tile(.rightHalf))
         #expect(office.frame(1) == CGRect(x: 1147, y: 25, width: 2293, height: 1415))
         // A window picked on the map goes instead, on the display it is on.
         model.pick(3)
         #expect(model.headline == Headline(title: "Notes", detail: "Ideas · Lid") && model.target?.ticket == 3)
-        model.send(.topLeft)
+        model.send(to: .tile(.topLeft))
         #expect(office.frame(3) == CGRect(x: 3440, y: 496, width: 756, height: 472))
         // To the next display it takes the same share with it, and comes back the same way.
-        model.hop(1)
+        model.send(to: .display(1))
         #expect(office.frame(3) == CGRect(x: 0, y: 25, width: 1720, height: 708))
-        model.hop(1)
+        model.send(to: .display(1))
         #expect(office.frame(3) == CGRect(x: 3440, y: 496, width: 756, height: 472))
         model.pick(3)
         #expect(model.selected == nil)
@@ -653,16 +959,16 @@ struct WindowsModelTests {
 
         // A shortcut pressed anywhere moves the window the user is in, with nobody looking.
         model.attention(false)
-        model.tileFront(.maximize)
+        model.sendFront(to: .tile(.maximize))
         #expect(office.frame(1) == wide.visible)
-        model.hopFront(-1)
+        model.sendFront(to: .display(-1))
         #expect(office.frame(1) == lid.visible)
         // One key takes a window back to where it was before it was sent to places, however many in a row.
         let start = try #require(office.frame(2))
         office.hide(1)
-        model.tileFront(.leftHalf)
-        model.tileFront(.leftHalf)
-        model.tileFront(.topRight)
+        model.sendFront(to: .tile(.leftHalf))
+        model.sendFront(to: .tile(.leftHalf))
+        model.sendFront(to: .tile(.topRight))
         #expect(office.frame(2) == CGRect(x: 1720, y: 25, width: 1720, height: 708))
         model.takeBackFront()
         #expect(office.frame(2) == start)
@@ -671,22 +977,22 @@ struct WindowsModelTests {
         model.takeBackFront()
         #expect(office.events.isEmpty && said().last == Headline(title: "Terminal is where you put it.", detail: "There is no place to take it back from."))
         // A window moved by hand in between starts anew from where it is then.
-        model.tileFront(.leftHalf)
+        model.sendFront(to: .tile(.leftHalf))
         _ = office.move(2, to: CGRect(x: 300, y: 200, width: 900, height: 600))
         office.forget()
-        model.tileFront(.maximize)
+        model.sendFront(to: .tile(.maximize))
         model.takeBackFront()
         #expect(office.frame(2) == CGRect(x: 300, y: 200, width: 900, height: 600))
         office.bring(1)
 
         // A window that does not take the move: said, not passed over.
         office.fix(1)
-        model.tileFront(.leftHalf)
+        model.sendFront(to: .tile(.leftHalf))
         #expect(said().last == Headline(title: "Safari keeps its window where it is.", detail: "It did not take the move.", isAlert: true))
         // With a single display there is no next one, and nothing moves.
         office.unplug()
         office.forget()
-        model.hopFront(1)
+        model.sendFront(to: .display(1))
         #expect(office.events.isEmpty)
     }
 
@@ -706,7 +1012,7 @@ struct WindowsModelTests {
         await keep(model, as: "Other")
         #expect(model.arranging == nil && model.profiles.count == 1 && office.events.isEmpty && office.asked == 3)
         model.attention(false)
-        model.tileFront(.leftHalf)
+        model.sendFront(to: .tile(.leftHalf))
         #expect(office.events.isEmpty && said().last == Headline(title: "macOS keeps the windows to itself.", detail: "Allow Forcequitter under Privacy & Security › Accessibility.", isAlert: true))
     }
 
@@ -750,7 +1056,7 @@ struct WindowsModelTests {
         model.add(to: model.profiles[1])
         await settle { !model.isCapturing }
         #expect(model.picture(of: model.profiles[1]).placements.map(\.app) == ["safari", "terminal", "notes", "mail"])
-        #expect(model.headline == Headline(title: "Meeting holds this desktop too.", detail: "4 windows in 4 apps in all."))
+        #expect(model.headline == done("Meeting holds this desktop too.", "4 windows in 4 apps in all."))
 
         // Removed, with a way back for a moment.
         let meeting = model.profiles[1]

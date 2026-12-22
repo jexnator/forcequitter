@@ -42,11 +42,15 @@ public struct Profile: Codable, Identifiable, Equatable, Sendable {
         /// From the front to the back.
         public var placements: [Placement]
         public var savedAt: Date
+        /// It goes into place by itself whenever its displays are connected again. Optional in
+        /// the file, so that profiles from before it existed still load.
+        public var comesBack: Bool?
 
-        public init(setup: String, placements: [Placement], savedAt: Date) {
+        public init(setup: String, placements: [Placement], savedAt: Date, comesBack: Bool? = nil) {
             self.setup = setup
             self.placements = placements
             self.savedAt = savedAt
+            self.comesBack = comesBack
         }
     }
 
@@ -80,7 +84,7 @@ public enum Arranger {
 
     /// Whether a window is where it was sent. Apps round to their own grid, a terminal to whole
     /// characters, so a few points do not count.
-    static func isSame(_ lhs: CGRect, _ rhs: CGRect, within slack: CGFloat = 12) -> Bool {
+    public static func isSame(_ lhs: CGRect, _ rhs: CGRect, within slack: CGFloat = 12) -> Bool {
         abs(lhs.minX - rhs.minX) <= slack && abs(lhs.minY - rhs.minY) <= slack && abs(lhs.width - rhs.width) <= slack && abs(lhs.height - rhs.height) <= slack
     }
 
@@ -158,16 +162,29 @@ public enum Arranger {
     }
 
     /// Pairs the placements of one app with the windows that app has: first the ones whose
-    /// title is the same, then the ones whose title begins alike, then whatever is left, in
-    /// order. A window is used once.
+    /// title is the same, then the ones whose title begins alike, then whatever is left. Among
+    /// equals the shortest way wins: a window that is where it belongs stays there, whatever it
+    /// is called by now. A window is used once.
     /// - Returns: For each placement, the place in `windows` of its window, or nil if none is left.
-    public static func match(_ placements: [Placement], to windows: [OpenWindow]) -> [Int?] {
+    public static func match(_ placements: [Placement], to windows: [OpenWindow], in setup: Setup) -> [Int?] {
         var result = [Int?](repeating: nil, count: placements.count), free = Set(windows.indices)
+        let targets = placements.map { frame(for: $0, in: setup) }
+        func way(from window: OpenWindow, to index: Int) -> CGFloat {
+            guard let target = targets[index] else { return 0 }
+            let isElsewhere = placements[index].desktop.map { home in window.desktop.map { $0 != home } ?? false } ?? false
+            // Another desktop is farther away than any place on this one.
+            return hypot(window.frame.midX - target.midX, window.frame.midY - target.midY) + abs(window.frame.width - target.width)
+                + abs(window.frame.height - target.height) + (isElsewhere ? 1_000_000 : 0)
+        }
         func assign(where isMatch: (Placement, OpenWindow) -> Bool) {
-            for (index, placement) in placements.enumerated() where result[index] == nil {
-                guard let found = free.sorted().first(where: { isMatch(placement, windows[$0]) }) else { continue }
-                result[index] = found
-                free.remove(found)
+            var pairs: [(way: CGFloat, placement: Int, window: Int)] = []
+            for index in placements.indices where result[index] == nil {
+                for window in free where isMatch(placements[index], windows[window]) { pairs.append((way(from: windows[window], to: index), index, window)) }
+            }
+            for pair in pairs.sorted(by: { ($0.way, $0.placement, $0.window) < ($1.way, $1.placement, $1.window) })
+            where result[pair.placement] == nil && free.contains(pair.window) {
+                result[pair.placement] = pair.window
+                free.remove(pair.window)
             }
         }
         assign { !$0.title.isEmpty && $0.title == $1.title }
@@ -187,6 +204,29 @@ public enum Arranger {
     public static func apps(of placements: [Placement]) -> [(app: String, name: String)] {
         var seen = Set<String>()
         return placements.filter { seen.insert($0.app).inserted }.map { ($0.app, $0.appName) }
+    }
+
+    /// Where the icon of a window can be seen among others: as near to the middle of the window
+    /// as nothing in front covers it. Nil if there is no such place.
+    public static func spot(for side: CGFloat, in window: CGRect, behind front: [CGRect]) -> CGPoint? {
+        guard window.width >= side, window.height >= side else { return nil }
+        func isClear(_ spot: CGPoint) -> Bool {
+            let icon = CGRect(x: spot.x - side / 2, y: spot.y - side / 2, width: side, height: side)
+            return !front.contains { $0.intersects(icon) }
+        }
+        let middle = CGPoint(x: window.midX, y: window.midY), rows = Int((window.height - side) / (side / 2)), columns = Int((window.width - side) / (side / 2))
+        if isClear(middle) { return middle }
+        var best: (spot: CGPoint, way: CGFloat)?
+        for row in 0...rows {
+            for column in 0...columns {
+                // From edge to edge, so that a narrow strip that is left counts too.
+                let spot = CGPoint(x: window.minX + side / 2 + (window.width - side) * (columns > 0 ? CGFloat(column) / CGFloat(columns) : 0.5),
+                                   y: window.minY + side / 2 + (window.height - side) * (rows > 0 ? CGFloat(row) / CGFloat(rows) : 0.5))
+                let way = hypot(spot.x - middle.x, spot.y - middle.y)
+                if way < best?.way ?? .infinity, isClear(spot) { best = (spot, way) }
+            }
+        }
+        return best?.spot
     }
 
     /// The same share of another display: for a window that hops from one to the next.

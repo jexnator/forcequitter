@@ -14,8 +14,7 @@ public enum WindowsCheck {
             lines.append("  \(desk.name)\(desk.isMain ? " (main)" : ""): \(text(desk.frame)), for windows \(text(desk.visible))")
         }
         // Behind the lock screen macOS shields every window, from this app like from any other.
-        let isLocked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
-        if isLocked { lines.append("The screen is locked: macOS hands out no window until it is unlocked.") }
+        if !system.isAttended { lines.append("The displays are off or the screen is locked: macOS hands out no window until somebody is back.") }
         lines.append("What the apps answer:")
         lines += system.survey().map { "  " + $0 }
         let start = Date(), windows = system.windows(everywhere: true), took = Int(Date().timeIntervalSince(start) * 1000)

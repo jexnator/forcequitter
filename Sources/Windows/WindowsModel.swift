@@ -10,10 +10,10 @@ import WindowsCore
 @Observable
 public final class WindowsModel {
     enum Area: String, CaseIterable {
-        case profiles, arrange
+        case profiles, places
 
         var title: String {
-            self == .profiles ? "Profiles" : "Arrange"
+            self == .profiles ? "Profiles" : "Places"
         }
     }
 
@@ -34,39 +34,34 @@ public final class WindowsModel {
         /// How long a window gets to arrive on another desktop. It is there at once as a rule;
         /// one that was just coming up from the Dock finishes that first.
         var arrival: TimeInterval = 1.5
+        /// How long the displays have to keep still before a desk counts as there: they come up
+        /// one after the other, and macOS moves windows about meanwhile.
+        var settle: TimeInterval = 3
     }
 
-    /// A profile on its way into place.
-    private struct Run {
-        /// Tells this run from an earlier one of the same profile.
-        let id = UUID()
-        let profile: Profile.ID
+    /// Where a single window can be sent.
+    enum Place: Hashable {
+        case tile(Tile)
+        /// The same part of another display, so many further on.
+        case display(Int)
+    }
+
+    /// One desktop of a profile, as a picture shows it.
+    struct Sheet: Identifiable {
+        let id: Int
+        let desk: Desk
+        /// The name of the desktop. Nil where the profile does not know it.
+        let desktop: String?
+        /// Its windows from the front to the back, each with its place in the profile.
+        var windows: [(index: Int, placement: Placement, frame: CGRect)] = []
+    }
+
+    /// Where the windows were before a profile moved them.
+    private struct Former {
+        let profile: Profile.ID?
         let name: String
-        let total: Int
-        let isExact: Bool
-        /// What has no window yet, with its place in the order from front to back.
-        var left: [(order: Int, placement: Placement)]
-        /// Windows that have their place, by ticket.
-        var used: Set<Int> = []
-        /// The desktop each of them belongs on, as far as the profile knows it.
-        var homes: [Int: String] = [:]
-        /// Windows that were sent to their desktop, and where that is.
-        var sent: [Int: String] = [:]
-        var sentAt = Date.distantPast
-        /// Those that stay on another one.
-        var strays: Set<Int> = []
-        /// Those among the strays that stay only because their app has windows elsewhere.
-        var bound: Set<Int> = []
-        /// Minimized windows on a desktop out of sight, which are left down.
-        var asleep: Set<Int> = []
-        /// Apps that were started for it and may still be bringing up windows.
-        var opening: Set<String>
-        var deadline: Date
-        /// How many windows a started app had at the last look, and since when.
-        var seen: [String: (count: Int, since: Date)] = [:]
-        /// Apps of the profile that are not on this Mac, by name.
-        var missing: [String] = []
-        var isFollowing = false
+        let desk: String
+        let entries: [Arrangement.Entry]
     }
 
     /// The keys a place has until the user chooses others: ⌃⌥ with the arrows for the halves,
@@ -88,6 +83,8 @@ public final class WindowsModel {
     var area = Area.profiles
     /// The window picked on the map, by its ticket.
     private(set) var selected: Int?
+    /// The place the pointer is on. The map shows where it would lead.
+    var pointed: Place?
     /// The profile whose row is open.
     private(set) var picked: Profile.ID?
     private(set) var renaming: Profile.ID?
@@ -99,6 +96,10 @@ public final class WindowsModel {
     private(set) var arranging: Profile.ID?
     /// Its windows on other desktops are still waited for.
     private(set) var isFollowing = false
+    /// The way back from the last profile.
+    private var former: Former?
+    /// The desktops in the order one swipes through them, by name.
+    private var desktops: [String] = []
 
     @ObservationIgnored private let world: World
     @ObservationIgnored private let context: ModuleContext
@@ -110,11 +111,14 @@ public final class WindowsModel {
     @ObservationIgnored private var looks = 0
     /// Where a window was before it was sent to a place, and where it was sent last: the way back.
     @ObservationIgnored private var origins: [Int: (from: CGRect, to: CGRect)] = [:]
-    @ObservationIgnored private var run: Run?
-    @ObservationIgnored private var runHold: Hold?
-    @ObservationIgnored private var runStep: Hold?
-    @ObservationIgnored private var runEnd: Hold?
-    @ObservationIgnored private var runWatch: (@Sendable () -> Void)?
+    @ObservationIgnored private var arrangement: Arrangement?
+    /// Where apps are, for the icons in the pictures of profiles.
+    @ObservationIgnored private var paths: [String: String] = [:]
+    /// The desk the windows were last at rest on, while a profile waits for one to come back.
+    @ObservationIgnored private var desk = ""
+    @ObservationIgnored private var deskWatch: Hold?
+    @ObservationIgnored private var deskRest: Hold?
+    @ObservationIgnored private var arrivalWatch: Hold?
 
     public convenience init(context: ModuleContext) {
         self.init(context: context, world: World())
@@ -134,18 +138,19 @@ public final class WindowsModel {
     /// window in front and moves it.
     public func start() {
         for (tile, keys) in Self.keys {
-            context.shortcut("windows.\(tile.rawValue)", "Window: \(tile.title.lowercased())", icon: tile.icon, fallback: keys) { [weak self] in self?.tileFront(tile) }
+            context.shortcut("windows.\(tile.rawValue)", "Window: \(tile.title.lowercased())", icon: tile.icon, fallback: keys) { [weak self] in self?.sendFront(to: .tile(tile)) }
         }
         context.shortcut("windows.next", "Window: next display", icon: .symbol("arrow.right.to.line"), fallback: .controlOption(124, "→", command: true)) { [weak self] in
-            self?.hopFront(1)
+            self?.sendFront(to: .display(1))
         }
         context.shortcut("windows.previous", "Window: previous display", icon: .symbol("arrow.left.to.line"), fallback: .controlOption(123, "←", command: true)) { [weak self] in
-            self?.hopFront(-1)
+            self?.sendFront(to: .display(-1))
         }
         context.shortcut("windows.back", "Window: back where it was", icon: .symbol("arrow.uturn.backward"), fallback: .controlOption(51, "⌫")) { [weak self] in
             self?.takeBackFront()
         }
         offerProfiles()
+        followDesk()
     }
 
     /// Follows the windows only while they can be seen. macOS says when a desktop or an app
@@ -155,13 +160,14 @@ public final class WindowsModel {
         guard isOnScreen else {
             watching?.release()
             watching = nil
+            pointed = nil
             // A profile that is still on its way says how it went once it is there.
-            if run == nil { clearNotice() }
+            if arrangement == nil { clearNotice() }
             return
         }
         look()
         guard watching == nil else { return }
-        let stop = world.system.watch { [weak self] in
+        let stop = world.system.watch(.reach) { [weak self] in
             Task { @MainActor in self?.look() }
         }
         watching = context.hold("Follows which windows are within reach") { stop() }
@@ -177,8 +183,9 @@ public final class WindowsModel {
     ///   - work: Gets every window that was read.
     private func look(everywhere: Bool = false, then work: @escaping @MainActor ([OpenWindow]) -> Void = { _ in }) {
         isAllowed = world.system.isAllowed
-        let setup = world.system.setup()
+        let setup = world.system.setup(), desktops = world.system.desktops().map(\.name)
         if setup != self.setup { self.setup = setup }
+        if desktops != self.desktops { self.desktops = desktops }
         guard isAllowed else {
             if !windows.isEmpty { windows = [] }
             return work([])
@@ -215,6 +222,58 @@ public final class WindowsModel {
         profile.variant(for: setup).map { ($0.variant.placements, $0.isExact) } ?? ([], false)
     }
 
+    /// What a profile holds, desktop by desktop: those of the main display first, in the order
+    /// one swipes through them.
+    func sheets(of profile: Profile) -> [Sheet] {
+        let (placements, isExact) = picture(of: profile)
+        var sheets: [Sheet] = [], everywhere: [(desk: Desk, window: (Int, Placement, CGRect))] = []
+        for (index, placement) in placements.enumerated() {
+            guard let frame = Arranger.frame(for: placement, in: setup), let desk = setup.desk(for: frame) else { continue }
+            // On another desk the desktops belong to other displays.
+            guard isExact, let desktop = placement.desktop else {
+                everywhere.append((desk, (index, placement, frame)))
+                continue
+            }
+            let sheet = sheets.firstIndex { $0.desk == desk && $0.desktop == desktop } ?? sheets.endIndex
+            if sheet == sheets.endIndex { sheets.append(Sheet(id: sheet, desk: desk, desktop: desktop)) }
+            sheets[sheet].windows.append((index, placement, frame))
+        }
+        // A window without a desktop of its own shows on each one of its display.
+        for (desk, window) in everywhere {
+            if !sheets.contains(where: { $0.desk == desk }) { sheets.append(Sheet(id: sheets.endIndex, desk: desk, desktop: nil)) }
+            for sheet in sheets.indices where sheets[sheet].desk == desk { sheets[sheet].windows.append(window) }
+        }
+        func rank(_ sheet: Sheet) -> (Int, Int, Int) {
+            (setup.desks.firstIndex(of: sheet.desk) ?? 0, sheet.desktop.flatMap { desktops.firstIndex(of: $0) } ?? desktops.count, sheet.id)
+        }
+        return sheets.sorted { rank($0) < rank($1) }
+    }
+
+    /// Where an app is on this Mac, for its icon. Asked once.
+    func path(of app: String) -> String {
+        if let known = paths[app] { return known }
+        let path = world.system.path(of: app) ?? ""
+        paths[app] = path
+        return path
+    }
+
+    /// Where a place would take the window it is for.
+    func destination(of place: Place) -> CGRect? {
+        target.flatMap { destination(of: place, for: $0) }
+    }
+
+    /// The keys a place has right now, as they are written.
+    func keys(of place: Place) -> String? {
+        context.host.shortcuts.label(Self.shortcut(of: place))
+    }
+
+    private static func shortcut(of place: Place) -> String {
+        switch place {
+        case .tile(let tile): "windows.\(tile.rawValue)"
+        case .display(let step): step > 0 ? "windows.next" : "windows.previous"
+        }
+    }
+
     static func count(_ number: Int, _ noun: String) -> String {
         number == 1 ? "1 \(noun)" : "\(number) \(noun)s"
     }
@@ -225,38 +284,35 @@ public final class WindowsModel {
         selected = selected == ticket ? nil : ticket
     }
 
-    /// Sends the picked window, or else the one in front, to a place on its display.
-    func send(_ tile: Tile) {
-        guard let window = target else { return }
-        move(window) { tile.next(in: $0.visible, window: window.frame) }
-    }
-
-    /// Sends it to the same place on the next display.
-    func hop(_ step: Int) {
-        guard let window = target else { return }
-        move(window) { desk in self.setup.desk(after: desk, step: step).map { Arranger.hop(window.frame, from: desk, to: $0) } }
+    /// Sends the picked window, or else the one in front, to a place.
+    func send(to place: Place) {
+        if let window = target { move(window, to: place) }
     }
 
     /// The same for the window the user is working in, from a shortcut pressed anywhere.
-    func tileFront(_ tile: Tile) {
-        guard let window = front() else { return }
-        move(window) { tile.next(in: $0.visible, window: window.frame) }
+    func sendFront(to place: Place) {
+        if let window = front() { move(window, to: place) }
     }
 
-    func hopFront(_ step: Int) {
-        guard let window = front() else { return }
-        move(window) { desk in self.setup.desk(after: desk, step: step).map { Arranger.hop(window.frame, from: desk, to: $0) } }
+    private func destination(of place: Place, for window: OpenWindow) -> CGRect? {
+        guard let desk = setup.desk(for: window.frame) else { return nil }
+        switch place {
+        case .tile(let tile): return tile.next(in: desk.visible, window: window.frame)
+        case .display(let step): return setup.desk(after: desk, step: step).map { Arranger.hop(window.frame, from: desk, to: $0) }
+        }
     }
 
     /// Puts the window the user is working in back where it was before it was sent to a place.
     func takeBackFront() {
         guard let window = front() else { return }
-        guard let origin = origins[window.ticket] else {
+        // A profile may have been the last to move it.
+        let former = former?.entries.first { $0.ticket == window.ticket }.flatMap { Arranger.frame(for: $0.placement, in: setup) }
+        guard let origin = origins[window.ticket]?.from ?? former, !Arranger.isSame(origin, window.frame) else {
             return context.host.announce("\(window.appName) is where you put it.", detail: "There is no place to take it back from.")
         }
-        guard world.system.move(window.ticket, to: origin.from) else { return }
+        guard world.system.move(window.ticket, to: origin) else { return }
         origins[window.ticket] = nil
-        if let index = windows.firstIndex(where: { $0.ticket == window.ticket }) { windows[index].frame = origin.from }
+        if let index = windows.firstIndex(where: { $0.ticket == window.ticket }) { windows[index].frame = origin }
         if isOnScreen { look() }
     }
 
@@ -274,14 +330,14 @@ public final class WindowsModel {
         return window
     }
 
-    private func move(_ window: OpenWindow, to target: (Desk) -> CGRect?) {
-        guard let desk = setup.desk(for: window.frame), let frame = target(desk) else { return }
+    private func move(_ window: OpenWindow, to place: Place) {
+        guard let frame = destination(of: place, for: window) else { return }
         guard world.system.move(window.ticket, to: frame) else {
             return say(Headline(title: "\(window.appName) keeps its window where it is.", detail: "It did not take the move.", isAlert: true))
         }
         // The way back leads to where the window was before the first of several places in a
         // row. A window the user moved by hand since then starts anew from where it is now.
-        if let origin = origins[window.ticket], Self.isNear(origin.to, window.frame) {
+        if let origin = origins[window.ticket], Arranger.isSame(origin.to, window.frame) {
             origins[window.ticket] = (origin.from, frame)
         } else {
             origins[window.ticket] = (window.frame, frame)
@@ -289,11 +345,6 @@ public final class WindowsModel {
         // Shown at once where it was sent; the look right after says where it really came to rest.
         if let index = windows.firstIndex(where: { $0.ticket == window.ticket }) { windows[index].frame = frame }
         if isOnScreen { look() }
-    }
-
-    /// Whether a window still is where it was sent, give or take what apps round to.
-    private static func isNear(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
-        abs(lhs.minX - rhs.minX) <= 12 && abs(lhs.minY - rhs.minY) <= 12 && abs(lhs.width - rhs.width) <= 12 && abs(lhs.height - rhs.height) <= 12
     }
 
     // MARK: Profiles
@@ -315,15 +366,29 @@ public final class WindowsModel {
         guard !name.isEmpty else { return }
         capture { [weak self] variant, away in
             guard let self else { return }
-            if let index = profiles.firstIndex(where: { Self.isSame($0.name, name) }) {
-                profiles[index].variants[setup.key] = variant
-            } else {
-                profiles.append(Profile(name: name, variants: [setup.key: variant]))
-            }
-            persist()
+            let text = Self.contents(variant.placements) + (away > 0 && Self.desktops(of: variant.placements) < 2 ? " on every desktop, for this desk." : ", for this desk.")
             draft = ""
-            show(Headline(title: "\(profiles.first { Self.isSame($0.name, name) }?.name ?? name) is kept.",
-                          detail: Self.contents(variant.placements) + (away > 0 && Self.desktops(of: variant.placements) < 2 ? " on every desktop, for this desk." : ", for this desk.")))
+            guard let index = profiles.firstIndex(where: { Self.isSame($0.name, name) }) else {
+                profiles.append(Profile(name: name, variants: [setup.key: variant]))
+                persist()
+                show(Headline(title: "\(name) is kept.", detail: text))
+                return context.host.acknowledge()
+            }
+            replace(variant, in: profiles[index], "\(profiles[index].name) is kept.", text)
+        }
+    }
+
+    /// Keeps the windows at one press and asks what to call them afterwards.
+    func keepNow() {
+        let name = (1...).lazy.map { "Profile \($0)" }.first { name in !self.profiles.contains { Self.isSame($0.name, name) } } ?? ""
+        capture { [weak self] variant, _ in
+            guard let self else { return }
+            let profile = Profile(name: name, variants: [setup.key: variant])
+            profiles.append(profile)
+            persist()
+            clearNotice()
+            // The name it has is one nobody would choose: the field starts empty for a better one.
+            (picked, renaming, draft) = (profile.id, profile.id, "")
             context.host.acknowledge()
         }
     }
@@ -332,8 +397,8 @@ public final class WindowsModel {
     /// setup: the way to a profile that spans several desktops where macOS hands out one at a time.
     func add(to profile: Profile) {
         capture { [weak self] fresh, _ in
-            guard let self, let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
-            var variant = profiles[index].variants[setup.key] ?? Profile.Variant(setup: setup.title, placements: [], savedAt: world.now())
+            guard let self, let profile = profiles.first(where: { $0.id == profile.id }) else { return }
+            var variant = profile.variants[setup.key] ?? Profile.Variant(setup: setup.title, placements: [], savedAt: world.now())
             // A window that is in the picture already takes its new place; the others join at the back.
             for placement in fresh.placements {
                 if let old = variant.placements.firstIndex(where: { $0.app == placement.app && $0.title == placement.title }) {
@@ -343,11 +408,34 @@ public final class WindowsModel {
                 }
             }
             variant.savedAt = world.now()
-            profiles[index].variants[setup.key] = variant
-            persist()
-            show(Headline(title: "\(profile.name) holds this desktop too.", detail: Self.contents(variant.placements) + " in all."))
-            context.host.acknowledge()
+            replace(variant, in: profile, "\(profile.name) holds this desktop too.", Self.contents(variant.placements) + " in all.")
         }
+    }
+
+    /// Takes a window out of a profile. The window itself stays where it is.
+    func leaveOut(_ index: Int, of profile: Profile) {
+        guard var variant = profile.variants[setup.key], variant.placements.indices.contains(index) else { return }
+        let placement = variant.placements.remove(at: index)
+        // A profile without a window is none.
+        guard !variant.placements.isEmpty || profile.variants.count > 1 else { return remove(profile) }
+        replace(variant.placements.isEmpty ? nil : variant, in: profile, "\(placement.appName) is left out.", "\(profile.name) no longer moves that window.")
+    }
+
+    /// Gives a profile another picture for the desk at hand, and says so with the way back.
+    private func replace(_ variant: Profile.Variant?, in profile: Profile, _ title: String, _ detail: String) {
+        guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        let key = setup.key, old = profiles[index].variants[key]
+        var variant = variant
+        variant?.comesBack = old?.comesBack
+        profiles[index].variants[key] = variant
+        persist()
+        show(Headline(title: title, detail: detail, offer: .init("Undo") { [weak self] in
+            guard let self, let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+            profiles[index].variants[key] = old
+            persist()
+            clearNotice()
+        }))
+        context.host.acknowledge()
     }
 
     /// Takes down the windows within reach at the user's press and hands the picture over, with
@@ -393,7 +481,7 @@ public final class WindowsModel {
     /// Takes a profile off the list. The headline offers the way back.
     func remove(_ profile: Profile) {
         guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
-        if arranging == profile.id { endRun() }
+        if arranging == profile.id { stopArranging() }
         profiles.remove(at: index)
         if picked == profile.id { picked = nil }
         if renaming == profile.id { stopRenaming() }
@@ -413,17 +501,34 @@ public final class WindowsModel {
             show(Headline(title: "The profiles could not be written.", detail: error.localizedDescription, isAlert: true))
         }
         offerProfiles()
+        followDesk()
     }
 
     /// Every profile can have keys of its own; none has any until the user gives it some.
     private func offerProfiles() {
         offered.forEach { $0.release() }
         offered = profiles.map { profile in
-            context.shortcut("windows.profile.\(profile.id.uuidString)", "Arrange: \(profile.name)", icon: .symbol("rectangle.3.group")) { [weak self] in
+            context.shortcut(Self.shortcut(of: profile), "Arrange: \(profile.name)", icon: .symbol("rectangle.3.group")) { [weak self] in
                 guard let self, let profile = profiles.first(where: { $0.id == profile.id }) else { return }
                 arrange(profile)
             }
         }
+    }
+
+    private static func shortcut(of profile: Profile) -> String { "windows.profile.\(profile.id.uuidString)" }
+
+    /// The keys that put a profile in place, as they are written. Nil if it has none.
+    func keys(of profile: Profile) -> String? {
+        context.host.shortcuts.label(Self.shortcut(of: profile))
+    }
+
+    /// The next keys that are pressed become those of the profile.
+    func isWaitingForKeys(of profile: Profile) -> Bool {
+        context.host.shortcuts.recording == Self.shortcut(of: profile)
+    }
+
+    func askForKeys(of profile: Profile) {
+        context.host.shortcuts.record(isWaitingForKeys(of: profile) ? nil : Self.shortcut(of: profile))
     }
 
     static func isSame(_ lhs: String, _ rhs: String) -> Bool {
@@ -452,184 +557,171 @@ public final class WindowsModel {
     /// whatever desktop it is. Where macOS keeps other desktops out of reach, their windows
     /// follow when the user goes there.
     func arrange(_ profile: Profile) {
-        guard world.system.isAllowed else { return refuse() }
-        if run != nil { endRun() }
+        arrange(profile, .press)
+    }
+
+    private func arrange(_ profile: Profile, _ cause: Arrangement.Cause) {
+        guard world.system.isAllowed else {
+            if cause == .press { refuse() }
+            return
+        }
         setup = world.system.setup()
         guard let (variant, isExact) = profile.variant(for: setup), !variant.placements.isEmpty else { return }
-        let closed = Arranger.apps(of: variant.placements).filter { !world.system.isRunning($0.app) }
-        // Until every app is started the wait has a wide limit; from then on, the time a start takes.
-        let run = Run(profile: profile.id, name: profile.name, total: variant.placements.count, isExact: isExact,
-                      left: variant.placements.enumerated().map { ($0.offset, $0.element) }, opening: Set(closed.map(\.app)),
-                      deadline: world.now().addingTimeInterval(world.launch * 4))
-        self.run = run
-        arranging = profile.id
-        runHold = context.hold("Arranges the windows of \(profile.name)") { [weak self] in self?.dropRun() }
-        if !closed.isEmpty {
-            show(Headline(title: "Opening \(Self.list(closed.map(\.name))).", detail: "Their windows go to their places as they come up."), staying: true)
-            let system = world.system
-            Task { [weak self] in
-                for app in closed {
-                    let isThere = await system.open(app.app)
-                    guard let self, self.run?.id == run.id else { return }
-                    guard !isThere else { continue }
-                    self.run?.missing.append(app.name)
-                    self.run?.opening.remove(app.app)
-                    self.run?.left.removeAll { $0.placement.app == app.app }
-                }
-                guard let self, self.run?.id == run.id else { return }
-                self.run?.deadline = world.now().addingTimeInterval(world.launch)
-            }
-        }
-        // The windows of apps that are open go to their places at once.
-        step()
+        begin(Arrangement(cause, profile.name, variant.placements.map { .init(placement: $0) }, isExact: isExact, world: world, context: context,
+                          onNews: { [weak self] in self?.hear($0, of: profile.name) }, onEnd: { [weak self] in self?.end($0) }), of: profile.id)
+    }
+
+    /// Whether a profile was the last to move the windows: then its row leads back as well.
+    func canTakeBack(_ profile: Profile) -> Bool {
+        former?.profile == profile.id && arrangement == nil
+    }
+
+    /// Whether there is a way back at all.
+    var canTakeBack: Bool { former != nil && arrangement == nil }
+
+    /// Puts the windows back where they were before the last profile moved them.
+    func takeBack() {
+        guard let former else { return }
+        guard world.system.isAllowed else { return refuse() }
+        setup = world.system.setup()
+        begin(Arrangement(.undo, former.name, former.entries, isExact: setup.key == former.desk, world: world, context: context,
+                          onNews: { [weak self] in self?.hear($0, of: former.name) }, onEnd: { [weak self] in self?.end($0) }), of: nil)
+    }
+
+    private func begin(_ next: Arrangement, of profile: Profile.ID?) {
+        // One that is still on its way gives way without a word: the next one has the say.
+        let last = arrangement
+        arrangement = nil
+        last?.stop()
+        isFollowing = false
+        arrangement = next
+        arranging = profile
+        next.start()
     }
 
     /// Ends what is under way and says how far it got.
     func stopArranging() {
-        guard run != nil else { return }
-        finish()
+        arrangement?.stop()
     }
 
-    private func step() {
-        guard run != nil else { return }
-        look(everywhere: true) { [weak self] windows in self?.place(windows) }
+    private func hear(_ news: Arrangement.News, of name: String) {
+        switch news {
+        case .opening(let apps):
+            show(Headline(title: "Opening \(Self.list(apps)).", detail: "Their windows go to their places as they come up."), staying: true)
+        case .moved:
+            if isOnScreen { look() }
+        case .following(let placed):
+            isFollowing = true
+            show(Headline(title: "\(placed) of \(arrangement?.total ?? placed) windows of \(name) are in place.",
+                          detail: reachesEveryDesktop ? "The others are closed. They follow as they come up."
+                              : "The others are on another desktop, or closed. Go to their desktop and they follow."), staying: true)
+        }
     }
 
-    private func place(_ windows: [OpenWindow]) {
-        guard var run else { return }
-        let now = world.now(), desktops = world.system.desktops(), front = Set(desktops.filter(\.isInFront).map(\.name))
-        var isWaiting = false, placed: [(order: Int, window: OpenWindow, isMinimized: Bool)] = []
-        for app in Arranger.apps(of: run.left.map(\.placement)).map(\.app) {
-            let free = windows.filter { $0.app == app && !run.used.contains($0.ticket) }, wanted = run.left.filter { $0.placement.app == app }
-            if run.opening.contains(app), free.count < wanted.count, now < run.deadline {
-                // A started app brings up its windows one after the other. It is all there once
-                // their number has stayed the same for a moment.
-                if run.seen[app]?.count != free.count { run.seen[app] = (free.count, now) }
-                if free.isEmpty || now.timeIntervalSince(run.seen[app]?.since ?? now) < world.calm {
-                    isWaiting = true
-                    continue
-                }
-            }
-            run.opening.remove(app)
-            for (entry, match) in zip(wanted, Arranger.match(wanted.map(\.placement), to: free)) {
-                guard let match, let frame = Arranger.frame(for: entry.placement, in: setup) else { continue }
-                let window = free[match]
-                // On another desk the profile's desktops belong to other displays.
-                if run.isExact, let home = entry.placement.desktop { run.homes[window.ticket] = home }
-                if window.isMinimized, !entry.placement.isMinimized {
-                    // Coming up on a desktop out of sight, it would take the user there.
-                    if window.desktop.map(front.contains) ?? true { world.system.setMinimized(false, window.ticket) } else { run.asleep.insert(window.ticket) }
-                }
-                world.system.move(window.ticket, to: frame)
-                if !window.isMinimized, entry.placement.isMinimized { world.system.setMinimized(true, window.ticket) }
-                run.used.insert(window.ticket)
-                run.left.removeAll { $0.order == entry.order }
-                placed.append((entry.order, window, entry.placement.isMinimized))
+    private func end(_ outcome: Arrangement.Outcome?) {
+        // The way back leads to where the windows were before something moved. A profile that
+        // found everything in place already, pressed twice for instance, leaves it as it is.
+        if let outcome {
+            if outcome.cause == .undo { former = nil } else if outcome.hasMoved, !outcome.former.isEmpty {
+                former = Former(profile: arranging, name: outcome.name, desk: outcome.desk, entries: outcome.former)
             }
         }
-        if !placed.isEmpty, !run.homes.isEmpty, !desktops.isEmpty { bringHome(Set(placed.map(\.window.app)), windows, among: desktops, in: &run) }
-        // From the back to the front, so that what was in front is in front again. A window on
-        // another desktop is left where it lies there: raising it could bring its desktop along.
-        for entry in placed.sorted(by: { $0.order > $1.order }) where !entry.isMinimized {
-            let desktop = desktops.isEmpty ? nil : run.sent[entry.window.ticket] ?? world.system.desktop(of: entry.window.ticket)
-            if desktop.map(front.contains) ?? !entry.window.isAway { world.system.raise(entry.window.ticket) }
-        }
-        self.run = run
-        if !placed.isEmpty, isOnScreen { look() }
-        if run.left.isEmpty { return conclude() }
-        if isWaiting {
-            runStep?.release()
-            runStep = context.after(world.pace) { [weak self] in self?.step() }
-        } else {
-            follow()
-        }
-    }
-
-    /// Brings apps whose windows are on another desktop than the profile holds them on back
-    /// there. Their windows have their frames by now, which may have taken one to another
-    /// display and so to the desktop in front of it: where each is, is asked again.
-    private func bringHome(_ apps: Set<String>, _ windows: [OpenWindow], among desktops: [Desktop], in run: inout Run) {
-        let own = windows.filter { apps.contains($0.app) }.map { window in
-            var window = window
-            window.desktop = world.system.desktop(of: window.ticket)
-            return window
-        }
-        let (journeys, strays, bound) = Arranger.journeys(of: own, to: run.homes, among: desktops)
-        run.strays.formUnion(strays)
-        run.bound.formUnion(bound)
-        for journey in journeys {
-            guard let first = journey.tickets.first, world.system.bring(appOf: first, to: journey.desktop) else {
-                run.strays.formUnion(journey.tickets)
-                continue
-            }
-            for ticket in journey.tickets { run.sent[ticket] = journey.desktop }
-            run.sentAt = world.now()
-        }
-    }
-
-    /// Everything has its place. What is still on its way to another desktop is waited for, so
-    /// that the result says where windows are and not where they were sent.
-    private func conclude() {
-        guard let run else { return }
-        let isUnderWay = run.sent.contains { world.system.desktop(of: $0.key) != $0.value }
-        guard isUnderWay, world.now().timeIntervalSince(run.sentAt) < world.arrival else { return finish() }
-        runStep?.release()
-        runStep = context.after(world.pace) { [weak self] in self?.conclude() }
-    }
-
-    /// What is left has no window within reach: it is closed, or on a desktop macOS keeps out
-    /// of reach. It follows when it comes up, or when the user goes to where it is.
-    private func follow() {
-        guard let run, !run.isFollowing else { return }
-        self.run?.isFollowing = true
-        isFollowing = true
-        show(Headline(title: "\(run.used.count) of \(run.total) windows of \(run.name) are in place.",
-                      detail: reachesEveryDesktop ? "The others are closed. They follow as they come up."
-                          : "The others are on another desktop, or closed. Go to their desktop and they follow."), staying: true)
-        let stop = world.system.watch { [weak self] in
-            Task { @MainActor in self?.desktopChanged() }
-        }
-        runWatch = stop
-        runEnd = context.after(world.patience) { [weak self] in self?.finish() }
-    }
-
-    private func desktopChanged() {
-        guard run != nil else { return }
-        // The swipe is still moving: what is within reach is read once it has come to rest.
-        runStep?.release()
-        runStep = context.after(world.swipe) { [weak self] in self?.step() }
-    }
-
-    private func finish() {
-        guard let run else { return }
-        endRun()
-        let placed = run.used.count
-        var detail = placed == run.total ? Self.count(placed, "window") + "." : "\(placed) of \(Self.count(run.total, "window")). The others were not within reach."
-        if !run.missing.isEmpty { detail = "\(placed) of \(Self.count(run.total, "window")). \(Self.list(run.missing)) \(run.missing.count == 1 ? "is" : "are") not on this Mac." }
-        if !run.isExact { detail += " Placed by proportion: it was saved on another desk." }
-        let returned = run.sent.filter { world.system.desktop(of: $0.key) == $0.value }, strays = run.strays.union(run.sent.keys).subtracting(returned.keys)
-        if !returned.isEmpty { detail += returned.count == 1 ? " 1 went back to its desktop." : " \(returned.count) went back to their desktops." }
-        if !strays.isEmpty {
-            detail += " \(strays.count) \(strays.count == 1 ? "stays" : "stay") on another desktop" + (strays.isSubset(of: run.bound) ? ": macOS moves an app's windows only together." : ".")
-        }
-        if !run.asleep.isEmpty { detail += " \(run.asleep.count) \(run.asleep.count == 1 ? "stays" : "stay") minimized, on a desktop out of sight." }
-        let isWhole = placed == run.total && strays.isEmpty && run.asleep.isEmpty
-        say(Headline(title: isWhole ? "\(run.name) is in place." : "\(run.name) is in place as far as it goes.", detail: detail, isAlert: placed == 0))
-        if placed > 0 { context.host.acknowledge() }
-    }
-
-    private func endRun() {
-        runHold?.release()
-    }
-
-    /// Called when the hold of the run is released, by its end or by the module being switched off.
-    private func dropRun() {
-        runStep?.release()
-        runEnd?.release()
-        runWatch?()
-        (runHold, runStep, runEnd, runWatch, run) = (nil, nil, nil, nil, nil)
+        // One that gave way to the next leaves nothing but that.
+        guard arrangement != nil else { return }
+        arrangement = nil
         arranging = nil
         isFollowing = false
+        guard let outcome else { return }
+        // Nobody asked for one that came by itself: without a window to move there is nothing to say.
+        guard outcome.cause != .desk || outcome.placed > 0 else { return }
+        let title = switch (outcome.cause, outcome.isWhole) {
+        case (.undo, true): "Everything is back where it was."
+        case (.undo, false): "Back where it was, as far as it goes."
+        case (_, true): "\(outcome.name) is in place."
+        case (_, false): "\(outcome.name) is in place as far as it goes."
+        }
+        say(Headline(title: title, detail: Self.account(of: outcome), isAlert: outcome.placed == 0, offer: former == nil ? nil : .init("Undo") { [weak self] in self?.takeBack() }))
+        guard outcome.placed > 0 else { return }
+        if outcome.cause == .desk { context.host.flash() } else { context.host.acknowledge() }
+    }
+
+    /// How many windows went to their places, and the one thing about it that is most worth knowing.
+    static func account(of outcome: Arrangement.Outcome) -> String {
+        let count = (outcome.cause == .desk ? "This desk is back: " : "")
+            + (outcome.placed == outcome.total ? count(outcome.placed, "window") : "\(outcome.placed) of \(count(outcome.total, "window"))")
+        if !outcome.missing.isEmpty { return "\(count). \(list(outcome.missing)) \(outcome.missing.count == 1 ? "is" : "are") not on this Mac." }
+        if outcome.placed < outcome.total { return "\(count). The others were not within reach." }
+        if outcome.strays > 0 {
+            return "\(count). \(outcome.strays) \(outcome.strays == 1 ? "stays" : "stay") on another desktop" + (outcome.isBound ? ": macOS moves whole apps only." : ".")
+        }
+        if outcome.asleep > 0 { return "\(count). \(outcome.asleep) \(outcome.asleep == 1 ? "stays" : "stay") minimized, on a desktop out of sight." }
+        if !outcome.isExact { return "\(count), by proportion: saved on another desk." }
+        guard outcome.returned > 0 else { return "\(count)." }
+        return "\(count), \(outcome.returned) of them back on \(outcome.returned == 1 ? "its desktop" : "their desktops")."
+    }
+
+    // MARK: A desk that comes back
+
+    /// Whether a profile goes into place by itself whenever the desk at hand is back.
+    func comesBack(_ profile: Profile) -> Bool {
+        profile.variants[setup.key]?.comesBack == true
+    }
+
+    /// Only one profile per desk can: a second one would undo the first.
+    func setComesBack(_ isOn: Bool, _ profile: Profile) {
+        for index in profiles.indices {
+            let comesBack = isOn && profiles[index].id == profile.id ? true : nil
+            profiles[index].variants[setup.key]?.comesBack = comesBack
+        }
+        persist()
+    }
+
+    /// Listens for the displays only while a profile waits for its desk. macOS says when one
+    /// comes or goes; nothing is polled.
+    private func followDesk() {
+        let isWanted = profiles.contains { $0.variants.values.contains { $0.comesBack == true } }
+        guard isWanted != (deskWatch != nil) else { return }
+        for hold in [deskWatch, deskRest, arrivalWatch] { hold?.release() }
+        (deskWatch, deskRest, arrivalWatch) = (nil, nil, nil)
+        guard isWanted else { return }
+        desk = world.system.setup().key
+        let stop = world.system.watch(.displays) { [weak self] in
+            Task { @MainActor in self?.displaysMoved() }
+        }
+        deskWatch = context.hold("Waits for a desk to come back") { stop() }
+    }
+
+    private func displaysMoved() {
+        guard deskWatch != nil else { return }
+        deskRest?.release()
+        deskRest = context.after(world.settle) { [weak self] in self?.deskRests() }
+    }
+
+    /// The displays have kept still for a moment. Only a desk that was gone in between is back:
+    /// a display that blinks, or the Dock on another side, moves nobody's windows.
+    private func deskRests() {
+        guard world.system.isAttended else { return waitForSomebody() }
+        let setup = world.system.setup()
+        guard !setup.desks.isEmpty, setup.key != desk else { return }
+        desk = setup.key
+        // The user may have been faster, and put a profile in place by hand.
+        guard arrangement?.desk != setup.key, let profile = profiles.first(where: { $0.variants[setup.key]?.comesBack == true }) else { return }
+        arrange(profile, .desk)
+    }
+
+    /// Nobody is at the Mac: the displays are off or the screen is locked, and macOS hands out no
+    /// window. Whatever is connected then counts once somebody is back.
+    private func waitForSomebody() {
+        guard arrivalWatch == nil else { return }
+        let stop = world.system.watch(.arrival) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.arrivalWatch != nil, self.world.system.isAttended else { return }
+                self.arrivalWatch?.release()
+                self.arrivalWatch = nil
+                self.displaysMoved()
+            }
+        }
+        arrivalWatch = context.hold("Waits until the screen is unlocked") { stop() }
     }
 
     /// "Mail", "Mail and Notes", "Mail, Notes and Xcode".
@@ -657,7 +749,7 @@ public final class WindowsModel {
     /// In the panel while it is open, and as an announcement otherwise: a shortcut is pressed
     /// with the panel closed.
     private func say(_ headline: Headline) {
-        if isOnScreen { show(headline) } else { context.host.announce(headline.title, detail: headline.detail, isAlert: headline.isAlert) }
+        if isOnScreen { show(headline) } else { context.host.announce(headline) }
     }
 
     /// - Parameter staying: Says that something is still under way, and stays until that ends.

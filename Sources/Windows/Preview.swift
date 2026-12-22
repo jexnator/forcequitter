@@ -47,22 +47,25 @@ public enum WindowsPreview {
         func desktop(of ticket: Int) -> String? { Self.open.first { $0.ticket == ticket }?.desktop }
         func bring(appOf ticket: Int, to desktop: String) -> Bool { true }
         func isRunning(_ app: String) -> Bool { true }
+        func path(of app: String) -> String? { app == "paper.facetime" ? "/System/Applications/FaceTime.app" : Self.open.first { $0.app == app }?.appPath }
         func open(_ app: String) async -> Bool { true }
-        func watch(_ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void { {} }
+        var isAttended: Bool { true }
+        func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void { {} }
     }
 
     /// Three profiles: one made for this desk, one with two windows, one from another desk.
     static var profiles: [Profile] {
         let setup = Setup([Paper.wide, Paper.lid]), date = Date(timeIntervalSince1970: 1_800_000_000)
-        func variant(_ windows: [OpenWindow], on setup: Setup) -> [String: Profile.Variant] {
-            [setup.key: Profile.Variant(setup: setup.title, placements: Arranger.capture(windows, in: setup), savedAt: date)]
+        func variant(_ windows: [OpenWindow], on setup: Setup, comesBack: Bool? = nil) -> [String: Profile.Variant] {
+            [setup.key: Profile.Variant(setup: setup.title, placements: Arranger.capture(windows, in: setup), savedAt: date, comesBack: comesBack)]
         }
         let office = Setup([Desk(identity: DeskIdentity(vendor: 3, model: 27, serial: 1), name: "Office 27", frame: CGRect(x: 0, y: 0, width: 2560, height: 1440), isMain: true)])
         let call = [Paper.window(1, "FaceTime", "", "Call", CGRect(x: 0, y: 0, width: 1280, height: 1440)), Paper.window(2, "Notes", "", "Minutes", CGRect(x: 1280, y: 0, width: 1280, height: 1440))]
         return [
-            Profile(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID(), name: "Work", variants: variant(Array(Paper.open.prefix(5)), on: setup)),
+            Profile(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID(), name: "Work", variants: variant(Paper.open, on: setup, comesBack: true)),
             Profile(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID(), name: "Writing",
                     variants: variant([Paper.window(1, "Notes", "", "Draft", CGRect(x: 860, y: 25, width: 1720, height: 1415)),
+                                       Paper.window(3, "Mail", "", "Inbox", CGRect(x: 1400, y: 225, width: 1500, height: 1015)),
                                        Paper.window(2, "Safari", "", "Sources", CGRect(x: 3440, y: 496, width: 1512, height: 944))], on: setup)),
             Profile(id: UUID(uuidString: "00000000-0000-0000-0000-000000000003") ?? UUID(), name: "Call", variants: variant(call, on: office)),
         ]
@@ -81,7 +84,11 @@ public enum WindowsPreview {
 
     public static let scenes: [Scene] = [
         scene("windows", area: .profiles) { $0.pickProfile($0.profiles.first?.id) },
-        scene("windows-arrange", area: .arrange) { $0.pick(2) },
+        scene("windows-second", area: .profiles) { $0.pickProfile($0.profiles[1].id) },
+        scene("windows-other-desk", area: .profiles) { $0.pickProfile($0.profiles[2].id) },
+        scene("windows-name", area: .profiles) { $0.keepNow() },
+        scene("windows-places", area: .places) { $0.pick(2); $0.pointed = .tile(.leftHalf) },
+        scene("windows-places-rest", area: .places),
         scene("windows-empty", area: .profiles, profiles: []),
         scene("windows-shut", area: .profiles, isAllowed: false),
     ]

@@ -10,15 +10,18 @@ public struct Option: Identifiable {
     let help: String?
     /// It takes something away, which its symbol says in the accent.
     let isGrave: Bool
+    /// Something that is on or off, with a switch at the far end. Nil for one that is done once.
+    let isOn: Bool?
     let action: () -> Void
 
-    public init(_ title: String, symbol: String, note: String? = nil, help: String? = nil, isGrave: Bool = false, action: @escaping () -> Void) {
+    public init(_ title: String, symbol: String, note: String? = nil, help: String? = nil, isGrave: Bool = false, isOn: Bool? = nil, action: @escaping () -> Void) {
         id = title
         self.title = title
         self.symbol = symbol
         self.note = note
         self.help = help
         self.isGrave = isGrave
+        self.isOn = isOn
         self.action = action
     }
 }
@@ -66,6 +69,7 @@ public struct OptionMenu: View {
                     if let note = choice.note, !isNarrow {
                         Text(note).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.tertiary).lineLimit(1).truncationMode(.middle)
                     }
+                    if let isOn = choice.isOn { SwitchGlyph(isOn: isOn) }
                 }
                 .padding(.horizontal, 9)
                 // Side by side the lines stand where room is short: a little closer together.
@@ -78,6 +82,8 @@ public struct OptionMenu: View {
             .onHover { isHovered = $0 }
             .keyTarget(.rounded(8), activate: choice.action)
             .help(choice.help ?? (isNarrow ? choice.note ?? "" : ""))
+            .accessibilityAddTraits(choice.isOn == nil ? [] : .isToggle)
+            .accessibilityValue(choice.isOn.map { $0 ? "on" : "off" } ?? choice.note ?? "")
         }
     }
 }

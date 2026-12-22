@@ -56,7 +56,7 @@ public enum Tile: String, CaseIterable, Codable, Sendable {
 
     /// What pressing the same key again leads to: a half becomes two thirds, then one third,
     /// then a half again. Only the two halves side by side have such a round.
-    var round: [Tile] {
+    public var round: [Tile] {
         switch self {
         case .leftHalf: [.leftHalf, .firstTwoThirds, .firstThird]
         case .rightHalf: [.rightHalf, .lastTwoThirds, .lastThird]

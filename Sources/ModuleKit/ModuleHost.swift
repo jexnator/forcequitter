@@ -100,7 +100,11 @@ public final class ModuleHost {
     /// Says something in the header for a moment, whatever module is on screen. For results of
     /// commands that have no screen of their own to report on.
     public func announce(_ title: String, detail: String? = nil, isAlert: Bool = false) {
-        onAnnounce(Headline(title: title, detail: detail, isAlert: isAlert))
+        announce(Headline(title: title, detail: detail, isAlert: isAlert))
+    }
+
+    public func announce(_ headline: Headline) {
+        onAnnounce(headline)
     }
 
     /// Shows the list of all shortcuts, where each one can be given other keys.

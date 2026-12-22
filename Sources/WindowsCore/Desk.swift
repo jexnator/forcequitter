@@ -130,6 +130,17 @@ public struct OpenWindow: Equatable, Identifiable, Sendable {
     }
 }
 
+/// What somebody wants to hear about.
+public enum Attention: Sendable {
+    /// Another desktop comes to the front, an app starts or ends, a display comes or goes: what
+    /// can be reached has changed then.
+    case reach
+    /// A display comes or goes.
+    case displays
+    /// Somebody is back at the Mac: the displays wake up, or the screen is unlocked.
+    case arrival
+}
+
 /// The windows and displays of this Mac. A seam, so that everything above it can be tested
 /// without moving a real window.
 public protocol WindowSystem: Sendable {
@@ -163,9 +174,13 @@ public protocol WindowSystem: Sendable {
     /// in the Dock, or one of its windows is full screen.
     @discardableResult func bring(appOf ticket: Int, to desktop: String) -> Bool
     func isRunning(_ app: String) -> Bool
+    /// Where an app is on this Mac, for its icon. Nil if it is not.
+    func path(of app: String) -> String?
     /// Starts an app without bringing it to the front. False if there is no such app on this Mac.
     func open(_ app: String) async -> Bool
-    /// Says when another desktop comes to the front, or an app starts or ends: what can be
-    /// reached has changed then. Returns what ends it.
-    func watch(_ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void
+    /// Whether somebody can be at the Mac: the displays are on, and the screen is not locked.
+    /// Behind the lock screen macOS hands out no window.
+    var isAttended: Bool { get }
+    /// Says when something happens. macOS reports it; nothing is polled. Returns what ends it.
+    func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void
 }

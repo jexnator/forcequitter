@@ -3,9 +3,13 @@ import SwiftUI
 /// Lays views out in a row and starts a new row where the width ends, like words in a line.
 public struct Flow: Layout {
     private let spacing: CGFloat
+    private let isTopAligned: Bool
 
-    public init(spacing: CGFloat = 6) {
+    /// - Parameter isTopAligned: Views of one row that differ in height share their upper edge,
+    ///   and not their middle.
+    public init(spacing: CGFloat = 6, isTopAligned: Bool = false) {
         self.spacing = spacing
+        self.isTopAligned = isTopAligned
     }
 
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -19,7 +23,7 @@ public struct Flow: Layout {
             var x = bounds.minX
             for index in row.indices {
                 let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                subviews[index].place(at: CGPoint(x: x, y: isTopAligned ? y : y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
             y += row.height + spacing

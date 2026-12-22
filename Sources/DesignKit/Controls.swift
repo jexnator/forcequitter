@@ -204,21 +204,27 @@ public struct SwitchStyle: ToggleStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        Button { configuration.isOn.toggle() } label: {
-            Capsule(style: .circular)
-                .fill(configuration.isOn ? Theme.signal : Theme.control)
-                .frame(width: 34, height: 20)
-                .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
-                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                    Circle().fill(.white).frame(width: 16, height: 16).padding(2).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
-                }
-                .animation(.easeOut(duration: 0.14), value: configuration.isOn)
-                .contentShape(Capsule(style: .circular))
-        }
+        Button { configuration.isOn.toggle() } label: { SwitchGlyph(isOn: configuration.isOn).contentShape(Capsule(style: .circular)) }
         .buttonStyle(.plain)
         .keyTarget(activate: { configuration.isOn.toggle() })
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(configuration.isOn ? "on" : "off")
+    }
+}
+
+/// The look of a switch, for a control that is larger than the switch alone.
+struct SwitchGlyph: View {
+    let isOn: Bool
+
+    var body: some View {
+        Capsule(style: .circular)
+            .fill(isOn ? Theme.signal : Theme.control)
+            .frame(width: 34, height: 20)
+            .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
+            .overlay(alignment: isOn ? .trailing : .leading) {
+                Circle().fill(.white).frame(width: 16, height: 16).padding(2).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+            }
+            .animation(.easeOut(duration: 0.14), value: isOn)
     }
 }
 

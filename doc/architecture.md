@@ -44,7 +44,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | Processes | sysctl, libproc, kqueue | Terminate, restore and load launchd jobs, read usage | The block list watch, set off by process events    |
 | Telemetry | `Hardware`, `ProcessesCore`, `nettop` | Read usage                    | A look every 4 s, only for readings in the menu bar |
 | Displays  | `Hardware`              | None                                        | The key routing, set off by key presses; the other displays going along, set off by the built-in one |
-| Windows   | Accessibility, `Hardware` | None                                        | Nothing; a profile waits three minutes for windows to come       |
+| Windows   | Accessibility, `Hardware` | None                                        | A profile on its way, for three minutes at most; one that comes back with its desk, set off by displays |
 | Sound     | Core Audio, Core Media I/O, `DisplaysCore` | None                     | The microphones kept muted, set off by whatever unmutes one |
 | Battery   | `Hardware`              | Discharge to a level, stop, report          | A discharge, held by the helper                    |
 | Fans      | `Hardware`              | Hold a plan, release, report                | A fan plan, held by the helper                     |
@@ -127,7 +127,7 @@ Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `
 | `sound.json`                                                             | Whether the microphones are kept muted, and how loud each was before                                          |
 | `shortcuts.json`                                                         | Keys the user gave a shortcut, or took from it                                                                |
 | `telemetry.json`                                                         | The readings shown in the menu bar                                                                            |
-| `windows.json`                                                           | Window profiles, one picture per desk setup                                                                   |
+| `windows.json`                                                           | Window profiles, one picture per desk setup, and which one goes into place by itself                          |
 | `radar.json`, `radar-view.json`, `speed.json`                            | Names given to devices, which are shut out, what each was last known as, when and on which network, the view, past speed measurements |
 | `capture.json`, `storage.json`                                           | Recording sound, the folder last saved to; skipping the Trash, counting cloud folders                         |
 | `boost.json`, `fans.json`, `battery.json`, `lockdown.json`, `tools.json` | What each of these modules was asked to do                                                                    |

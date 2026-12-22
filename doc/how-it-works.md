@@ -175,6 +175,19 @@ No documented interface knows the desktops one swipes between. The window server
 
 `--check-windows-desktops` shows whether an app still follows, with a small window of its own.
 
+A window is found again by its title, then by how the title begins, then by the shortest way to a place that is left. One that is where it belongs stays there, even if a browser shows another page by now.
+
+## A Desk That Comes Back
+
+A profile can go into place by itself whenever its displays are connected again. macOS says when a display comes or goes: nothing is polled, and nothing listens unless a profile has this switched on.
+
+| **Case**                                                         | **What happens**                                                                              |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| The displays are back, in the size and place they were saved in  | Three seconds after the last change every open window goes to its place; closed apps stay closed |
+| A display blinks or wakes up, or the Dock moves                  | Nothing, the desk was never gone                                                              |
+| The screen is locked, or the displays are off                    | It waits until somebody is back; macOS hands out no window before that                        |
+| You were faster and arranged by hand                             | Nothing                                                                                       |
+
 ## Who Is on the Network
 
 No single source knows every device. Radar asks all of them at once and puts together what they say:

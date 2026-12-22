@@ -202,15 +202,31 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
         }
     }
 
-    func watch(_ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
+    func path(of app: String) -> String? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: app)?.path
+    }
+
+    var isAttended: Bool {
+        CGDisplayIsAsleep(CGMainDisplayID()) == 0 && (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool != true
+    }
+
+    func watch(_ what: Attention, _ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
         final class Tokens: @unchecked Sendable {
             var all: [(NotificationCenter, NSObjectProtocol)] = []
         }
         let tokens = Tokens(), workspace = NSWorkspace.shared.notificationCenter
-        let names: [(NotificationCenter, Notification.Name)] = [
-            (workspace, NSWorkspace.activeSpaceDidChangeNotification), (workspace, NSWorkspace.didLaunchApplicationNotification),
-            (workspace, NSWorkspace.didTerminateApplicationNotification), (.default, NSApplication.didChangeScreenParametersNotification),
-        ]
+        let names: [(NotificationCenter, Notification.Name)] = switch what {
+        case .reach:
+            [(workspace, NSWorkspace.activeSpaceDidChangeNotification), (workspace, NSWorkspace.didLaunchApplicationNotification),
+             (workspace, NSWorkspace.didTerminateApplicationNotification), (.default, NSApplication.didChangeScreenParametersNotification)]
+        case .displays:
+            [(.default, NSApplication.didChangeScreenParametersNotification)]
+        case .arrival:
+            // No document names a word for the unlocked screen. Without it the app that comes to
+            // the front after the lock screen says as much.
+            [(workspace, NSWorkspace.screensDidWakeNotification), (workspace, NSWorkspace.didActivateApplicationNotification),
+             (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked"))]
+        }
         tokens.all = names.map { center, name in (center, center.addObserver(forName: name, object: nil, queue: .main) { _ in onChange() }) }
         return {
             for (center, token) in tokens.all { center.removeObserver(token) }

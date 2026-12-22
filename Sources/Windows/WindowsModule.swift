@@ -17,6 +17,9 @@ extension WindowsModel: ForcequitterModule {
             return Headline(title: "macOS keeps the windows to itself.", detail: "Moving them needs the Accessibility permission.", isAlert: true,
                             offer: .init("Allow") { [weak self] in self?.askForAccess() })
         }
+        if let profile = profiles.first(where: isWaitingForKeys) {
+            return Headline(title: "Press the keys for \(profile.name).", detail: "With ⌘, ⌥ or ⌃ among them. Esc leaves it as it is.")
+        }
         if let notice { return notice }
         switch area {
         case .profiles:
@@ -29,7 +32,7 @@ extension WindowsModel: ForcequitterModule {
                 return Headline(title: profile.name, detail: Self.contents(variant.placements) + (isExact ? ", saved for this desk." : ", by proportion: saved on \(variant.setup)."))
             }
             return Headline(title: profiles.count == 1 ? "1 profile for your windows." : "\(profiles.count) profiles for your windows.", detail: "This desk: \(setup.title).")
-        case .arrange:
+        case .places:
             guard let window = target else {
                 return Headline(title: "No window in front.", detail: "A place is for the window you look at. Profiles hold the windows of every desktop.")
             }
@@ -78,7 +81,9 @@ extension WindowsModel: ForcequitterModule {
                 ? Action(id: "windows.stop", symbol: "stop.fill", label: "Stop waiting for the windows of \(profile.name)", role: .primary) { [weak self] in self?.stopArranging() }
                 : Action(id: "windows.arrange", symbol: "play.fill", label: "Put \(profile.name) in place", role: .primary) { [weak self] in self?.arrange(profile) }]
         }
-        return [Action(id: "windows.keep", symbol: "plus", label: "Type a name to keep the windows as they are", role: .primary, isEnabled: false) {}]
+        return [Action(id: "windows.keep", symbol: "plus", label: "Keep the windows as they are", role: .primary, isEnabled: isAllowed && !isCapturing) { [weak self] in
+            self?.keepNow()
+        }]
     }
 
     public var states: [ActiveState] {
@@ -92,13 +97,13 @@ extension WindowsModel: ForcequitterModule {
         case (.profiles, .escape):
             // One layer at a time: the name that is being typed, then the row that is open.
             if renaming != nil { stopRenaming() } else if picked != nil { pickProfile(picked) } else { return false }
-        case (.arrange, .escape):
+        case (.places, .escape):
             guard selected != nil else { return false }
             pick(selected)
         case (.profiles, .down), (.profiles, .up):
             guard renaming == nil, let next = Self.step(key, from: profiles.firstIndex { $0.id == picked }, count: profiles.count) else { return false }
             if profiles[next].id != picked { pickProfile(profiles[next].id) }
-        case (.arrange, .down), (.arrange, .up):
+        case (.places, .down), (.places, .up):
             guard let next = Self.step(key, from: windows.firstIndex { $0.ticket == selected }, count: windows.count) else { return false }
             if windows[next].ticket != selected { pick(windows[next].ticket) }
         case (_, .selectAll):
@@ -127,12 +132,17 @@ extension WindowsModel: ForcequitterModule {
             Command(id: "windows.profile.\(profile.id.uuidString)", title: "Arrange: \(profile.name)", detail: Self.contents(picture(of: profile).placements),
                     icon: .symbol("rectangle.3.group")) { [weak self] in self?.arrange(profile) }
         }
+        if canTakeBack {
+            commands.append(Command(id: "windows.undo", title: "Put the windows back", detail: "As they were before the last profile", icon: .symbol("arrow.uturn.backward")) { [weak self] in
+                self?.takeBack()
+            })
+        }
         // Only worth offering while somebody types: fifteen places would bury the rest.
         guard !query.isEmpty else { return commands }
         commands += Tile.allCases.map { tile in
-            Command(id: "windows.\(tile.rawValue)", title: "Window: \(tile.title.lowercased())", icon: tile.icon) { [weak self] in self?.tileFront(tile) }
+            Command(id: "windows.\(tile.rawValue)", title: "Window: \(tile.title.lowercased())", icon: tile.icon) { [weak self] in self?.sendFront(to: .tile(tile)) }
         }
-        commands.append(Command(id: "windows.next", title: "Window: to the next display", icon: .symbol("arrow.right.to.line")) { [weak self] in self?.hopFront(1) })
+        commands.append(Command(id: "windows.next", title: "Window: to the next display", icon: .symbol("arrow.right.to.line")) { [weak self] in self?.sendFront(to: .display(1)) })
         commands.append(Command(id: "windows.back", title: "Window: back where it was", icon: .symbol("arrow.uturn.backward")) { [weak self] in self?.takeBackFront() })
         return commands
     }

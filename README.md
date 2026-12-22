@@ -107,7 +107,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Processes** | Who hangs or keeps the Mac busy; force quit, stop the restart, start again with its services, block for good               | Root access for daemons (optional)            |
 | **Telemetry** | How the Mac is doing and which program is behind it; every open port, who holds it and how to free it; readings for the menu bar | Nothing                                |
 | **Displays**  | Brightness, contrast and volume, one display at a time or all together, also with the light in the room; a dimmer for those without a channel; the Mac's keys for every display | Accessibility, for the keys |
-| **Windows**   | Profiles that open your apps and put the windows of every desktop back, per desk setup; halves and thirds by key or click   | Accessibility                                 |
+| **Windows**   | Profiles that open your apps and put the windows of every desktop back, at a press or when the desk is connected again; halves and thirds by key or click | Accessibility |
 | **Sound**     | Where sound goes and how loud, also on a display; who plays, who listens and through what; one mute for every microphone, for good if you like; whether a camera is on | Nothing |
 | **Battery**   | Charge, health, heat and power; uses the battery down to a level although plugged in                                      | Root access, for the discharge                |
 | **Fans**      | Cool, full or a speed of your own, with the heat as guard                                                                 | Root access                                   |
@@ -122,7 +122,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 <div align="center">
   <img src="doc/img/telemetry-dark.png" alt="Readings of the machine" width="285">
   <img src="doc/img/displays-mixed-dark.png" alt="Three displays, each reached its own way" width="285">
-  <img src="doc/img/windows-arrange-dark.png" alt="A map of the displays with every window, and the places a window can go" width="285">
+  <img src="doc/img/windows-places-dark.png" alt="A map of the displays with every window, and where the one in front would go" width="285">
 </div>
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -309,10 +309,10 @@ Load per core, memory and its pressure, graphics, the hottest core, fans and net
 
 ### Windows Back in Place
 
-A profile keeps which apps are open, where every window is, to the point, and on which desktop, once per desk setup: the same _Work_ looks different on the wide display at home and on the two in the office. Arranging opens what is closed, sends every window to its place and brings apps back to their desktop, without a swipe. A single window goes to a half, a quarter or a third by key, or by a click on the map of the displays.
+A profile keeps which apps are open, where every window is, to the point, and on which desktop, once per desk setup: the same _Work_ looks different on the wide display at home and on the two in the office. Arranging opens what is closed, sends every window to its place and brings apps back to their desktop, without a swipe. _Undo_ puts everything back where it was before. A profile can also go into place by itself whenever its desk is connected again; it then moves only what is open. A single window goes to a half, a quarter or a third by key or click, and the map shows where before it moves.
 
 <div align="center">
-  <img src="doc/img/windows-dark.png" alt="Window profiles, each with a small picture of its arrangement" width="285">
+  <img src="doc/img/windows-dark.png" alt="A window profile with a picture of every desktop, and what can be done with it" width="285">
   <img src="doc/img/sound-light.png" alt="Sound: where it goes, who plays, and the other devices" width="285">
   <img src="doc/img/tools-active-dark.png" alt="Tools with keep awake on" width="285">
 </div>
