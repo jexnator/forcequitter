@@ -57,6 +57,8 @@ public enum ProcessesPreview {
                                                                    detail: "Meridian Systems GmbH vetoes the kill. Only its own uninstaller can stop it.", isWarning: true))),
             Scene("blocked", root: .on, .init(programs: running.filter { $0.name != "huddle-updater" }, rules: rules, diagnoses: [vpn.id: guarded], tab: .blocked)),
             Scene("blocked-empty", .init(programs: running, tab: .blocked)),
+            Scene("stays-out", root: .on, .init(programs: running.filter { $0.id != huddle.id },
+                                                notice: .init(title: "Huddle stays out.", detail: "It gets stopped whenever it tries to start.", offer: .uninstall(huddle.id)))),
             Scene("ended", root: .on, .init(programs: running.filter { $0.id != huddle.id && $0.id != vpn.id }, ended: [gone(vpn, services: 3), gone(huddle)], tab: .ended)),
             Scene("ended-empty", .init(programs: running, tab: .ended)),
         ]

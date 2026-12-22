@@ -63,8 +63,6 @@ public enum TelemetryPreview {
         let real = TelemetryModule.manifest
         return Scene(name: name, manifest: ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary) { context in
             let ports = ports
-            // In a picture every other module is there to lead to.
-            context.host.onWay = { _, _ in {} }
             let model = TelemetryModel(context: context, world: .init(snapshot: { _ in look }, takers: { _ in takers }, ports: { ports }, end: { _ in true }), isLive: false,
                                        userName: "jexnator", shown: shown)
             // A history, as if the panel had been open for a while.

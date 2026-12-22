@@ -39,6 +39,8 @@ public final class ProcessesModel {
             /// Puts the highlight on a program.
             case show(Program.ID)
             case launchAtLogin
+            /// Leads to where an app goes together with all it left on the Mac.
+            case uninstall(Program.ID)
             /// Opens System Settings, where root access waits for its approval.
             case approve
         }
@@ -387,9 +389,21 @@ public final class ProcessesModel {
             let retry = retry
             return host.unlock { retry?() }
         case .launchAtLogin?: return Headline.Offer("Launch at login") { [host] in try? host.setLaunchesAtLogin(true) }
+        case .uninstall(let id)?: return wayOut(id).map { Headline.Offer("Uninstall…", run: $0) }
         case .approve?: return Headline.Offer("Open System Settings") { RootAccess.openSettings() }
         case nil: return nil
         }
+    }
+
+    /// The way to uninstall a program, for an app somebody installed that is still there. Storage
+    /// shows what would go with it before anything does. What protects itself takes its own uninstaller.
+    func wayOut(_ id: Program.ID) -> (@MainActor () -> Void)? {
+        guard Location.isInstalledApp(id), diagnoses[id] == nil, !isLive || FileManager.default.fileExists(atPath: id) else { return nil }
+        return host.way(to: "storage", "apps" + id)
+    }
+
+    func reveal(_ id: Program.ID) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: id)])
     }
 
     func isRunning(_ rule: BlockRule) -> Bool {
@@ -850,7 +864,7 @@ public final class ProcessesModel {
                 return Notice(title: "\(results.count) programs \(verdict == .block ? "stay out" : "are gone").")
             }
             if verdict == .block {
-                return Notice(title: "\(program.name) stays out.", detail: "It gets stopped whenever it tries to start.")
+                return Notice(title: "\(program.name) stays out.", detail: "It gets stopped whenever it tries to start.", offer: .uninstall(program.id))
             }
             if program.isSystem {
                 return Notice(title: "\(program.name) was force quit.", detail: "macOS restarts it if it is needed.")

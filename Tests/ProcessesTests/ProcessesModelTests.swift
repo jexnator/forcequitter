@@ -253,6 +253,24 @@ struct ProcessesModelTests {
         #expect(partial.detail == "2 processes remain in the background. They run as root." && partial.offer == .unlock)
     }
 
+    @Test func anAppThatIsKeptOutCanBeUninstalledFromThere() throws {
+        let huddle = program("Huddle", "/Applications/Huddle.app/Contents/MacOS/Huddle", .app), agent = program("Agent", "/Library/Agent/Agent.app/Contents/MacOS/Agent", .agent)
+        let notice = ProcessesModel.notice(for: [.init(program: huddle, outcome: Outcome())], .block, root: .on)
+        #expect(notice.title == "Huddle stays out." && notice.offer == .uninstall(huddle.id))
+        var ways: [String] = []
+        let context = context()
+        context.host.onWay = { module, place in { ways.append("\(module.rawValue)/\(place)") } }
+        let listed = ProcessesModel(context: context, fixture: .init(programs: [huddle, agent], notice: notice)), offer = try #require(listed.headline.offer)
+        offer.run()
+        #expect(offer.title == "Uninstall…" && ways == ["storage/apps/Applications/Huddle.app"])
+        // Only an app somebody installed, only while it is there, and only with Storage switched on.
+        #expect(listed.wayOut(agent.id) == nil && liveModel(context).wayOut("/Applications/Surely Not There.app") == nil)
+        #expect(model(.init(programs: [huddle], notice: notice)).headline.offer == nil)
+        // What protects itself is removed by its own uninstaller.
+        let shield = ProcessesModel.Diagnosis(obstacle: .shielded, guardian: "Shield Corp")
+        #expect(ProcessesModel(context: context, fixture: .init(programs: [huddle], diagnoses: [huddle.id: shield])).wayOut(huddle.id) == nil)
+    }
+
     @Test func aShieldedProgramIsMarkedInBothLists() {
         let agent = program("Shield Agent", "/Library/Shield/Shield Agent.app/Contents/MacOS/Shield Agent", .agent)
         let extensionProcess = program("com.shield.filter", "/Library/SystemExtensions/0B3F/com.shield.filter.systemextension/Contents/MacOS/com.shield.filter", .process)

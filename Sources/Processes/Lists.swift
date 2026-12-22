@@ -26,6 +26,7 @@ struct ProgramList: View {
                                            diagnosis: model.diagnoses[program.id], isTicked: model.selection.contains(program.id), isCursor: model.cursor == program.id) {
                                     model.toggle(program, extending: NSEvent.modifierFlags.contains(.shift))
                                 }
+                                    .modifier(Ways(model: model, id: program.id, name: program.name))
                                     .id(program.id)
                             }
                         }
@@ -57,7 +58,8 @@ struct BlockedList: View {
                 LazyVStack(spacing: 2) {
                     ForEach(rules) { rule in
                         BlockedRow(rule: rule, isRunning: model.isRunning(rule), diagnosis: model.diagnoses[rule.id],
-                                   hasRoot: model.hasRoot) { model.unblock(rule) }
+                                   hasRoot: model.hasRoot, uninstall: model.wayOut(rule.id)) { model.unblock(rule) }
+                            .modifier(Ways(model: model, id: rule.id, name: rule.name))
                     }
                 }
                 .padding(.horizontal, 8)
@@ -80,11 +82,26 @@ struct EndedList: View {
                 LazyVStack(spacing: 2) {
                     ForEach(entries) { entry in
                         EndedRow(entry: entry, refused: model.failures[entry.id] ?? [], isBusy: model.isBusy) { model.startAgain([entry]) }
+                            .modifier(Ways(model: model, id: entry.id, name: entry.name))
                     }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 10)
             }
+        }
+    }
+}
+
+/// Where else a program can be looked at, with a right click on its row.
+private struct Ways: ViewModifier {
+    let model: ProcessesModel
+    let id: Program.ID
+    let name: String
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button("Show in Finder") { model.reveal(id) }
+            if let uninstall = model.wayOut(id) { Button("Uninstall \(name)…", action: uninstall) }
         }
     }
 }
@@ -176,12 +193,15 @@ private struct BlockedRow: View {
     let isRunning: Bool
     let diagnosis: ProcessesModel.Diagnosis?
     let hasRoot: Bool
+    /// Whoever keeps an app out for good may not need it at all.
+    let uninstall: (@MainActor () -> Void)?
     let unblock: () -> Void
 
     var body: some View {
         ListRow(title: rule.name, detail: detail) {
             FileIcon(rule.id)
         } trailing: {
+            if let uninstall { Orb("trash", label: "Uninstall \(rule.name)…", size: 28, fill: Theme.control, action: uninstall) }
             PillButton("Unblock", action: unblock).accessibilityLabel("Unblock \(rule.name)")
         }
         .help(diagnosis?.explanation ?? "")
@@ -192,11 +212,11 @@ private struct BlockedRow: View {
         if isRunning { return hasRoot ? "Still running" : "Still running: it needs root access" }
         // The year only matters for rules older than the current one.
         let isRecent = Calendar.current.isDate(rule.since, equalTo: Date(), toGranularity: .year)
-        let since = "since " + rule.since.formatted(isRecent ? .dateTime.day().month() : .dateTime.month().year())
+        let since = " since " + rule.since.formatted(isRecent ? .dateTime.day().month() : .dateTime.month().year())
         switch rule.strikes {
-        case 0: return "Blocked " + since
-        case 1: return "Stopped once · " + since
-        default: return "Stopped \(rule.strikes) times · " + since
+        case 0: return "Blocked" + since
+        case 1: return "Stopped once" + since
+        default: return "Stopped \(rule.strikes) times" + since
         }
     }
 }

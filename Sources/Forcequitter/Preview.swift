@@ -117,7 +117,7 @@ enum Preview {
                 // piece: the list of modules always, any other scene if a height is asked for.
                 let asked = ProcessInfo.processInfo.environment["FORCEQUITTER_RENDER_HEIGHT"].flatMap(Double.init)
                 let size = CGSize(width: Theme.panelSize.width, height: asked ?? (name == "check-roster-off" ? 1_240 : Theme.panelSize.height))
-                write(render(PanelView(shell: shell), size: size, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
+                write(render(panel(of: shell), size: size, appearance: appearance), to: directory.appending(path: "\(name)-\(suffix).png"))
             }
         }
         // The editor is a window of its own, and its tools also stand under a fresh capture.
@@ -189,11 +189,17 @@ enum Preview {
         guard only == nil else { return true }
         // The same panel as a short film for the README.
         writeGIF(ProcessesPreview.film.map { frame in
-            (render(Backdrop(shell: shell([frame.scene.manifest], root: frame.scene.root)), size: Backdrop.size, appearance: .darkAqua), frame.seconds)
+            (render(Backdrop(panel: panel(of: shell([frame.scene.manifest], root: frame.scene.root))), size: Backdrop.size, appearance: .darkAqua), frame.seconds)
         }, to: directory.appending(path: "demo.gif"))
         write(render(AppIcon(), size: CGSize(width: 512, height: 512), appearance: .darkAqua), to: directory.appending(path: "icon.png"))
         write(render(MenuBarSample(), size: CGSize(width: 120, height: 24), appearance: .aqua), to: directory.appending(path: "menubar.png"))
         return true
+    }
+
+    /// The panel for a picture, in which every other module is there to lead to.
+    private static func panel(of shell: ShellModel) -> PanelView {
+        shell.host.onWay = { _, _ in {} }
+        return PanelView(shell: shell)
     }
 
     /// A shell around fixed modules, opened the way the panel opens it.
@@ -344,10 +350,10 @@ private final class StandIn: ForcequitterModule {
 /// The panel on an opaque stage. A GIF has no soft transparency, so the rounded corners need a background.
 private struct Backdrop: View {
     static let size = CGSize(width: Theme.panelSize.width + 56, height: Theme.panelSize.height + 56)
-    let shell: ShellModel
+    let panel: PanelView
 
     var body: some View {
-        PanelView(shell: shell)
+        panel
             .frame(width: Theme.panelSize.width, height: Theme.panelSize.height)
             .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
             .frame(width: Self.size.width, height: Self.size.height)
