@@ -4,8 +4,10 @@ import Hardware
 /// What the fans are asked to do. Speeds are shares of each fan's own range: 0 is the slowest it
 /// can turn, 1 the fastest. Nothing here is in revolutions, because no two fans have the same.
 public enum FanPlan: Codable, Equatable, Sendable {
-    /// One fixed share.
+    /// One fixed share for all of them.
     case level(Double)
+    /// A fixed share for each fan. One that is not named goes by the last that is.
+    case levels([Double])
     /// The share follows the hottest sensor: straight lines between the points.
     case curve([Point])
 
@@ -29,17 +31,21 @@ public enum FanPlan: Codable, Equatable, Sendable {
         switch self {
         case .level(let share):
             return (0...1).contains(share)
+        case .levels(let shares):
+            return (1...8).contains(shares.count) && shares.allSatisfy((0...1).contains)
         case .curve(let points):
             guard (2...8).contains(points.count), points.allSatisfy({ (0...1).contains($0.share) && (20...110).contains($0.heat) }) else { return false }
             return zip(points, points.dropFirst()).allSatisfy { $0.heat < $1.heat && $0.share <= $1.share }
         }
     }
 
-    /// The share the plan asks for at a temperature.
-    public func share(at heat: Double) -> Double {
+    /// The share the plan asks of a fan at a temperature.
+    public func share(at heat: Double, of fan: Int = 0) -> Double {
         switch self {
         case .level(let share):
             return share
+        case .levels(let shares):
+            return shares.indices.contains(fan) ? shares[fan] : shares.last ?? 1
         case .curve(let points):
             guard let first = points.first, let last = points.last else { return 1 }
             if heat <= first.heat { return first.share }
@@ -69,7 +75,7 @@ public struct FanReport: Codable, Equatable, Sendable {
     public var state: State
     /// Revolutions per minute asked of each fan. Empty unless held.
     public var targets: [Double]
-    /// The heat asks for more air than the plan does, and gets it.
+    /// The heat asks for more air than the plan does of at least one fan, and gets it.
     public var isGuarding: Bool
     /// The hottest sensor that is watched, in degrees Celsius.
     public var hottest: Double?
@@ -251,12 +257,12 @@ public final class FanControl: @unchecked Sendable {
     }
 
     private func apply(at heat: Double, ranges: [ClosedRange<Double>]) -> FanReport {
-        let calm = follow(heat), wish = plans.map { $0.share(at: calm) }.max() ?? 0, floor = Self.floor(at: calm)
-        let share = max(wish, floor)
+        let calm = follow(heat), floor = Self.floor(at: calm)
         if shares.count != ranges.count { shares = [Double](repeating: -1, count: ranges.count) }
-        var targets: [Double] = []
+        var targets: [Double] = [], isGuarding = false
         for (index, range) in ranges.enumerated() {
-            let current = shares[index]
+            let wish = plans.map { $0.share(at: calm, of: index) }.max() ?? 0, share = max(wish, floor), current = shares[index]
+            if floor > wish { isGuarding = true }
             // Only by a real step, except for the last one to full speed.
             let next = abs(share - current) >= Self.step || share >= 1 ? share : current
             let speed = (range.lowerBound + (range.upperBound - range.lowerBound) * next).rounded()
@@ -270,7 +276,7 @@ public final class FanControl: @unchecked Sendable {
             }
             targets.append(speed)
         }
-        last = FanReport(state: .held, targets: targets, isGuarding: floor > wish, hottest: heat)
+        last = FanReport(state: .held, targets: targets, isGuarding: isGuarding, hottest: heat)
         return last
     }
 

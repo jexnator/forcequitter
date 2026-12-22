@@ -3,12 +3,12 @@ import Hardware
 import ModuleKit
 import SwiftUI
 
-/// Fan speeds: macOS's own control, three presets and a curve of one's own, with a guard that is
+/// Fan speeds: macOS's own control, three presets and a slider for each fan, with a guard that is
 /// not a setting.
 public enum FansModule {
     public static let manifest = ModuleManifest(
         id: "fans", title: "Fans", symbol: "fanblades",
-        summary: "Quiet, cool, full or your own curve, guarded",
+        summary: "Quiet, cool, full or a speed of your own, guarded",
         probe: {
             guard let bus = SystemSensors() else { return .unavailable("This Mac's controller cannot be read.") }
             guard (bus.read("FNum")?.number ?? 0) > 0 else { return .unavailable("This Mac is cooled without fans.") }
@@ -31,7 +31,7 @@ extension FansModel: ForcequitterModule {
         case (.quiet, _): Headline(title: "The fans keep quiet.", detail: "As slow as they turn, for as long as the heat allows it.")
         case (.cool, _): Headline(title: "The fans start early.", detail: "Air from 50° on, everything from 90°.")
         case (.full, _): Headline(title: "The fans give everything.", detail: "Until you say otherwise.")
-        case (.own, _): Headline(title: "The fans follow your curve.", detail: "More air if the heat demands it.")
+        case (.own, _): Headline(title: "The fans turn as you set them.", detail: "More air if the heat demands it.")
         }
     }
 
@@ -45,9 +45,17 @@ extension FansModel: ForcequitterModule {
         AnyView(FansView(model: self))
     }
 
+    public var example: String? { context.host.root == .on ? "fans 40" : nil }
+
     public func commands(matching query: String) -> [Command] {
-        FanPreset.allCases.filter { $0 != preset }.map { preset in
-            Command(id: "fans.\(preset.rawValue)", title: "Fans: " + (preset == .system ? "back to macOS" : preset == .own ? "own curve" : preset.title.lowercased()),
+        // "fans 40" or "fans 40 %": a speed to set, read straight out of what was typed.
+        let answer = Command.percent(after: "fans", in: query).map { percent in
+            Command(id: "fans.set", title: "Set the fans to \(percent) %", detail: "Of what each can do", icon: .symbol("fanblades"), isAnswer: true) { [weak self] in
+                self?.level(Double(percent) / 100)
+            }
+        }
+        return (answer.map { [$0] } ?? []) + FanPreset.allCases.filter { $0 != preset }.map { preset in
+            Command(id: "fans.\(preset.rawValue)", title: "Fans: " + (preset == .system ? "back to macOS" : preset == .own ? "the speeds you set" : preset.title.lowercased()),
                     icon: .symbol("fanblades")) { [weak self] in
                 self?.choose(preset)
             }

@@ -7,6 +7,7 @@ import CaptureCore
 import DisplaysCore
 import FansCore
 import ForcequitterKit
+import Hardware
 import ModuleKit
 import Processes
 import RadarCore
@@ -278,7 +279,8 @@ enum Checks {
     private static func fans() -> String {
         guard let session = RootAccess.Session(onLoss: {}) else { return "This build has no team signature, so it cannot reach the helper." }
         defer { session.close() }
-        guard case .success(let report) = session.send(FansCall.hold(.level(0.3))) else {
+        // A speed of its own for each fan: whether one follows the other shows as well.
+        guard case .success(let report) = session.send(FansCall.hold(.levels([0.3, 0.2]))) else {
             return "The helper did not answer. Root access is \(RootAccess.state)."
         }
         let heat = report.hottest.map { " Hottest sensor \(Int($0.rounded()))°." } ?? ""
@@ -287,10 +289,10 @@ enum Checks {
         }
         // Long enough for the helper to have looked after them a few times.
         Thread.sleep(forTimeInterval: 6)
-        let later = try? session.send(FansCall.report).get()
+        let later = try? session.send(FansCall.report).get(), speeds = SystemSensors().map { Thermometer(bus: $0).fans().map { String(Int($0.speed)) } } ?? []
         _ = session.send(FansCall.release)
         return ["This Mac hands over its fans: asked for \(report.targets.map { String(Int($0)) }.joined(separator: " and ")) rpm, and it took that.\(heat)",
-                later?.state == .held ? "Still held six seconds later." : "Not held any more: \(later?.state.rawValue ?? "no answer"), \(later?.detail ?? "no detail").",
+                later?.state == .held ? "Still held six seconds later, turning at \(speeds.joined(separator: " and ")) rpm." : "Not held any more: \(later?.state.rawValue ?? "no answer"), \(later?.detail ?? "no detail").",
                 "Given back to macOS."].joined(separator: "\n")
     }
 

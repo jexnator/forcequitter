@@ -110,7 +110,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Windows**   | Profiles that open your apps and put the windows of every desktop back, at a press or when the desk is connected again; halves and thirds by key or click | Accessibility |
 | **Sound**     | Where sound goes and how loud, also on a display; who plays, who listens and through what; one mute for every microphone, for good if you like; whether a camera is on | Nothing |
 | **Battery**   | How long it lasts, where the power goes and who works hardest; health and heat; uses the battery down to a level although plugged in | Root access, for the discharge and Low Power Mode |
-| **Fans**      | Quiet, cool, full or a curve of your own over the heat, with a guard nothing switches off                                 | Root access                                   |
+| **Fans**      | Quiet, cool, full or a speed of your own for each fan, with a guard nothing switches off                                  | Root access                                   |
 | **Boost**     | The app in front gets the fast cores; the others are slowed or frozen while they wait, and the page shows what that wins  | Root access, for fans and High Power Mode     |
 | **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; recordings; the latest ones to drag out   | Screen Recording                              |
 | **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for silent devices and the fence |
@@ -298,14 +298,14 @@ A program is ended as a whole: main process, helpers, child processes and the la
 
 Load per core, memory and its pressure, graphics, the hottest core, fans and network, calmed for the eye. Any reading can go into the menu bar, where it follows at once what moves and leaves alone what merely trembles.
 
-Battery, Fans and Boost act on what the readings show. Battery says until when it lasts and what drinks it. Fans follow a curve you drag into shape. Boost clears the fast cores for the app in front and gives everything back when it ends.
+Battery, Fans and Boost act on what the readings show. Battery says until when it lasts and what drinks it. Every fan has a slider, and the diagram above shows what that means at which heat. Boost clears the fast cores for the app in front and gives everything back when it ends.
 
 <div align="center">
   <img src="doc/img/strip-dark.png" alt="Readings in the menu bar next to the icon" width="560">
 </div>
 <div align="center">
   <img src="doc/img/battery-dark.png" alt="Battery: how long it lasts and where the power goes" width="285">
-  <img src="doc/img/fans-light.png" alt="Fans: air over heat, with the guard" width="285">
+  <img src="doc/img/fans-light.png" alt="Fans: a slider for each, and what it means at which heat" width="285">
   <img src="doc/img/boost-on-dark.png" alt="Boost: who has the fast cores, before and now" width="285">
 </div>
 

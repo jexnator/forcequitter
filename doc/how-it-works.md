@@ -165,7 +165,7 @@ What is held is written to disk before it happens. If the app crashes, a guard p
 
 ## Fans and Their Guard
 
-The helper sets the fans, looks at the hottest sensor every two seconds and evens the heat out, quicker upwards than downwards. Whatever plan it holds, these rules stand above it:
+The helper sets the fans, looks at the hottest sensor every two seconds and evens the heat out, quicker upwards than downwards. A plan is one share for all fans, one for each, or a line over the heat; a share is a part of what that very fan can do. Whatever plan it holds, these rules stand above it:
 
 | **When**                               | **Then**                                                               |
 | -------------------------------------- | ---------------------------------------------------------------------- |
@@ -175,7 +175,7 @@ The helper sets the fans, looks at the hottest sensor every two seconds and even
 | A fan does not turn as it is told      | macOS gets the fans back, and the app says which fan                   |
 | The app quits or crashes, the helper ends | macOS gets the fans back                                            |
 
-Fans and Boost can ask at the same time. The one that wants more air wins, and when it lets go, the other one's plan is still there.
+Fans and Boost can ask at the same time. For each fan the one that wants more air wins, and when it lets go, the other one's plan is still there.
 
 ## The Other Modules
 

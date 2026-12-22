@@ -15,7 +15,7 @@ enum FanPreset: String, CaseIterable, Sendable {
     case cool
     /// Everything the fans have.
     case full
-    /// The user's own curve.
+    /// The speeds the user set by hand.
     case own
 
     var title: String {
@@ -24,60 +24,54 @@ enum FanPreset: String, CaseIterable, Sendable {
         case .quiet: "Quiet"
         case .cool: "Cool"
         case .full: "Full"
-        case .own: "Own"
+        case .own: "Manual"
         }
     }
 }
 
-/// The user's own curve: a steady speed up to one temperature, full speed from another one on, and
-/// a straight line between the two. Remembered between launches. Which preset is on is not, on
-/// purpose: a restart always begins with macOS in control.
-struct FanCurve: Codable, Equatable, Sendable {
-    /// The steady speed, as a share of what the fans can do.
-    var level = 0.2
-    /// Up to here it stays at that.
-    private(set) var start = 60.0
-    /// From here on it is full speed.
-    private(set) var full = 90.0
+/// The speeds the user set by hand, for each fan a share of what it can do. Remembered between
+/// launches. That they are in use is not, on purpose: a restart always begins with macOS in control.
+struct FanSpeeds: Codable, Equatable, Sendable {
+    private(set) var shares: [Double]
 
-    /// As far as the two temperatures can go. They keep a distance, and the guard is not outdone.
-    static let heats = 35.0...FanControl.limit
-    private static let distance = 5.0
+    private static let usual = 0.4, most = 8
 
-    init(level: Double = 0.2, start: Double = 60, full: Double = 90) {
-        self.level = min(max(level, 0), 1)
-        self.full = min(max(full, Self.heats.lowerBound + Self.distance), Self.heats.upperBound)
-        self.start = min(max(start, Self.heats.lowerBound), self.full - Self.distance)
+    init(_ shares: [Double] = []) {
+        self.shares = shares.isEmpty ? [Self.usual] : shares.prefix(Self.most).map { min(max($0, 0), 1) }
     }
 
-    /// Whatever the file says, what comes out is a curve that can be used. A file from before there
-    /// were curves knows one fixed speed; if that was full speed, it has a preset of its own now.
+    /// Whatever the file says, what comes out can be used. A file from before every fan had a
+    /// speed of its own knows one for all of them.
     init(from decoder: any Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self), usual = FanCurve()
-        let level = try values.decodeIfPresent(Double.self, forKey: .level) ?? usual.level
-        self.init(level: values.contains(.start) || level < 1 ? level : usual.level,
-                  start: try values.decodeIfPresent(Double.self, forKey: .start) ?? usual.start,
-                  full: try values.decodeIfPresent(Double.self, forKey: .full) ?? usual.full)
+        let shares = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([Double].self, forKey: .shares)
+        let level = try decoder.container(keyedBy: Former.self).decodeIfPresent(Double.self, forKey: .level)
+        self.init(shares ?? level.map { [$0] } ?? [])
     }
 
-    /// Moves the first temperature. The second one makes room for it.
-    mutating func setStart(_ heat: Double) {
-        start = min(max(heat.rounded(), Self.heats.lowerBound), Self.heats.upperBound - Self.distance)
-        full = max(full, start + Self.distance)
+    private enum Former: String, CodingKey { case level }
+
+    /// A fan that has no share goes by the last that has one, as it does in the plan.
+    subscript(fan: Int) -> Double {
+        get { shares.indices.contains(fan) ? shares[fan] : shares[shares.count - 1] }
+        set {
+            guard (0..<Self.most).contains(fan) else { return }
+            while shares.count <= fan { shares.append(shares[shares.count - 1]) }
+            shares[fan] = min(max(newValue, 0), 1)
+        }
     }
 
-    /// Moves the second temperature. The first one makes room for it.
-    mutating func setFull(_ heat: Double) {
-        full = min(max(heat.rounded(), Self.heats.lowerBound + Self.distance), Self.heats.upperBound)
-        start = min(start, full - Self.distance)
+    var plan: FanPlan { .levels(shares) }
+}
+
+extension Fan {
+    /// A speed as a share of what this fan can do: 0 is the slowest it turns, 1 the fastest.
+    func share(of speed: Double) -> Double {
+        maximum > minimum ? min(max((speed - minimum) / (maximum - minimum), 0), 1) : 0
     }
 
-    /// Moves the steady speed, in steps of five percent.
-    mutating func setLevel(_ share: Double) {
-        level = (min(max(share, 0), 1) * 20).rounded() / 20
+    func speed(at share: Double) -> Double {
+        (minimum + (maximum - minimum) * share).rounded()
     }
-
-    var plan: FanPlan { .curve([.init(heat: start, share: level), .init(heat: full, share: 1)]) }
 }
 
 /// State and behaviour behind the fans.
@@ -115,7 +109,9 @@ public final class FansModel {
     }
 
     private(set) var preset = FanPreset.system
-    private(set) var curve = FanCurve()
+    private(set) var own = FanSpeeds()
+    /// A hand is on a slider: the fans follow once it lets go, the diagram right away.
+    private(set) var isShaping = false
     private(set) var fans: [Fan] = []
     private(set) var heat: Double?
     /// What the helper asks of each fan right now, and whether the heat asks for more than the preset.
@@ -126,11 +122,13 @@ public final class FansModel {
     private(set) var notice: Headline?
 
     @ObservationIgnored private let world: World
-    @ObservationIgnored private let context: ModuleContext
-    @ObservationIgnored private let store: Store<FanCurve>
+    @ObservationIgnored let context: ModuleContext
+    @ObservationIgnored private let store: Store<FanSpeeds>
     @ObservationIgnored private let isLive: Bool
     @ObservationIgnored private var line: HelperLine<FansCall>?
     @ObservationIgnored private var noticeEnd: Hold?
+    /// What was asked for while the helper was still busy with the wish before.
+    @ObservationIgnored private var next: FanPreset?
     /// Tells apart the line that is open now from one that was closed before its loss was reported.
     @ObservationIgnored private var generation = 0
 
@@ -143,7 +141,7 @@ public final class FansModel {
         self.world = world
         self.isLive = isLive
         store = Store(file: context.directory.appending(path: "fans.json"))
-        if isLive { curve = store.load() ?? FanCurve() }
+        if isLive { own = store.load() ?? FanSpeeds() }
     }
 
     // MARK: Lifecycle
@@ -154,6 +152,8 @@ public final class FansModel {
 
     public func attention(_ isOnScreen: Bool) {
         guard isOnScreen else {
+            // Nobody holds a slider that is out of sight: what it was moved to counts.
+            letGo()
             noticeEnd?.release()
             return notice = nil
         }
@@ -167,6 +167,8 @@ public final class FansModel {
         line = nil
         preset = .system
         report = nil
+        next = nil
+        isShaping = false
     }
 
     // MARK: Presets
@@ -177,26 +179,36 @@ public final class FansModel {
         case .quiet: .level(0)
         case .cool: .cool
         case .full: .level(1)
-        case .own: curve.plan
+        case .own: own.plan
         }
     }
 
+    /// What the diagram draws: what the fans go by, or already what a hand is about to set. Nil
+    /// while somebody decides whose plan is not known.
+    var shownPlan: FanPlan? {
+        isShaping ? own.plan : plan(for: preset) ?? (holder == .boost ? .cool : nil)
+    }
+
     func choose(_ wanted: FanPreset) {
-        guard !isBusy else { return }
+        if wanted != .own { isShaping = false }
         guard let plan = plan(for: wanted) else {
             stop()
             return look()
         }
         guard context.host.root == .on else {
+            isShaping = false
             return show(Headline(title: "Fans need root access.", detail: "Reading works for anyone, setting a speed does not.", isAlert: true,
                                  offer: context.host.unlock { [weak self] in self?.choose(wanted) }))
         }
+        // The helper is still at the last wish: this one follows.
+        guard !isBusy else { return next = wanted }
         if line == nil {
             generation += 1
             let generation = generation
             line = world.connect { [weak self] in Task { @MainActor in self?.lost(generation) } }
         }
         guard let line else {
+            isShaping = false
             return show(Headline(title: "The helper is out of reach.", detail: "Turn root access off and on again.", isAlert: true))
         }
         isBusy = true
@@ -204,28 +216,64 @@ public final class FansModel {
         Task {
             let report = await line.send(.hold(plan))
             isBusy = false
-            // Let go while the answer was on its way: the line is gone, and macOS has the fans.
-            guard generation == self.generation else { return }
-            if let report, report.state == .held {
+            // If it was called off meanwhile, the line is gone and macOS has the fans.
+            if generation == self.generation {
+                guard let report, report.state == .held else {
+                    stop()
+                    show(Self.explanation(for: report))
+                    return look()
+                }
                 preset = wanted
                 self.report = report
-            } else {
-                stop()
-                show(Self.explanation(for: report))
+                // A hand that went on meanwhile still has to let go.
+                if own.plan == plan { isShaping = false }
             }
-            look()
+            let following = next
+            next = nil
+            following.map(choose) ?? look()
         }
     }
 
-    /// Changes the own curve; the fans follow once the hand lets go.
-    func shape(_ change: (inout FanCurve) -> Void) {
-        change(&curve)
+    // MARK: Sliders
+
+    /// Where the slider of a fan stands: where it was put, or where macOS or a preset has the fan.
+    func position(of fan: Int) -> Double {
+        if isShaping || preset == .own { return own[fan] }
+        guard fans.indices.contains(fan) else { return 0 }
+        return fans[fan].share(of: target(of: fan) ?? fans[fan].speed)
     }
 
-    /// The hand let go of the curve.
-    func keepShape() {
-        if isLive { try? store.save(curve) }
-        if preset == .own { choose(.own) }
+    /// The speed a fan is on its way to, if that is known.
+    func target(of fan: Int) -> Double? {
+        if isShaping, fans.indices.contains(fan) { return fans[fan].speed(at: own[fan]) }
+        return report.flatMap { $0.targets.indices.contains(fan) ? $0.targets[fan] : nil }
+    }
+
+    /// A hand moves the slider of one fan. That takes all of them over: the others stay as fast
+    /// as they are.
+    func move(_ fan: Int, to share: Double) {
+        guard fans.indices.contains(fan) else { return }
+        if !isShaping, preset != .own { own = FanSpeeds(fans.indices.map(position)) }
+        isShaping = true
+        // In steps of 50 rpm, which nobody can hear and everybody can read. The ends stay the ends.
+        own[fan] = (0.001..<0.999).contains(share) ? fans[fan].share(of: (fans[fan].speed(at: share) / 50).rounded() * 50) : share
+    }
+
+    /// The hand let go: the fans follow.
+    func letGo() {
+        guard isShaping else { return }
+        useOwn()
+    }
+
+    /// Runs all fans at the same share of what each can do.
+    func level(_ share: Double) {
+        own = FanSpeeds([share])
+        useOwn()
+    }
+
+    private func useOwn() {
+        if isLive { try? store.save(own) }
+        choose(.own)
     }
 
     /// The line went down while fans were held: the helper took them back, or it is gone. Either

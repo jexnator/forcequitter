@@ -117,10 +117,28 @@ struct FanControlTests {
         #expect(control.tick(80).targets[0] < 2900)
     }
 
+    @Test func everyFanCanHaveASpeedOfItsOwn() {
+        let bus = mac(heat: 60), control = FanControl(bus: bus)
+        #expect(control.hold(.levels([0.5, 0])).targets == [3490, 1200])
+        #expect(control.hold(.levels([0.5, 1])).targets == [3490, 6241] && bus.writes.suffix(2) == ["F0Tg=\(hex(3490))", "F1Tg=\(hex(6241))"])
+        // A fan nobody spoke of goes by the last one that was.
+        #expect(control.hold(.levels([0.5])).targets == [3490, 3721])
+
+        // The guard looks after each: the slow one gets more air, the fast one keeps what it has.
+        control.hold(.levels([0, 0.9]))
+        heat(bus, 90)
+        let warm = control.tick(60)
+        #expect(warm.isGuarding && (3300...3750).contains(warm.targets[0]) && warm.targets[1] == 5737)
+        heat(bus, 96)
+        #expect(control.tick(60).targets == [5779, 6241])
+    }
+
     @Test func whoWantsTheMostAirWins() {
         let bus = mac(heat: 60), control = FanControl(bus: bus)
         #expect(control.hold([.level(0), .level(0.5)]).targets == [3490, 3721])
         #expect(control.hold([.level(0.5), .cool]).targets == [3490, 3721])
+        // For every fan by itself.
+        #expect(control.hold([.levels([1, 0]), .level(0.5)]).targets == [5779, 3721])
         #expect(control.hold([]).state == .refused && !control.isHeld)
     }
 
@@ -264,6 +282,8 @@ struct FanControlTests {
     @Test func onlySanePlansAreCarriedOut() {
         for share in [-0.1, 1.01, .nan, .infinity] { #expect(!FanPlan.level(share).isValid) }
         #expect(FanPlan.level(0).isValid && FanPlan.level(1).isValid)
+        #expect(FanPlan.levels([0]).isValid && FanPlan.levels([0, 0.5, 1]).isValid)
+        for shares in [[], [0.5, 1.01], [.nan], [-0.1, 0.5], [Double](repeating: 0.5, count: 9)] { #expect(!FanPlan.levels(shares).isValid) }
         func curve(_ points: [(Double, Double)]) -> FanPlan { .curve(points.map { .init(heat: $0.0, share: $0.1) }) }
         #expect(curve([(40, 0), (90, 1)]).isValid)
         #expect(!curve([(40, 0)]).isValid, "one point is no curve")

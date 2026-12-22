@@ -15,6 +15,7 @@ private final class Bench: @unchecked Sendable {
     private var reply: FanReport? = FanReport(state: .held, targets: [5779, 6241])
     private var later: FanReport? = FanReport(state: .system)
     private var isForced = false
+    private var isPaused = false
     var hasHelper = true
 
     var calls: [FansCall] { lock.withLock { asked } }
@@ -36,6 +37,11 @@ private final class Bench: @unchecked Sendable {
         lock.withLock { self.isForced = isForced }
     }
 
+    /// The helper takes its time: what it is asked stays without an answer until it goes on.
+    func pause(_ isPaused: Bool) {
+        lock.withLock { self.isPaused = isPaused }
+    }
+
     /// The helper hangs up, as it does when it takes the fans back.
     func drop() {
         lock.withLock { let loss = self.loss; self.loss = nil; return loss }?()
@@ -48,7 +54,11 @@ private final class Bench: @unchecked Sendable {
         }, connect: { onLoss in
             guard self.hasHelper else { return nil }
             self.lock.withLock { self.loss = onLoss }
-            return HelperLine(send: { call in self.lock.withLock { self.asked.append(call); return self.reply } },
+            return HelperLine(send: { call in
+                self.lock.withLock { self.asked.append(call) }
+                while self.lock.withLock({ self.isPaused }) { try? await Task.sleep(for: .milliseconds(2)) }
+                return self.lock.withLock { self.reply }
+            },
                               close: { self.lock.withLock { self.closed += 1; self.loss = nil } })
         }, ask: { call in self.lock.withLock { self.asked.append(call); return self.later } })
     }
@@ -91,49 +101,114 @@ struct FansModelTests {
         #expect(bench.plans.count == 3 && !bench.calls.contains(.release))
     }
 
-    @Test func theOwnCurveIsRememberedAndFollowedOnceTheHandLetsGo() async {
+    @Test func aSliderTakesTheFansOverOnceTheHandLetsGo() async {
         let bench = Bench(), (model, _) = model(bench, isLive: true)
-        model.shape { $0.setLevel(0.36) }
-        model.keepShape()
-        #expect(bench.calls.isEmpty, "a curve alone takes no fans")
-        model.choose(.own)
-        await settle { model.preset == .own }
-        model.shape { $0.setStart(70) }
-        #expect(bench.plans.count == 1, "nothing is sent while the hand is on it")
-        model.shape { $0.setFull(80) }
-        model.keepShape()
-        await settle { bench.plans.count == 2 }
-        #expect(bench.plans == [.curve([.init(heat: 60, share: 0.35), .init(heat: 90, share: 1)]), .curve([.init(heat: 70, share: 0.35), .init(heat: 80, share: 1)])])
-        #expect(model.headline.title == "The fans follow your curve.")
+        model.attention(true)
+        await settle { !model.fans.isEmpty }
+        // While macOS has the fans, the sliders stand where the fans are.
+        #expect(model.fans.count == 2 && abs(model.position(of: 0) - 0.131) < 0.001 && abs(model.position(of: 1) - 0.109) < 0.001)
+        #expect(model.shownPlan == nil && model.target(of: 0) == nil)
 
-        // The curve survives a restart; the preset deliberately does not.
+        // The one that is moved moves in steps of 50 rpm, the other stays as fast as it is.
+        model.move(0, to: 0.7)
+        #expect(model.isShaping && model.target(of: 0) == 4400 && model.target(of: 1) == 1750 && bench.calls.isEmpty, "nothing is sent while the hand is on it")
+        #expect(model.shownPlan == model.own.plan && model.preset == .system)
+        model.move(0, to: 0.5)
+        model.letGo()
+        await settle { model.preset == .own }
+        #expect(bench.plans == [model.own.plan] && !model.isShaping && model.own.shares.count == 2)
+        #expect(abs(model.own[0] - 2300 / 4579) < 0.0001 && abs(model.own[1] - 550 / 5041) < 0.0001)
+        #expect(model.headline.title == "The fans turn as you set them." && model.states.map(\.title) == ["Fans: Manual"])
+
+        // Then the other one alone, all the way to the end.
+        model.move(1, to: 1)
+        model.letGo()
+        await settle { bench.plans.count == 2 }
+        #expect(abs(model.own[0] - 2300 / 4579) < 0.0001 && model.own[1] == 1 && bench.plans.last == model.own.plan)
+
+        // The speeds survive a restart; that they are in use deliberately does not.
         let (next, _) = self.model(Bench(), isLive: true)
-        #expect(next.curve == FanCurve(level: 0.35, start: 70, full: 80) && next.preset == .system)
+        #expect(next.own == model.own && next.preset == .system)
         try? FileManager.default.removeItem(at: directory)
     }
 
-    @Test func aCurveCannotBeBentIntoOneThatIsRefused() throws {
-        var curve = FanCurve()
-        #expect(curve.plan == .curve([.init(heat: 60, share: 0.2), .init(heat: 90, share: 1)]) && curve.plan.isValid)
-        // The two temperatures push each other along and stop at the edges.
-        curve.setStart(88)
-        #expect(curve.start == 88 && curve.full == 93)
-        curve.setStart(200)
-        #expect(curve.start == 90 && curve.full == 95 && curve.plan.isValid)
-        curve.setFull(0)
-        #expect(curve.start == 35 && curve.full == 40 && curve.plan.isValid)
-        curve.setLevel(7)
-        #expect(curve.level == 1 && curve.plan.isValid)
-        curve.setLevel(-1)
-        #expect(curve.level == 0 && curve.plan.isValid)
+    @Test func aWishThatComesWhileTheHelperIsBusyIsNotLost() async {
+        let bench = Bench(), (model, _) = model(bench)
+        model.attention(true)
+        await settle { !model.fans.isEmpty }
+        bench.pause(true)
+        model.move(0, to: 0.3)
+        model.letGo()
+        await settle { bench.plans.count == 1 }
+        // The hand goes on before the helper has answered, and is still there when it does.
+        model.move(0, to: 0.6)
+        bench.pause(false)
+        await settle { model.preset == .own }
+        #expect(model.isShaping && bench.plans.count == 1)
+        model.letGo()
+        await settle { bench.plans.count == 2 && !model.isShaping }
+        #expect(bench.plans.last == model.own.plan && abs(model.own[0] - 0.6) < 0.01 && !model.isShaping)
 
-        // Files: from before there were curves, bent by hand, and empty.
-        func read(_ text: String) throws -> FanCurve { try JSONDecoder().decode(FanCurve.self, from: Data(text.utf8)) }
-        #expect(try read(#"{"level": 0.7}"#) == FanCurve(level: 0.7, start: 60, full: 90))
-        #expect(try read(#"{"level": 1}"#) == FanCurve(), "a fixed full speed is a preset now, and no curve")
-        #expect(try read(#"{"level": 1, "start": 40, "full": 50}"#) == FanCurve(level: 1, start: 40, full: 50))
-        #expect(try read(#"{"level": -3, "start": 99, "full": 12}"#).plan.isValid)
-        #expect(try read("{}") == FanCurve())
+        // Several wishes in a row: the last one counts.
+        bench.pause(true)
+        model.choose(.quiet)
+        await settle { bench.plans.count == 3 }
+        model.choose(.cool)
+        model.choose(.full)
+        bench.pause(false)
+        await settle { model.preset == .full }
+        #expect(Array(bench.plans.suffix(2)) == [.level(0), .level(1)] && model.preset == .full)
+    }
+
+    @Test func aSliderLeftBehindCountsAndWithoutRootItGoesBack() async throws {
+        let bench = Bench(), (model, _) = model(bench)
+        model.attention(true)
+        await settle { !model.fans.isEmpty }
+        // The panel closes under the hand.
+        model.move(1, to: 0.8)
+        model.attention(false)
+        await settle { model.preset == .own }
+        #expect(bench.plans == [model.own.plan])
+        // Letting go of nothing asks for nothing.
+        model.letGo()
+        #expect(bench.plans.count == 1)
+        // A preset ends what a hand began.
+        model.move(1, to: 0.2)
+        model.choose(.cool)
+        #expect(!model.isShaping)
+
+        let locked = Bench(), (other, context) = self.model(locked, root: .off)
+        other.attention(true)
+        await settle { !other.fans.isEmpty }
+        let before = other.position(of: 0)
+        other.move(0, to: 0.9)
+        #expect(other.position(of: 0) > 0.89)
+        other.letGo()
+        #expect(other.headline.title == "Fans need root access." && other.position(of: 0) == before && locked.calls.isEmpty)
+        // Once it is on, the speed that was asked for follows by itself.
+        context.host.onUnlock = { context.host.setRoot(true) }
+        try #require(other.headline.offer).run()
+        await settle { other.preset == .own }
+        #expect(other.position(of: 0) > 0.89 && locked.plans == [other.own.plan])
+    }
+
+    @Test func whateverTheFileSaysTheSpeedsCanBeUsed() throws {
+        var speeds = FanSpeeds()
+        #expect(speeds.plan == .levels([0.4]) && speeds[0] == 0.4 && speeds[5] == 0.4)
+        // Setting one leaves the others where they were.
+        speeds[2] = 0.9
+        #expect(speeds.shares == [0.4, 0.4, 0.9] && speeds[3] == 0.9)
+        speeds[0] = 7
+        speeds[1] = -1
+        speeds[50] = 0.5
+        #expect(speeds.shares == [1, 0, 0.9] && speeds.plan.isValid)
+
+        func read(_ text: String) throws -> FanSpeeds { try JSONDecoder().decode(FanSpeeds.self, from: Data(text.utf8)) }
+        #expect(try read(#"{"shares": [0.25, 0.5]}"#).shares == [0.25, 0.5])
+        #expect(try read(#"{"level": 0.7, "start": 64, "full": 95}"#).shares == [0.7], "from when all fans followed one curve")
+        #expect(try read(#"{"shares": []}"#) == FanSpeeds() && read("{}") == FanSpeeds())
+        #expect(try read(#"{"shares": [-3, 9, 1, 1, 1, 1, 1, 1, 1, 1]}"#).plan == .levels([0, 1, 1, 1, 1, 1, 1, 1]))
+        #expect(try read(#"{"shares": [-3, 9, 1, 1, 1, 1, 1, 1, 1, 1]}"#).plan.isValid)
     }
 
     @Test func theHeadlineSaysWhoSetsThePace() async {
@@ -283,10 +358,21 @@ struct FansModelTests {
 
     @Test func thePaletteOffersWhatIsNotOn() async throws {
         let bench = Bench(), (model, _) = model(bench)
-        #expect(model.commands(matching: "").map(\.title) == ["Fans: quiet", "Fans: cool", "Fans: full", "Fans: own curve"])
+        #expect(model.commands(matching: "").map(\.title) == ["Fans: quiet", "Fans: cool", "Fans: full", "Fans: the speeds you set"])
         try #require(model.commands(matching: "").first { $0.title == "Fans: full" }).run()
         await settle { model.preset == .full }
-        #expect(model.commands(matching: "").map(\.title) == ["Fans: back to macOS", "Fans: quiet", "Fans: cool", "Fans: own curve"])
+        #expect(model.commands(matching: "").map(\.title) == ["Fans: back to macOS", "Fans: quiet", "Fans: cool", "Fans: the speeds you set"])
         #expect(model.plan(for: .system) == nil && FanPreset.allCases.compactMap(model.plan).allSatisfy(\.isValid))
+    }
+
+    @Test func aSpeedCanBeTyped() async throws {
+        let bench = Bench(), (model, _) = model(bench)
+        let answer = try #require(model.commands(matching: "fans 40 %").first)
+        #expect(answer.isAnswer && answer.title == "Set the fans to 40 %" && model.example == "fans 40")
+        answer.run()
+        await settle { model.preset == .own }
+        #expect(bench.plans == [.levels([0.4])] && model.position(of: 0) == 0.4 && model.position(of: 1) == 0.4)
+        #expect(!model.commands(matching: "fans 140").contains(where: \.isAnswer) && !model.commands(matching: "40").contains(where: \.isAnswer))
+        #expect(self.model(Bench(), root: .off).0.example == nil)
     }
 }

@@ -302,21 +302,26 @@ public struct KeyCap: View {
 public struct Track: View {
     @Binding private var value: Double
     private let zero: Double
+    private let reached: Double?
     private let onEnd: () -> Void
+    @GestureState private var isHeld = false
 
     /// - Parameters:
     ///   - value: Position between 0 and 1.
     ///   - zero: Where the track is filled from. Marked, if it is not the left end.
+    ///   - reached: How far what it sets has come, if that takes a while: the track is filled up to
+    ///     there, and catches up with the knob.
     ///   - onEnd: Called when the knob is let go.
-    public init(value: Binding<Double>, zero: Double = 0, onEnd: @escaping () -> Void = {}) {
+    public init(value: Binding<Double>, zero: Double = 0, reached: Double? = nil, onEnd: @escaping () -> Void = {}) {
         _value = value
         self.zero = zero
+        self.reached = reached
         self.onEnd = onEnd
     }
 
     public var body: some View {
         GeometryReader { box in
-            let travel = max(box.size.width - 16, 1), from = min(value, zero), to = max(value, zero)
+            let travel = max(box.size.width - 16, 1), filled = reached ?? value, from = min(filled, zero), to = max(filled, zero)
             ZStack(alignment: .leading) {
                 Capsule(style: .circular).fill(Theme.highlight).frame(height: 6)
                 Capsule(style: .circular).fill(Theme.signal)
@@ -326,8 +331,10 @@ public struct Track: View {
                 Circle().fill(.white).frame(width: 16, height: 16).shadow(color: .black.opacity(0.25), radius: 2, y: 1).offset(x: travel * value)
             }
             .frame(height: 16)
+            .animation(reached == nil || isHeld ? nil : .easeOut(duration: 0.6), value: [value, reached ?? 0])
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($isHeld) { _, isHeld, _ in isHeld = true }
                 .onChanged { value = min(max(($0.location.x - 8) / travel, 0), 1) }
                 .onEnded { _ in onEnd() })
         }
@@ -341,17 +348,20 @@ public struct Fader: View {
     private let title: String
     private let text: String
     @Binding private var value: Double
+    private let reached: Double?
     private let onEnd: () -> Void
 
     /// - Parameters:
     ///   - text: The value as the user reads it, e.g. "70" or "Off".
     ///   - value: Position between 0 and 1.
+    ///   - reached: How far what it sets has come, if that takes a while.
     ///   - onEnd: Called when the knob is let go.
-    public init(symbol: String, title: String, text: String, value: Binding<Double>, onEnd: @escaping () -> Void = {}) {
+    public init(symbol: String, title: String, text: String, value: Binding<Double>, reached: Double? = nil, onEnd: @escaping () -> Void = {}) {
         self.symbol = symbol
         self.title = title
         self.text = text
         _value = value
+        self.reached = reached
         self.onEnd = onEnd
     }
 
@@ -363,7 +373,7 @@ public struct Fader: View {
                 Spacer()
                 Text(text).font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(Theme.primary)
             }
-            Track(value: $value, onEnd: onEnd)
+            Track(value: $value, reached: reached, onEnd: onEnd)
         }
         // With the keys on it, left and right move it by a sixteenth, as the Mac's own keys do.
         .keyTarget(.rounded(12), activate: {}, adjust: { step in
