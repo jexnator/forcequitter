@@ -214,17 +214,12 @@ enum Preview {
 
         let modules = shell([processes], root: .on)
         modules.toggleModules()
-        let palette = shell([processes, LauncherPreview.manifest])
-        palette.togglePalette()
-        palette.text = "sy"
-        let paletteEmpty = shell([processes, LauncherPreview.manifest])
-        paletteEmpty.togglePalette()
-        let sum = shell([processes, LauncherPreview.manifest])
-        sum.togglePalette()
-        sum.text = "1250 + 7.7%"
-        let completing = shell([processes, LauncherPreview.manifest])
-        completing.togglePalette()
-        completing.text = "cal"
+        func palette(_ typed: String, _ others: [ModuleManifest] = []) -> ShellModel {
+            let shell = shell([processes, LauncherPreview.manifest] + others)
+            shell.togglePalette()
+            shell.text = typed
+            return shell
+        }
 
         let dock = shell([processes, standIn(planned[1]), standIn(planned[9])])
         let full = shell([processes] + planned.map { standIn($0) })
@@ -255,7 +250,8 @@ enum Preview {
         keys.openShortcuts()
         // The module with the most areas next to the rail, where its tabs have the least room.
         let tabs = shell([processes, standIn(planned[0])])
-        return [("check-tabs", tabs), ("modules", modules), ("palette", palette), ("palette-all", paletteEmpty), ("palette-sum", sum), ("palette-complete", completing),
+        return [("check-tabs", tabs), ("modules", modules), ("palette", palette("sy")), ("palette-all", palette("", [ToolsPreview.scenes[0].manifest])),
+                ("palette-sum", palette("1250 + 7.7%")), ("palette-complete", palette("cal")), ("palette-verb", palette("quit hu")), ("palette-none", palette("zzz")),
                 ("check-dock", dock), ("check-dock-full", full), ("check-roster", roster), ("check-roster-modules", rosterList), ("check-roster-off", rosterOff), ("check-shortcuts", keys),
                 ("check-chips", chips), ("check-chips-many", manyChips), ("check-modules", sheet), ("check-nothing-on", nothing)]
     }

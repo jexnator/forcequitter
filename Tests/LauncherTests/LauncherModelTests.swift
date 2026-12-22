@@ -32,8 +32,8 @@ private final class FakeSearch: FileSearching {
         var listed = 0
     }
 
-    private func model(_ log: Log) -> LauncherModel {
-        let search = search, apps = apps
+    private func model(_ log: Log, apps names: [String]? = nil) -> LauncherModel {
+        let search = search, apps = names?.map { Hit(path: "/Applications/\($0).app", name: $0, kind: .app) } ?? apps
         return LauncherModel(context: ModuleContext(host: host, directory: FileManager.default.temporaryDirectory, pulse: Pulse()),
                              world: .init(apps: { log.listed += 1; return apps },
                                           search: { answer in search.answer = answer; return search },
@@ -74,6 +74,15 @@ private final class FakeSearch: FileSearching {
         #expect(log.listed == 1)
     }
 
+    @Test func theBestMatchesAreShownAndNotTheFirstOfTheAlphabet() {
+        // Eight names contain the letters; the one that begins with them has to be among the six shown.
+        let names = ["Asteroid", "Bitesize", "Bytes", "Cute", "Duet Ten", "Notes", "System Settings", "TextEdit"]
+        let model = model(Log(), apps: names)
+        model.seek("te")
+        #expect(model.commands(matching: "te").map(\.title).prefix(2) == ["TextEdit", "Duet Ten"] && model.commands(matching: "te").count == 6)
+        #expect(model.commands(matching: "sys set").map(\.title) == ["System Settings"] && model.commands(matching: "ss").map(\.title) == ["System Settings"])
+    }
+
     @Test func theSearchWaitsForAPauseAndItsFindingsFollowTheTyping() async throws {
         let log = Log(), model = model(log)
         // Three letters in quick succession: one search, for the last of them.
@@ -88,7 +97,7 @@ private final class FakeSearch: FileSearching {
         let folder = Hit(path: "/Users/ada/Reports", name: "Reports", kind: .folder)
         search.answer?([report, folder, Hit(path: "/Applications/Safari.app", name: "Safari", kind: .app)])
         #expect(model.commands(matching: "rep").map(\.title) == ["Report 2026.pdf", "Reports"])
-        #expect(model.commands(matching: "rep").map(\.detail) == ["/Users/ada/Documents", "Folder in /Users/ada"])
+        #expect(model.commands(matching: "rep").map(\.detail) == ["Opens the file in /Users/ada/Documents", "Opens the folder in /Users/ada"])
         // The next letter narrows what is there before the new search has answered.
         #expect(model.commands(matching: "repor").map(\.title) == ["Report 2026.pdf", "Reports"])
         #expect(model.commands(matching: "report 2").map(\.title) == ["Report 2026.pdf"])

@@ -33,24 +33,35 @@ public struct Command: Identifiable {
         self.run = run
     }
 
-    /// How well the title answers a query: nil for no match, higher is better.
-    /// Deliberately simple and predictable: start of the title, start of a word, anywhere.
-    func rank(for query: String) -> Int? {
-        if isAnswer { return 4 }
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return 0 }
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        guard let hit = title.range(of: needle, options: options) else { return nil }
-        if hit.lowerBound == title.startIndex { return 3 }
-        return title[..<hit.lowerBound].last?.isLetter == false ? 2 : 1
+    /// How well a title answers a query, both of them plain: nil for no match, higher is better.
+    /// Deliberately simple and predictable: start of the title, start of a word, beginnings or
+    /// initials of its words, anywhere.
+    private static func rank(_ title: String, for needle: String) -> Int? {
+        if title.hasPrefix(needle) { return 4 }
+        let words = title.unicodeScalars.split { !CharacterSet.alphanumerics.contains($0) }.map(Substring.init)
+        if words.contains(where: { title[$0.startIndex...].hasPrefix(needle) }) { return 3 }
+        // "sys set" and "ss" both mean System Settings.
+        let typed = needle.split(separator: " ")
+        if typed.count > 1, typed.allSatisfy({ part in words.contains { $0.hasPrefix(part) } }) { return 2 }
+        if needle.count > 1, String(words.compactMap(\.first)).hasPrefix(needle) { return 2 }
+        return title.contains(needle) ? 1 : nil
+    }
+
+    /// Without regard to case and accents.
+    private static func plain(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 
     /// The commands that answer a query, best first. Among equally good matches the ones used
     /// more often come first, and after that the order they came in.
     /// - Parameter uses: How often each command was run, by its identifier.
     public static func ranked(_ commands: [Command], for query: String, uses: [String: Int] = [:]) -> [Command] {
-        commands.enumerated()
-            .compactMap { index, command in command.rank(for: query).map { (command: command, rank: $0, uses: uses[command.id] ?? 0, index: index) } }
+        let needle = plain(query.trimmingCharacters(in: .whitespaces))
+        return commands.enumerated()
+            .compactMap { index, command in
+                (command.isAnswer ? 5 : needle.isEmpty ? 0 : rank(plain(command.title), for: needle))
+                    .map { (command: command, rank: $0, uses: uses[command.id] ?? 0, index: index) }
+            }
             .sorted { ($1.rank, $1.uses, $0.index) < ($0.rank, $0.uses, $1.index) }
             .map(\.command)
     }

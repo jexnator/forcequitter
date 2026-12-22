@@ -223,6 +223,9 @@ public protocol ForcequitterModule: AnyObject {
     /// What the module offers to the command palette for a query. Asked while the palette is drawn,
     /// so it answers from what the module already knows.
     func commands(matching query: String) -> [Command]
+    /// Something the palette understands thanks to this module, as one would type it. Shown while
+    /// nothing is typed yet.
+    var example: String? { get }
     /// The palette's text changed, or the palette closed (nil). A module whose answers take time
     /// starts looking here and lets `commands(matching:)` return what has arrived so far.
     func seek(_ query: String?)
@@ -252,6 +255,7 @@ public extension ForcequitterModule {
 
     func view() -> AnyView { AnyView(EmptyView()) }
     func commands(matching query: String) -> [Command] { [] }
+    var example: String? { nil }
     func seek(_ query: String?) {}
     func handle(_ key: Key) -> Bool { false }
 }

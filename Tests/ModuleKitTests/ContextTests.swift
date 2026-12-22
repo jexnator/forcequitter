@@ -130,6 +130,12 @@ import Testing
         #expect(Command.ranked(all, for: "wake").map(\.title) == ["Wake the display", "Keep awake", "Awake for one hour"])
         #expect(Command.ranked(all, for: "  SCREEN ").map(\.title) == ["Take a screenshot"])
         #expect(Command.ranked(all, for: "xyz").isEmpty)
+        // Beginnings of several words and initials find it too, accents and case do not matter.
+        #expect(Command.ranked(all, for: "ta scr").map(\.title) == ["Take a screenshot"])
+        #expect(Command.ranked(all, for: "afo").map(\.title) == ["Awake for one hour"])
+        #expect(Command.ranked(["The Café", "Café Müller"].map(command), for: "CAFE").map(\.title) == ["Café Müller", "The Café"])
+        // A word counts wherever it stands, not only where the letters turn up first.
+        #expect(Command.ranked(["Photo", "Photos to go"].map(command), for: "to").map(\.title) == ["Photos to go", "Photo"])
 
         // A command made for this very query leads, whatever its name.
         let answer = Command(id: "sum", title: "= 4", icon: .symbol("equal"), isAnswer: true) {}

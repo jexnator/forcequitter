@@ -39,6 +39,8 @@ extension ToolsModel: ForcequitterModule {
         AnyView(ToolsView(model: self))
     }
 
+    public var example: String? { "awake 45" }
+
     public func commands(matching query: String) -> [Command] {
         var commands: [Command] = []
         // "awake 45" or "awake 2h": a time read straight out of what was typed.

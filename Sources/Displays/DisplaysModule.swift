@@ -52,6 +52,8 @@ extension DisplaysModel: ForcequitterModule {
         AnyView(DisplaysView(model: self))
     }
 
+    public var example: String? { monitors.contains { $0.reach == .channel } ? "brightness 40" : nil }
+
     public func commands(matching query: String) -> [Command] {
         var commands: [Command] = []
         // "bri 40" or "brightness 40 %": a value to set, read straight out of what was typed.

@@ -68,6 +68,9 @@ public final class LauncherModel: ForcequitterModule {
         pause = context.after(0.15) { [weak self] in self?.search.start(query) }
     }
 
+    public var prompt: String { "App, file, sum or command" }
+    public var example: String? { "1250 + 7.7%" }
+
     public func commands(matching query: String) -> [Command] {
         var commands: [Command] = []
         if let value = Calculator.evaluate(query) {
@@ -80,24 +83,24 @@ public final class LauncherModel: ForcequitterModule {
         }
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard needle.count >= 2 else { return commands }
-        let installed = (apps ?? []).filter { $0.name.localizedCaseInsensitiveContains(needle) }.prefix(6)
-        // What the search found belongs to the text it was started with; the letters typed since narrow it down.
-        let others = found.filter { hit in hit.name.localizedCaseInsensitiveContains(needle) && !installed.contains { $0.path == hit.path } }.prefix(6)
-        for hit in Array(installed) + Array(others) {
-            commands.append(Command(id: "launcher.open.\(hit.path)", title: hit.name, detail: Self.detail(of: hit), icon: .file(hit.path)) { [weak self] in
-                self?.world.open(hit)
-            })
+        // The best few of each, picked by how well they match and not by the alphabet.
+        func best(_ hits: [Hit]) -> ArraySlice<Command> {
+            Command.ranked(hits.map { hit in
+                Command(id: "launcher.open.\(hit.path)", title: hit.name, detail: Self.detail(of: hit), icon: .file(hit.path)) { [weak self] in self?.world.open(hit) }
+            }, for: needle).prefix(6)
         }
-        return commands
+        let installed = apps ?? [], known = Set(installed.map(\.path))
+        // What the search found belongs to the text it was started with; the letters typed since narrow it down.
+        return commands + best(installed) + best(found.filter { !known.contains($0.path) })
     }
 
-    /// What kind of thing a hit is, and for files where it lies.
+    /// What Return does with a hit, and for files where it lies.
     private static func detail(of hit: Hit) -> String {
         let folder = ((hit.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
         switch hit.kind {
-        case .app: return "Application"
-        case .folder: return "Folder in \(folder)"
-        case .file: return folder
+        case .app: return "Opens the app"
+        case .folder: return "Opens the folder in \(folder)"
+        case .file: return "Opens the file in \(folder)"
         }
     }
 }

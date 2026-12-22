@@ -172,8 +172,11 @@ final class ShellModel {
             return host.shortcuts.recording == nil ? Headline(title: "Shortcuts", detail: "They work in every app, also while the panel is closed.")
                 : Headline(title: "Press the keys now.", detail: "With ⌘, ⌥ or ⌃ among them. Esc leaves it as it is.")
         case .palette:
-            return Headline(title: userName.map { "What now, \($0)?" } ?? "What now?",
-                            detail: commands.isEmpty ? "No command matches “\(search)”." : "↩ runs the highlighted command.")
+            // Before anything is typed: what the palette understands, by example.
+            let examples = registry.examples.prefix(3).map { "“\($0)”" }
+            let hint = examples.isEmpty || !search.isEmpty ? "↩ runs the highlighted command."
+                : "Try " + examples.formatted(.list(type: .or).locale(Locale(identifier: "en_US"))) + "."
+            return Headline(title: userName.map { "What now, \($0)?" } ?? "What now?", detail: commands.isEmpty ? "No match for “\(search)”." : hint)
         case nil:
             return registry.current?.headline ?? Headline(title: "Nothing is switched on.")
         }
@@ -198,15 +201,16 @@ final class ShellModel {
     var prompt: String {
         switch overlay {
         case .modules: "Search modules and settings"
-        case .shortcuts, .palette: "Run a command"
-        case nil: registry.current.map { $0.isSearchable ? $0.prompt : "Run a command" } ?? "Search"
+        case .shortcuts, .palette: registry.palettePrompt ?? "Run a command"
+        case nil: registry.current.map { $0.isSearchable ? $0.prompt : registry.palettePrompt ?? "Run a command" } ?? "Search"
         }
     }
 
     /// What the palette lists for the current query, best match first.
     var commands: [Command] {
         let fromModules = registry.commands(matching: search).map { manifest, command in
-            Command(id: command.id, title: command.title, detail: [manifest.title, command.detail].compactMap { $0 }.joined(separator: " · "),
+            // What lives in the palette is no place of its own that a command would lead to.
+            Command(id: command.id, title: command.title, detail: [manifest.placement == .dock ? manifest.title : nil, command.detail].compactMap { $0 }.joined(separator: " · "),
                     icon: command.icon, isAnswer: command.isAnswer) { [weak self] in
                 if command.opensModule { self?.registry.show(manifest.id) }
                 command.run()

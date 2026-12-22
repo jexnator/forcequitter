@@ -121,12 +121,21 @@ public final class Registry {
         Array(live.keys).forEach(switchOff)
     }
 
+    /// The switched-on modules as the palette asks them: those that live in it come first.
+    private var palette: [(manifest: ModuleManifest, module: any ForcequitterModule)] {
+        (running.filter { $0.placement == .palette } + dock).compactMap { manifest in live[manifest.id].map { (manifest, $0.module) } }
+    }
+
     /// What the switched-on modules offer to the palette, each with the module it comes from.
     public func commands(matching query: String) -> [(manifest: ModuleManifest, command: Command)] {
-        running.flatMap { manifest in
-            (live[manifest.id]?.module.commands(matching: query) ?? []).map { (manifest, $0) }
-        }
+        palette.flatMap { entry in entry.module.commands(matching: query).map { (entry.manifest, $0) } }
     }
+
+    /// Placeholder of the palette: what a module that lives in it can be asked for.
+    public var palettePrompt: String? { palette.first { $0.manifest.placement == .palette }?.module.prompt }
+
+    /// What can be typed into the palette, one example per module that has one.
+    public var examples: [String] { palette.compactMap(\.module.example) }
 
     /// Tells every module what is being looked for in the palette, or that the palette closed.
     public func seek(_ query: String?) {
