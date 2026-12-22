@@ -98,6 +98,14 @@ struct ShellTests {
         let shell = Preview.shell([ProcessesPreview.scenes[0].manifest])
         let module = try #require(shell.registry.current)
         #expect(shell.overlay == nil && shell.prompt == "Search")
+        // What a button does stands in the empty field while the pointer is on it, with its key.
+        shell.pointed = "processes.quit"
+        #expect(shell.prompt == "Force quit (↩)")
+        shell.pointed = ShellModel.paletteShortcut
+        #expect(shell.prompt == "Commands of all modules (⌘K)")
+        shell.pointed = "gone"
+        #expect(shell.prompt == "Search", "a button that is not there says nothing")
+        shell.pointed = nil
 
         #expect(press(shell, Code.k, "k", .command))
         #expect(shell.overlay == .palette && shell.prompt == "Run a command")
@@ -397,6 +405,27 @@ struct ShellTests {
         #expect(!shell.keys.hasFocus)
     }
 
+    @Test func theFirstStartShowsAllThereIs() throws {
+        let manifests = [ProcessesPreview.scenes[0].manifest]
+        let host = ModuleHost(root: .off), pulse = Pulse()
+        let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
+        let shell = ShellModel(registry: registry, host: host, pulse: pulse, directory: directory, userName: "Ada")
+        shell.panelDidOpen()
+        shell.welcome()
+        #expect(shell.overlay == .modules && shell.headline.title == "Welcome, Ada.")
+        // It is said once: whoever comes back to the list finds it under its own name.
+        shell.toggleModules()
+        #expect(shell.overlay == nil)
+        shell.toggleModules()
+        #expect(shell.headline.title == "Modules")
+        // Closing the panel ends the welcome as well.
+        shell.toggleModules()
+        shell.welcome()
+        shell.panelDidClose()
+        shell.panelDidOpen()
+        #expect(shell.overlay == nil && !shell.isNew)
+    }
+
     @Test func theShortcutsHaveAPageOfTheirOwn() throws {
         let manifests = [ProcessesPreview.scenes[0].manifest]
         let host = ModuleHost(root: .off), pulse = Pulse()
@@ -540,6 +569,31 @@ struct StatusStripTests {
         #expect(StatusStrip.image([], isDark: true, scale: 2) == nil)
         let image = StatusStrip.image([Indicator(id: "a", text: "34%", gauge: .ring(0.5))], isDark: false, scale: 2)
         #expect((image?.size.height ?? 0) == 18 && (image?.size.width ?? 0) > 30)
+    }
+
+    @Test func theMarkCarriesADotWhileSomethingIsActive() throws {
+        func pixel(_ image: NSImage, _ x: Int, _ y: Int) throws -> NSColor {
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36, bitsPerSample: 8, samplesPerPixel: 4,
+                                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = image.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+            NSGraphicsContext.restoreGraphicsState()
+            return try #require(bitmap.colorAt(x: x, y: y))
+        }
+        // Idle, macOS gives it the ink of the menu bar, and the corner where the dot goes is empty.
+        let idle = Mark.statusImage(lit: false), corner = try pixel(idle, 31, 5)
+        #expect(idle.isTemplate && corner.alphaComponent < 0.1)
+        // With a colour in it, it brings its ink along: white on a dark menu bar, black on a light one.
+        for isDark in [true, false] {
+            let busy = Mark.statusImage(lit: false, busyOnDark: isDark), dot = try pixel(busy, 31, 5), plate = try pixel(busy, 5, 18)
+            #expect(!busy.isTemplate && dot.alphaComponent > 0.9 && dot.blueComponent > dot.greenComponent + 0.2)
+            #expect(plate.alphaComponent > 0.9 && (isDark ? plate.redComponent > 0.9 : plate.redComponent < 0.1))
+        }
+        // Lit, the panel is open and says it better.
+        let lit = try pixel(Mark.statusImage(lit: true, busyOnDark: true), 34, 2)
+        #expect(lit.alphaComponent < 0.1)
     }
 
     @Test func theRailHoldsEveryModuleTheAppShips() {

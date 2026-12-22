@@ -14,6 +14,8 @@ final class Probe: ForcequitterModule {
     var ticks = 0
     /// Stands for an intervention on the system, like keeping the Mac awake.
     var isAwake = false
+    /// Stands for a setting of macOS that was changed once and stays.
+    var isSettled = false
 
     init(context: ModuleContext) {
         self.context = context
@@ -36,7 +38,8 @@ final class Probe: ForcequitterModule {
     var headline: Headline { Headline(title: "Probe") }
 
     var states: [ActiveState] {
-        isAwake ? [ActiveState(id: "awake", symbol: "cup.and.saucer", title: "Awake") { [weak self] in self?.isAwake = false }] : []
+        (isAwake ? [ActiveState(id: "awake", symbol: "cup.and.saucer", title: "Awake") { [weak self] in self?.isAwake = false }] : [])
+            + (isSettled ? [ActiveState(id: "settled", symbol: "gearshape", title: "Settled", isLasting: true) { [weak self] in self?.isSettled = false }] : [])
     }
 
     func view() -> AnyView {
@@ -245,5 +248,16 @@ final class Bench {
         registry.revertAll()
         #expect(registry.states.isEmpty)
         #expect(bench.probe("a")?.isAwake == false && bench.probe("b")?.isAwake == false)
+    }
+
+    @Test func aSettingThatStaysIsNoNewsButGoesBackWithTheRest() {
+        let bench = Bench()
+        let registry = bench.registry(["a", "b"], defaults: ["a", "b"])
+        bench.probe("a")?.isSettled = true
+        #expect(registry.states.map(\.title) == ["Settled"] && registry.ongoing.isEmpty && !registry.isBusy("a"))
+        bench.probe("a")?.isAwake = true
+        #expect(registry.ongoing.map(\.title) == ["Awake"] && registry.isBusy("a") && !registry.isBusy("b"))
+        registry.revertAll()
+        #expect(registry.states.isEmpty && bench.probe("a")?.isSettled == false)
     }
 }

@@ -100,9 +100,12 @@ public final class Registry {
         running.flatMap { live[$0.id]?.module.states ?? [] }
     }
 
-    /// Whether a module is changing something on the system right now.
+    /// What of it is going on, and so worth a sign: a chip, a dot on the rail and one in the menu bar.
+    public var ongoing: [ActiveState] { states.filter { !$0.isLasting } }
+
+    /// Whether something is going on in a module.
     public func isBusy(_ id: ModuleID) -> Bool {
-        live[id]?.module.states.isEmpty == false
+        live[id]?.module.states.contains { !$0.isLasting } == true
     }
 
     /// What the modules want shown in the menu bar.

@@ -124,7 +124,7 @@ private struct Cell: View {
                     Text(Image(systemName: sign)).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.onSignal).frame(height: 28).offset(x: 13)
                 }
                 if let limit { mark(limit, "Limit \(limit) %", at: 4 + room * Double(limit) / 100, of: box.size.width, tint: Theme.tertiary) }
-                if let target { mark(target, "Down to \(target) %\(arrival.map { " at about \($0)" } ?? "")", at: 4 + room * Double(target) / 100, of: box.size.width, tint: Theme.accent) }
+                if let target { mark(target, "\(target) %\(arrival.map { " at about \($0)" } ?? "")", at: 4 + room * Double(target) / 100, of: box.size.width, tint: Theme.accent) }
             }
         }
         .frame(height: limit != nil || target != nil ? 46 : 28)

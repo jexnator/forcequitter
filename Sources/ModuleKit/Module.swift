@@ -117,7 +117,7 @@ public struct Action: Identifiable {
 
     public let id: String
     public let symbol: String
-    /// Tooltip and accessibility label.
+    /// What it does, said in the text field while the pointer is on it. Also its accessibility label.
     public let label: String
     public let role: Role
     public let isEnabled: Bool
@@ -151,12 +151,16 @@ public struct ActiveState: Identifiable {
     public let id: String
     public let symbol: String
     public let title: String
+    /// A setting that was made once and stays, rather than something going on. It goes back with
+    /// everything else, but a sign that is always there would soon say nothing.
+    public let isLasting: Bool
     public let end: @MainActor () -> Void
 
-    public init(id: String, symbol: String, title: String, end: @escaping @MainActor () -> Void) {
+    public init(id: String, symbol: String, title: String, isLasting: Bool = false, end: @escaping @MainActor () -> Void) {
         self.id = id
         self.symbol = symbol
         self.title = title
+        self.isLasting = isLasting
         self.end = end
     }
 }

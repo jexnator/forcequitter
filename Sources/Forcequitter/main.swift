@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let host = ModuleHost(), pulse = Pulse()
         // Creates and starts the modules that are switched on; from here on they react to events.
         let registry = Registry(manifests: Roster.modules, defaults: Roster.defaults, host: host, pulse: pulse)
-        let menuBar = MenuBarController(shell: ShellModel(registry: registry, host: host, pulse: pulse))
+        let shell = ShellModel(registry: registry, host: host, pulse: pulse), menuBar = MenuBarController(shell: shell)
         self.menuBar = menuBar
         self.registry = registry
         self.host = host
@@ -41,11 +41,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             source.resume()
             return source
         }
-        // The very first start shows where the app lives; after that it stays quiet in the menu bar.
+        // The very first start shows where the app lives and what it can do; after that it stays
+        // quiet in the menu bar.
         if !UserDefaults.standard.bool(forKey: "hasLaunched") {
             UserDefaults.standard.set(true, forKey: "hasLaunched")
             // Give macOS a moment to place the new status item, so the panel knows where to hang.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { menuBar.open() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                menuBar.open()
+                shell.welcome()
+            }
         }
     }
 

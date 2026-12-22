@@ -65,10 +65,10 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | `attention(_:)`         | The module came on screen or left it                                       |
 | `stop()`                | Hands back to macOS whatever the module took over. What takes a moment, such as closing a movie or restoring the energy mode, goes through `host.finish`: quitting waits for it, up to 5 seconds |
 | `headline`              | The line under the mark. News that nobody may be looking for goes through `host.announce`: into the header, or onto a card below the status item while the panel is closed |
-| `scopes`, `scope`       | Sub-areas, shown as chips                                                  |
+| `scopes`, `scope`       | The pages of a module, shown as tabs along the bottom                      |
 | `query`, `prompt`       | The composer's search                                                      |
-| `actions`               | Buttons in the composer. Return runs the primary one, ⌘Return the secondary one |
-| `states`                | What the module is changing on the system right now, shown as chips        |
+| `actions`               | Buttons in the composer. Return runs the primary one, ⌘Return the secondary one. The text field says what a button does while the pointer is on it |
+| `states`                | What the module is changing on the system right now: chips in the header, a dot in the rail and in the menu bar, entries behind a right-click. Each can be ended there, and _Everything back to macOS_ ends all of them. One marked `isLasting` is a setting that was made once and stays: it goes back with the rest, but gets no sign |
 | `commands(matching:)`   | Entries for the command palette. A command can be the answer to the query itself, as a sum or `bri 40` |
 | `example`               | Something the palette understands thanks to the module, shown while nothing is typed |
 | `seek(_:)`              | The palette's text changed. Modules whose answers take time start looking here |
@@ -89,7 +89,7 @@ The rule is enforced by construction, then by tests, then by measurement.
 | Measurement  | `make footprint` reports memory, processor time and wakeups of the installed app                       |
 | Displays off | The pulse rests while every display sleeps, from the moment the app starts                              |
 
-The menu bar has a rule of its own. macOS draws a status item again for the menu bar of every display each time it changes, which costs about 45 ms whatever the picture is made of. So a module changes what it shows there only when it has something to say: readings follow at once what moves and after three looks what merely trembles, and a recording shows that it runs, not its seconds.
+The menu bar has a rule of its own. macOS draws a status item again for the menu bar of every display each time it changes, which costs about 45 ms whatever the picture is made of. So a module changes what it shows there only when it has something to say: readings follow at once what moves and after three looks what merely trembles, and a recording shows that it runs, not its seconds. For the same reason the name of an active state never holds a value that runs.
 
 ## Hardware and Versions
 

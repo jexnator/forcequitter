@@ -256,7 +256,7 @@ struct ToolsModelTests {
         let first = room(isLive: true), bench = first.bench, before = bench.power
         first.model.setQuiet(true)
         await first.host.finished()
-        #expect(first.model.isQuiet && first.model.states.map(\.title) == ["Quiet sleep"])
+        #expect(first.model.isQuiet && first.model.states.map(\.title) == ["Quiet sleep"] && first.model.states.allSatisfy(\.isLasting))
         // Every switch this Mac has is off now, per power source, and a switch it lacks was never touched.
         #expect(bench.power == [.battery: [.powernap: false, .tcpkeepalive: false], .charger: [.powernap: false, .tcpkeepalive: false, .womp: false]])
         #expect(stored?.powerBefore == before)

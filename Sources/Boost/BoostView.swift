@@ -15,7 +15,7 @@ struct BoostView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                ListRow(title: "Boost", detail: model.isOn ? model.summary : prospect,
+                ListRow(title: "Boost", detail: model.isOn ? "Until you switch it off, or quit Forcequitter" : prospect,
                         detailTint: model.isOn ? Theme.accent : Theme.tertiary) { SymbolIcon("bolt") } trailing: {
                     Toggle("Boost", isOn: Binding(get: { model.isOn }, set: { model.setOn($0) })).toggleStyle(SwitchStyle())
                 }

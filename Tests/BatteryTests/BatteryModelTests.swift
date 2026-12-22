@@ -142,8 +142,8 @@ struct BatteryModelTests {
 
         model.drain()
         await settle { model.isDraining && model.reading != nil }
-        #expect(bench.calls == [.drain(to: 60)] && model.states.map(\.title) == ["Down to 60 %"])
-        #expect(model.headline == Headline(title: "Running on the battery.", detail: "Down to 60 %, then the adapter comes back."))
+        #expect(bench.calls == [.drain(to: 60)] && model.states.map(\.title) == ["Battery down to 60 %"])
+        #expect(model.headline == Headline(title: "Running on the battery.", detail: "At 60 % the adapter comes back."))
         // Thirty of a hundred parts of 60 Wh at 11.4 W.
         #expect(model.timeToTarget == 95 && context.notes == ["Keeps the Mac awake during a discharge"])
         // Another level while it runs goes over the same line.

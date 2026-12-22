@@ -315,7 +315,7 @@ struct CaptureModelTests {
         bench.decision = { .pin($0) }
         model.shoot(.pick)
         await settle { model.pinned == 1 }
-        #expect(bench.pinned.count == 1 && model.states.map(\.title) == ["1 pin"])
+        #expect(bench.pinned.count == 1 && model.states.map(\.title) == ["1 capture pinned"])
         model.unpinAll()
 
         // Backing out leaves nothing behind.
@@ -432,7 +432,7 @@ struct CaptureModelTests {
         // A pin is a window that stays, so it shows up in what the module holds.
         await settle { bench.slipsGone == bench.slips.count }
         model.togglePin(item)
-        #expect(model.isPinned(item) && model.states.map(\.title) == ["1 pin"] && context.notes == ["Keeps a capture pinned on screen"])
+        #expect(model.isPinned(item) && model.states.map(\.title) == ["1 capture pinned"] && context.notes == ["Keeps a capture pinned on screen"])
         model.togglePin(item)
         #expect(!model.isPinned(item) && bench.taken == 1 && model.states.isEmpty && context.notes.isEmpty)
         // Taken down by the user on the pin itself: nothing left to close.
@@ -1004,14 +1004,14 @@ struct RecordingTests {
         // it is not drawn again every second.
         bench.clock.addTimeInterval(75)
         bench.pulse.beat()
-        #expect(model.indicators == [Indicator(id: "capture.recording", text: "REC", gauge: .ring(1), isAlert: true)] && model.states.map(\.title) == ["Recording 0:00"])
+        #expect(model.indicators == [Indicator(id: "capture.recording", text: "REC", gauge: .ring(1), isAlert: true)] && model.states.map(\.title) == ["Recording"])
         // The seconds are counted while the panel is open, from the moment it opens.
         context.watch(true)
         model.attention(true)
-        #expect(model.states.map(\.title) == ["Recording 1:15"])
+        #expect(model.headline.detail == "1:15 so far. ⌃⌥⇧⌘A ends it from any app.")
         bench.clock.addTimeInterval(2)
         bench.pulse.beat()
-        #expect(model.states.map(\.title) == ["Recording 1:17"] && model.headline.detail == "1:17 so far. ⌃⌥⇧⌘A ends it from any app.")
+        #expect(model.states.map(\.title) == ["Recording"] && model.headline.detail == "1:17 so far. ⌃⌥⇧⌘A ends it from any app.")
         context.watch(false)
         model.attention(false)
         #expect(model.commands(matching: "").first?.title == "End the recording")

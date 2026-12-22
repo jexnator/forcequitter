@@ -8,7 +8,7 @@ import SwiftUI
 public enum BoostModule {
     public static let manifest = ModuleManifest(
         id: "boost", title: "Boost", symbol: "bolt",
-        summary: "The app in front gets the machine",
+        summary: "The app in front runs free, the rest waits",
         reset: {
             // Whatever a run left held back is let go, even if the module is switched off.
             let store = Store<BoostSettings>(file: Files.home.appending(path: "boost.json"))

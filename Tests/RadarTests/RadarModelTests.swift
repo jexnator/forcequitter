@@ -532,7 +532,7 @@ struct RadarModelTests {
         model.actions[0].run()
         await settle { bench.isWaiting }
         #expect(model.isMeasuring && pulse.period == 0.25 && context.notes == ["Follows the measurement of the connection"])
-        #expect(model.states.map(\.title) == ["Measuring"] && model.actions.map(\.label) == ["Call the measurement off"])
+        #expect(model.states.map(\.title) == ["Speed test"] && model.actions.map(\.label) == ["Call the measurement off"])
         // What goes through the line is what the dial shows.
         pulse.beat()
         bench.move(received: 8_000_000, sent: 1_000_000)

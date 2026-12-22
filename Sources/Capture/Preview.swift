@@ -114,6 +114,9 @@ public enum CapturePreview {
         scene("capture-latest", folder: folder()) { model in
             model.unfolded = Export.recent(in: model.world.folder, limit: 1).first
         },
+        scene("capture-pinned", folder: folder()) { model in
+            Export.recent(in: model.world.folder, limit: 1).first.map { model.togglePin(CaptureItem(url: $0)) }
+        },
         scene("capture-recording", folder: folder()) { model in
             model.area = .video
             model.began([(NoTape(), URL(fileURLWithPath: "/dev/null"))], of: desk[0].name)

@@ -9,7 +9,7 @@ import ToolsCore
 public enum ToolsModule {
     public static let manifest = ModuleManifest(
         id: "tools", title: "Tools", symbol: "wrench.and.screwdriver",
-        summary: "Keep awake, present, clean mode, eject, quiet sleep",
+        summary: "Keep awake, present, wipe the keys, eject",
         reset: {
             // Quiet sleep is a setting of the Mac: it goes back to what it was.
             let store = Store<ToolSettings>(file: Files.home.appending(path: "tools.json"))
@@ -40,7 +40,7 @@ extension ToolsModel: ForcequitterModule {
             states.append(ActiveState(id: "tools.awake", symbol: "cup.and.saucer.fill", title: title) { [weak self] in self?.letSleep() })
         }
         if isPresenting { states.append(ActiveState(id: "tools.present", symbol: Self.presentSymbol, title: "Presenting") { [weak self] in self?.present(false) }) }
-        if isQuiet { states.append(ActiveState(id: "tools.quiet", symbol: "moon.zzz.fill", title: "Quiet sleep") { [weak self] in self?.setQuiet(false) }) }
+        if isQuiet { states.append(ActiveState(id: "tools.quiet", symbol: "moon.zzz.fill", title: "Quiet sleep", isLasting: true) { [weak self] in self?.setQuiet(false) }) }
         return states
     }
 

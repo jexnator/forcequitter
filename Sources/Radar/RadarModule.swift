@@ -141,7 +141,7 @@ extension RadarModel: ForcequitterModule {
 
     public var states: [ActiveState] {
         var states: [ActiveState] = []
-        if isMeasuring { states.append(ActiveState(id: "radar.speed", symbol: "gauge.with.dots.needle.67percent", title: "Measuring") { [weak self] in self?.cancelMeasure() }) }
+        if isMeasuring { states.append(ActiveState(id: "radar.speed", symbol: "gauge.with.dots.needle.67percent", title: "Speed test") { [weak self] in self?.cancelMeasure() }) }
         if isFenced {
             states.append(ActiveState(id: "radar.fence", symbol: "nosign", title: barredCount == 1 ? "1 device shut out" : "\(barredCount) devices shut out") { [weak self] in self?.letAllIn() })
         }

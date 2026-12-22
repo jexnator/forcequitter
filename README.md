@@ -205,7 +205,7 @@ Forcequitter is built from source. One command builds, signs and installs it.
 
    This builds a release, signs it with the first code signing identity in your keychain, copies `Forcequitter.app` to `/Applications` and starts it. For a universal app run `make install ARCHS="arm64 x86_64"`.
 
-3. **Open the panel** - Click the octagon in the menu bar. On the very first start the panel opens by itself.
+3. **Open the panel** - Click the octagon in the menu bar. On the very first start the panel opens by itself, with the list of all modules to choose from.
 
 4. **Keep it running** - Open _Modules and settings_ with the button at the top left of the panel and switch on _Launch at login_, so your blocks hold after a restart.
 
@@ -232,11 +232,12 @@ Click the octagon in the menu bar. The rail on the left holds the modules, the b
 | **← → Space**              | With an empty text field: walk through the controls and press or adjust them |
 | **↩** or the white button  | The main action: force quit, arrange, clean, look, record                    |
 | **⌘↩**                     | The second action: block, look closer, show in the Finder                    |
+| **Point at a round button** | The text field says what it does, and its keys                              |
 | **⌘K**                     | Command palette: every command of every module, apps, files and sums         |
 | **⌘,**                     | Modules and settings                                                         |
 | **⌘/**                     | The list of shortcuts that work in every app                                 |
 | **Esc**                    | One step back: the search, the ticks, the pick, then the panel               |
-| **Right-click the icon**   | Menu with settings, root access and _Quit Forcequitter_                      |
+| **Right-click the icon**   | What is active right now, each ended with a click; settings, root access and _Quit Forcequitter_ |
 
 Shortcuts that work in every app, each of which can be given other keys or none in the list of shortcuts:
 
@@ -291,10 +292,10 @@ graph TB
 
 ### Quit That Stays Quit
 
-A program is ended as a whole: main process, helpers, child processes and the launchd jobs behind them. Blocked programs are stopped on every start, and each rule counts how often that happened. The icon is the switch: it springs back when pressed, stays lit while the panel is open and flashes when a blocked program was stopped.
+A program is ended as a whole: main process, helpers, child processes and the launchd jobs behind them. Blocked programs are stopped on every start, and each rule counts how often that happened. The icon is the switch: it springs back when pressed, stays lit while the panel is open and flashes when a blocked program was stopped. A violet dot says that something is active, such as a boost or a recording; what it is stands under the pointer.
 
 <div align="center">
-  <img src="doc/img/menubar.png" alt="Menu bar icon, idle and lit" width="240">
+  <img src="doc/img/menubar.png" alt="Menu bar icon: idle, with something active, lit" width="300">
 </div>
 
 ### The Machine at a Glance
@@ -346,7 +347,7 @@ Radar shows the devices on your network by how fast they answer, says what each 
 
 ### Leaving the Desk, or Staying at It
 
-Lockdown is one press from any app: the screen locks, every microphone and speaker falls silent, the clipboard is cleared and the apps you chose quit. Sealing off goes further. Every network is cut, volumes are ejected, and it stays that way, also if Forcequitter is quit, until you lift it with Touch ID or your password. What could not be done is said, not glossed over.
+Lockdown is one press from any app: the screen locks, every microphone and speaker that can be muted falls silent, the clipboard is cleared and the apps you chose quit. Sealing off goes further. Every network is cut, volumes are ejected, and it stays that way, also if Forcequitter is quit, until you lift it with Touch ID or your password. What could not be done is said, not glossed over.
 
 Tools are for the opposite. The Mac stays awake for half an hour, until 17:30, or until the command in your terminal is done; the kernel says when, nobody keeps looking. Presenting puts a calm surface over the desktop of every display. Clean mode turns the screen black, so that every smudge shows, and takes every key while you wipe. A volume that does not want to go names the app that holds it.
 

@@ -35,6 +35,11 @@ public enum Theme {
     public static let inverse = Color(dark: 0xEFEFEF, light: 0x1A1918)
     public static let onInverse = Color(dark: 0x1D1D1D, light: 0xFAF9F5)
 
+    /// The ink of the menu bar, and the signal colour on it. The menu bar is light or dark with the
+    /// wallpaper behind it, whatever the app looks like.
+    public static func menuBarInk(isDark: Bool) -> Color { isDark ? .white : .black }
+    public static func menuBarSignal(isDark: Bool) -> Color { isDark ? Color(red: 0.72, green: 0.52, blue: 0.96) : Color(red: 0.48, green: 0.26, blue: 0.74) }
+
     public static let hairline = Color(dark: 0xFFFFFF, light: 0x000000, opacity: 0.09)
     /// Rim light of the glass-like controls: bright top edge, faint flanks, a glint at the bottom.
     public static let rim = LinearGradient(

@@ -34,7 +34,7 @@ extension WindowsModel: ForcequitterModule {
             return Headline(title: profiles.count == 1 ? "1 profile for your windows." : "\(profiles.count) profiles for your windows.", detail: "This desk: \(setup.title).")
         case .places:
             guard let window = target else {
-                return Headline(title: "No window in front.", detail: "A place is for the window you look at. Profiles hold the windows of every desktop.")
+                return Headline(title: "No window in front.", detail: "Places are for the window in front. Profiles hold all of them.")
             }
             let place = [window.title.isEmpty ? nil : window.title, setup.desk(for: window.frame)?.name].compactMap { $0 }.joined(separator: " · ")
             return Headline(title: selection == nil ? "\(window.appName) is in front." : window.appName, detail: place)

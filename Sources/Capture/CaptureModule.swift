@@ -47,10 +47,11 @@ extension CaptureModel: ForcequitterModule {
     public var states: [ActiveState] {
         var states: [ActiveState] = []
         if isRecording {
-            states.append(ActiveState(id: "capture.recording", symbol: "record.circle", title: "Recording \(Movie.clock(elapsed))") { [weak self] in self?.stopRecording() })
+            // Without its time: that is only counted while the panel is open, and the menu bar says this too.
+            states.append(ActiveState(id: "capture.recording", symbol: "record.circle", title: "Recording") { [weak self] in self?.stopRecording() })
         }
         if pinned > 0 {
-            states.append(ActiveState(id: "capture.pins", symbol: "pin.fill", title: pinned == 1 ? "1 pin" : "\(pinned) pins") { [weak self] in self?.unpinAll() })
+            states.append(ActiveState(id: "capture.pins", symbol: "pin.fill", title: pinned == 1 ? "1 capture pinned" : "\(pinned) captures pinned") { [weak self] in self?.unpinAll() })
         }
         return states
     }
@@ -108,8 +109,8 @@ extension CaptureModel: ForcequitterModule {
 
 struct CaptureView: View {
     let model: CaptureModel
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// What the pointer is on in the plan of the displays, in words.
     @State private var meant: String?
 

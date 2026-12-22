@@ -7,7 +7,7 @@ import SwiftUI
 public enum BatteryModule {
     public static let manifest = ModuleManifest(
         id: "battery", title: "Battery", symbol: "battery.25percent",
-        summary: "How long it lasts, what draws on it, how it ages",
+        summary: "How long it lasts, and what drains it",
         probe: { Battery.reading() == nil ? .unavailable("This Mac has no battery.") : .ready }
     ) { BatteryModel(context: $0) }
 }
@@ -17,7 +17,7 @@ extension BatteryModel: ForcequitterModule {
         if let notice { return notice }
         guard let reading else { return Headline(title: "One moment.", detail: "Asking the battery.") }
         if isDraining {
-            return Headline(title: "Running on the battery.", detail: "Down to \(target) %, then the adapter comes back.")
+            return Headline(title: "Running on the battery.", detail: "At \(target) % the adapter comes back.")
         }
         let level = "\(reading.charge) %", unknown = "macOS is still working out how long."
         switch reading.standing(limit: facts.limit) {
@@ -45,7 +45,7 @@ extension BatteryModel: ForcequitterModule {
     public var isSearchable: Bool { false }
 
     public var states: [ActiveState] {
-        isDraining ? [ActiveState(id: "battery.drain", symbol: "battery.50percent", title: "Down to \(target) %") { [weak self] in self?.stop() }] : []
+        isDraining ? [ActiveState(id: "battery.drain", symbol: "battery.50percent", title: "Battery down to \(target) %") { [weak self] in self?.stop() }] : []
     }
 
     public func view() -> AnyView {

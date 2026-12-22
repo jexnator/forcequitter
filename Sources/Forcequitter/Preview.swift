@@ -191,13 +191,15 @@ enum Preview {
                       to: directory.appending(path: "strip-\(isDark ? "dark" : "light").png"))
             }
         }
+        if wanted("menubar") {
+            write(render(MenuBarSample(), size: CGSize(width: 150, height: 24), appearance: .aqua), to: directory.appending(path: "menubar.png"))
+        }
         guard only == nil else { return true }
         // The same panel as a short film for the README.
         writeGIF(ProcessesPreview.film.map { frame in
             (render(Backdrop(panel: panel(of: shell([frame.scene.manifest], root: frame.scene.root))), size: Backdrop.size, appearance: .darkAqua), frame.seconds)
         }, to: directory.appending(path: "demo.gif"))
         write(render(AppIcon(), size: CGSize(width: 512, height: 512), appearance: .darkAqua), to: directory.appending(path: "icon.png"))
-        write(render(MenuBarSample(), size: CGSize(width: 120, height: 24), appearance: .aqua), to: directory.appending(path: "menubar.png"))
         return true
     }
 
@@ -267,14 +269,21 @@ enum Preview {
         let rosterOff = shell(everything)
         for manifest in everything.dropFirst() { rosterOff.setEnabled(manifest.id, false) }
         rosterOff.toggleModules()
+        // The very first start, as it really is: what is on by itself, and all there is to choose from.
+        let first = shell(everything)
+        for manifest in everything where !Roster.defaults.contains(manifest.id) { first.setEnabled(manifest.id, false) }
+        first.welcome()
         // Every shortcut the modules offer, as the list of shortcuts holds them.
         let keys = shell([processes, CaptureModule.manifest, WindowsModule.manifest, SoundModule.manifest])
         keys.openShortcuts()
+        // The pointer on a button of the composer, which then says what it does.
+        let pointing = shell([processes])
+        pointing.pointed = "processes.block"
         // The module with the most areas next to the rail, where its tabs have the least room.
         let tabs = shell([processes, standIn(planned[0])])
-        return [("check-tabs", tabs), ("modules", modules), ("palette", palette("sy")), ("palette-all", palette("", [ToolsPreview.scenes[0].manifest])),
+        return [("check-tabs", tabs), ("check-pointing", pointing), ("modules", modules), ("palette", palette("sy")), ("palette-all", palette("", [ToolsPreview.scenes[0].manifest])),
                 ("palette-sum", palette("1250 + 7.7%")), ("palette-complete", palette("cal")), ("palette-verb", palette("quit hu")), ("palette-none", palette("zzz")),
-                ("check-dock", dock), ("check-dock-full", full), ("check-roster", roster), ("check-roster-modules", rosterList), ("check-roster-off", rosterOff), ("check-shortcuts", keys),
+                ("check-dock", dock), ("check-dock-full", full), ("check-roster", roster), ("check-roster-modules", rosterList), ("check-roster-off", rosterOff), ("welcome", first), ("check-shortcuts", keys),
                 ("check-chips", chips), ("check-chips-many", manyChips), ("check-modules", sheet), ("check-nothing-on", nothing)]
     }
 
@@ -392,8 +401,8 @@ private struct AppIcon: View {
     }
 }
 
-/// The status item at its real size, idle and lit, to judge it at 18 points.
-/// The readings in the menu bar the way they sit there, calm and with one out of the ordinary.
+/// The readings in the menu bar the way they sit there, one of them out of the ordinary: with
+/// something active, and with the panel open.
 private struct StripSample: View {
     let isDark: Bool
 
@@ -408,7 +417,7 @@ private struct StripSample: View {
         // The very picture the status item is given: the readings and the mark as one.
         HStack(spacing: 14) {
             if let strip = StatusStrip.image(Self.indicators, isDark: isDark, scale: 2) {
-                Image(nsImage: StatusStrip.joined(strip, with: Mark.statusImage(lit: false), isDark: isDark, scale: 2))
+                Image(nsImage: StatusStrip.joined(strip, with: Mark.statusImage(lit: false, busyOnDark: isDark), isDark: isDark, scale: 2))
                 Image(nsImage: StatusStrip.joined(strip, with: Mark.statusImage(lit: true), isDark: isDark, scale: 2))
             }
         }
@@ -417,16 +426,18 @@ private struct StripSample: View {
     }
 }
 
+/// The status item at its real size, to judge it at 18 points: idle, with something active, and lit.
 private struct MenuBarSample: View {
     var body: some View {
         HStack(spacing: 14) {
             Image(nsImage: Mark.statusImage(lit: false))
+            Image(nsImage: Mark.statusImage(lit: false, busyOnDark: false))
             Image(nsImage: Mark.statusImage(lit: true))
             Image(systemName: "wifi")
             Image(systemName: "battery.75percent")
         }
         .foregroundStyle(.black)
-        .frame(width: 120, height: 24)
+        .frame(width: 150, height: 24)
         .background(Color(white: 0.92))
     }
 }

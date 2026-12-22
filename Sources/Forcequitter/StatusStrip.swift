@@ -1,4 +1,5 @@
 import AppKit
+import DesignKit
 import ModuleKit
 import SwiftUI
 
@@ -18,8 +19,8 @@ struct StatusStrip: View {
     /// Height of every gauge: what the digits next to it measure from baseline to top.
     private static let height: CGFloat = 10.5
 
-    private var ink: Color { isDark ? .white : .black }
-    private var signal: Color { isDark ? Color(red: 0.72, green: 0.52, blue: 0.96) : Color(red: 0.48, green: 0.26, blue: 0.74) }
+    private var ink: Color { Theme.menuBarInk(isDark: isDark) }
+    private var signal: Color { Theme.menuBarSignal(isDark: isDark) }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 11) {
@@ -137,7 +138,7 @@ extension StatusStrip {
         let frame = CGRect(x: size.width - mark.size.width, y: snap((height - mark.size.height) / 2), width: mark.size.width, height: mark.size.height)
         mark.draw(in: frame)
         if mark.isTemplate {
-            (isDark ? NSColor.white : NSColor.black).set()
+            NSColor(Theme.menuBarInk(isDark: isDark)).set()
             frame.fill(using: .sourceAtop)
         }
         NSGraphicsContext.restoreGraphicsState()

@@ -7,7 +7,8 @@ import SwiftUI
 /// Owns the status item and the panel that drops down from it.
 ///
 /// The status item is the kill switch itself: it dips and springs back when pressed, stays lit
-/// while the panel is open, and flashes whenever a blocked program is stopped.
+/// while the panel is open, flashes whenever a blocked program is stopped, and carries a dot for
+/// as long as a module is changing something on the Mac.
 @MainActor
 final class MenuBarController: NSObject, NSWindowDelegate {
     private let shell: ShellModel
@@ -17,7 +18,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private let toast = Toast()
     private var closedAt = Date.distantPast
     /// What the status item shows right now, to redraw only when it changes.
-    private var shown: (indicators: [Indicator], isDark: Bool) = ([], true)
+    private var shown: (indicators: [Indicator], states: [String], isDark: Bool) = ([], [], true)
     /// The readings as they were last drawn, and how the mark stands: the two parts of the
     /// item's one picture.
     private var strip: NSImage?
@@ -63,35 +64,43 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         appearance = button.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.show(self.shown.indicators)
+                self.show(self.shown.indicators, self.shown.states)
             }
         }
-        button.toolTip = "Forcequitter"
+        button.toolTip = ShellModel.name
         button.target = self
         button.action = #selector(clicked)
         // Like a real switch and like native menus, it acts when pressed, not when released.
         button.sendAction(on: [.leftMouseDown, .rightMouseUp])
     }
 
-    /// Puts the readings the modules ask for to the left of the mark, and follows them as they change.
+    /// Puts the readings the modules ask for to the left of the mark, says whether anything is
+    /// active, and follows both as they change.
     private func showIndicators() {
-        show(withObservationTracking {
-            shell.registry.indicators
+        let (indicators, states) = withObservationTracking {
+            (shell.registry.indicators, shell.registry.ongoing.map(\.title))
         } onChange: { [weak self] in
             Task { @MainActor in self?.showIndicators() }
-        })
+        }
+        show(indicators, states)
     }
 
-    /// Draws the readings anew if they or the ink of the menu bar changed.
-    private func show(_ indicators: [Indicator]) {
+    /// Draws the item anew if the readings, the dot or the ink of the menu bar changed.
+    private func show(_ indicators: [Indicator], _ states: [String]) {
         guard let button = item.button else { return }
+        if states != shown.states { button.toolTip = ([ShellModel.name] + states).joined(separator: "\n") }
         // The menu bar is light or dark with the wallpaper behind it, whatever the app looks like.
         let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .vibrantDark, .aqua, .vibrantLight]).map { $0 == .darkAqua || $0 == .vibrantDark } ?? true
-        guard indicators != shown.indicators || isDark != shown.isDark else { return }
-        shown = (indicators, isDark)
-        strip = StatusStrip.image(indicators, isDark: isDark, scale: button.window?.backingScaleFactor ?? 2)
+        let before = shown
+        shown = (indicators, states, isDark)
+        if indicators != before.indicators || isDark != before.isDark {
+            strip = StatusStrip.image(indicators, isDark: isDark, scale: button.window?.backingScaleFactor ?? 2)
+        } else if states.isEmpty == before.states.isEmpty {
+            return
+        }
         draw()
-        button.setAccessibilityValue(indicators.isEmpty ? nil : indicators.map(\.text).joined(separator: ", "))
+        let words = indicators.map(\.text) + states
+        button.setAccessibilityValue(words.isEmpty ? nil : words.joined(separator: ", "))
     }
 
     /// Draws the item. With readings, they and the mark are one picture. AppKit draws a status
@@ -99,7 +108,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     /// included; a single picture at the sharpness of the screen is the cheapest thing to hand it.
     private func draw() {
         guard let button = item.button else { return }
-        let symbol = Mark.statusImage(lit: mark.lit, scale: mark.scale)
+        let symbol = Mark.statusImage(lit: mark.lit, scale: mark.scale, busyOnDark: shown.states.isEmpty ? nil : shown.isDark)
         guard let strip else {
             item.length = NSStatusItem.squareLength
             return button.image = symbol
@@ -282,11 +291,18 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         return view.subviews.flatMap(scrollViews(in:))
     }
 
-    /// The menu behind a right-click on the status item: the settings that should be reachable
-    /// without opening the panel.
+    /// The menu behind a right-click on the status item: what is active, each to be ended with a
+    /// click, and the settings that should be reachable without opening the panel.
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        let states = shell.registry.states
+        if !states.isEmpty {
+            menu.addItem(.sectionHeader(title: "Active, a Click Ends It"))
+            for state in states { menu.addItem(ActionItem(state.title, isOn: true) { state.end() }) }
+            if states.count > 1 { menu.addItem(ActionItem("Everything Back to macOS") { [shell] in shell.registry.revertAll() }) }
+            menu.addItem(.separator())
+        }
         menu.addItem(ActionItem("Modules and Settings…") { [weak self] in
             self?.open()
             if self?.shell.overlay != .modules { self?.shell.toggleModules() }
@@ -297,7 +313,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         menu.addItem(root)
         menu.addItem(.separator())
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development build"
-        let about = NSMenuItem(title: "Forcequitter \(version)", action: nil, keyEquivalent: "")
+        let about = NSMenuItem(title: "\(ShellModel.name) \(version)", action: nil, keyEquivalent: "")
         about.isEnabled = false
         menu.addItem(about)
         menu.addItem(ActionItem("Quit Forcequitter", key: "q") { NSApplication.quit() })

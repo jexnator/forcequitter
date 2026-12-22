@@ -58,9 +58,13 @@ public struct Mark: View {
 
     /// Artwork for the status item. Idle, it is a template silhouette with the symbol left open, so
     /// macOS tints it like every other menu bar icon. Lit, it shows its real colours.
-    /// - Parameter scale: Size of the mark within its frame; animated to make the switch feel pressed.
-    @MainActor public static func statusImage(lit: Bool, scale: CGFloat = 1) -> NSImage {
-        let signal = NSColor(Theme.signal), ink = NSColor(Theme.onSignal)
+    /// - Parameters:
+    ///   - scale: Size of the mark within its frame; animated to make the switch feel pressed.
+    ///   - busyOnDark: Given while something is active: whether the menu bar is a dark one. The mark
+    ///     then carries a dot in the signal colour where its plate has a corner cut off. A picture
+    ///     with a colour in it is no template any more, so it brings the ink along.
+    @MainActor public static func statusImage(lit: Bool, scale: CGFloat = 1, busyOnDark: Bool? = nil) -> NSImage {
+        let signal = NSColor(Theme.signal), ink = NSColor(Theme.onSignal), busyOnDark = lit ? nil : busyOnDark
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             let frame = rect.insetBy(dx: rect.width / 2 - 8 * scale, dy: rect.height / 2 - 8 * scale)
@@ -76,11 +80,21 @@ public struct Mark: View {
                 // Even-odd turns the symbol into a hole in the plate.
                 context.addPath(plate)
                 context.addPath(symbol)
+                if let busyOnDark { context.setFillColor(NSColor(Theme.menuBarInk(isDark: busyOnDark)).cgColor) }
                 context.fillPath(using: .evenOdd)
+            }
+            if let busyOnDark {
+                let dot = CGRect(x: rect.maxX - 5, y: rect.minY, width: 5, height: 5)
+                // A gap around it, or it would grow together with the plate. It ends before the symbol.
+                context.setBlendMode(.clear)
+                context.fillEllipse(in: dot.insetBy(dx: -1, dy: -1))
+                context.setBlendMode(.normal)
+                context.setFillColor(NSColor(Theme.menuBarSignal(isDark: busyOnDark)).cgColor)
+                context.fillEllipse(in: dot)
             }
             return true
         }
-        image.isTemplate = !lit
+        image.isTemplate = !lit && busyOnDark == nil
         image.accessibilityDescription = "Forcequitter"
         return image
     }

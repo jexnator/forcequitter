@@ -47,14 +47,19 @@ final class ShellModel {
     private(set) var overlay: Overlay? {
         didSet {
             sync()
+            if overlay != .modules { isNew = false }
             // Modules that look things up for the palette start with it and stop with it.
             if overlay == .palette { registry.seek(search) } else if oldValue == .palette { registry.seek(nil) }
         }
     }
+    /// The app was started for the very first time, and the list of modules is its welcome.
+    private(set) var isNew = false
     /// What was typed while the palette or the list of modules is up.
     private(set) var search = ""
     /// Index of the palette row that Return runs.
     private(set) var highlighted = 0
+    /// The button of the composer that the pointer is on.
+    var pointed: String?
     /// Something the shell itself has to say; takes the place of the module's headline for a moment.
     private(set) var notice: Headline?
     /// The name of the shell's own shortcut in the list of shortcuts, and of the shell as the one who offers it.
@@ -146,6 +151,12 @@ final class ShellModel {
         if let place { registry.module(id)?.visit(place) }
     }
 
+    /// The first thing anybody sees: all there is, to choose from.
+    func welcome() {
+        overlay = .modules
+        isNew = true
+    }
+
     func toggleModules() {
         // With nothing switched on there is nothing to return to.
         overlay = overlay == .modules && registry.current != nil ? nil : .modules
@@ -177,6 +188,8 @@ final class ShellModel {
     var headline: Headline {
         if let notice { return notice }
         switch overlay {
+        case .modules where isNew:
+            return Headline(title: userName.map { "Welcome, \($0)." } ?? "Welcome.", detail: "Switch on what you need. What is off costs nothing.")
         case .modules:
             return Headline(title: "Modules", detail: "What is off costs nothing: no timer, no observer, no memory.")
         case .shortcuts:
@@ -209,8 +222,25 @@ final class ShellModel {
         }
     }
 
+    /// The buttons in the composer: those of the module on screen.
+    var actions: [Action] { overlay == nil ? registry.current?.actions ?? [] : [] }
+
+    /// What a button of the composer does, and the key that does the same.
+    func label(of action: Action) -> String {
+        switch action.role {
+        case .primary: "\(action.label) (↩)"
+        case .secondary: "\(action.label) (⌘↩)"
+        case .leading: action.label
+        }
+    }
+
+    static let paletteLabel = "Commands of all modules (⌘K)"
+
+    /// What the empty text field says: what the button under the pointer does, or else what to type.
     var prompt: String {
-        switch overlay {
+        if pointed == Self.paletteShortcut { return Self.paletteLabel }
+        if let pointed, let action = actions.first(where: { $0.id == pointed }) { return label(of: action) }
+        return switch overlay {
         case .modules: "Search modules and settings"
         case .shortcuts, .palette: registry.palettePrompt ?? "Run a command"
         case nil: registry.current.map { $0.isSearchable ? $0.prompt : registry.palettePrompt ?? "Run a command" } ?? "Search"

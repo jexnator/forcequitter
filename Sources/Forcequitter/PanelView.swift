@@ -65,11 +65,8 @@ private struct Header: View {
     @State private var isPressed = false
 
     var body: some View {
-        let headline = shell.headline
-        // What Forcequitter is doing to the system right now takes the place of the small print,
-        // unless there is news to read.
-        let states = shell.overlay == nil && shell.notice == nil && !headline.isAlert ? shell.registry.states : []
-        VStack(spacing: 10) {
+        let headline = shell.headline, states = shell.overlay == nil ? shell.registry.ongoing : []
+        VStack(spacing: 6) {
             ZStack {
                 HStack {
                     // One button for the way in and the way back, so that it stays the same control
@@ -108,25 +105,33 @@ private struct Header: View {
                     // Long program names shrink first and lose their middle last.
                     .minimumScaleFactor(0.62)
                     .truncationMode(.middle)
-                if states.isEmpty {
-                    small(headline).font(.system(size: 12))
-                } else {
-                    StateChips(states: states).padding(.top, 2)
+                // Below the small print, what Forcequitter is doing to the system right now. Only
+                // a message that needs the room for a second line of its own goes before it.
+                ViewThatFits(in: .vertical) {
+                    if !states.isEmpty {
+                        VStack(spacing: 5) {
+                            if headline.detail != nil { small(headline, lines: 1) }
+                            StateChips(states: states)
+                        }
+                    }
+                    small(headline, lines: 2)
                 }
+                .font(.system(size: 12))
             }
-            // Fixed height with room for two lines of detail: the list below never jumps when the message changes.
-            .frame(height: 64, alignment: .top)
+            // Fixed height with room for all of it: the list below never jumps when the message
+            // changes, or when something starts or ends.
+            .frame(height: 72, alignment: .top)
             .frame(maxWidth: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: headline)
             .accessibilityElement(children: .contain)
         }
         .padding(.horizontal, 14)
-        .padding(.top, 14)
+        .padding(.top, 12)
     }
 
     /// The small print, and what can be done about it: behind it if both fit on a line, else on
     /// a line of its own.
-    @ViewBuilder private func small(_ headline: Headline) -> some View {
+    @ViewBuilder private func small(_ headline: Headline, lines: Int) -> some View {
         let detail = headline.detail.map { Text($0.holdingUnits).foregroundStyle(Theme.tertiary) }
         if let offer = headline.offer {
             let button = Button(offer.title, action: offer.run).buttonStyle(.plain).foregroundStyle(Theme.accent).fixedSize()
@@ -135,7 +140,8 @@ private struct Header: View {
                 VStack(spacing: 3) { detail.lineLimit(1).minimumScaleFactor(0.85); button }
             }
         } else {
-            detail.lineLimit(2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            // Rather a little smaller than cut off.
+            detail.lineLimit(lines).minimumScaleFactor(lines == 1 ? 0.8 : 1).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -177,7 +183,7 @@ private struct StateChips: View {
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.tertiary)
             }
             .padding(.horizontal, 9)
-            .frame(height: 24)
+            .frame(height: 22)
             .background(Theme.highlight, in: Capsule(style: .circular))
             .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
             .contentShape(Capsule(style: .circular))
