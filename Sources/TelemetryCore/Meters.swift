@@ -7,16 +7,16 @@ import IOKit
 private let machine = mach_host_self()
 
 /// Processor load, from the kernel's tick counters per core.
-struct ProcessorMeter {
+public struct ProcessorMeter: Sendable {
     private var before: [[UInt32]] = []
-    let isEfficiency: [Bool]
+    public let isEfficiency: [Bool]
 
-    init() {
+    public init() {
         isEfficiency = Self.kinds()
     }
 
     /// Load per core since the last call. The first call has nothing to compare with and reports zero.
-    mutating func load() -> [Double] {
+    public mutating func load() -> [Double] {
         var count: natural_t = 0, info: processor_info_array_t?, size: mach_msg_type_number_t = 0
         guard host_processor_info(machine, PROCESSOR_CPU_LOAD_INFO, &count, &info, &size) == KERN_SUCCESS, let info else { return [] }
         defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(size) * vm_size_t(MemoryLayout<integer_t>.stride)) }

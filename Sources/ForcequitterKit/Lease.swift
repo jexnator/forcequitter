@@ -30,7 +30,7 @@ public final class Peer: @unchecked Sendable {
     }
 }
 
-/// A change to the hardware that the helper keeps up for one connected app.
+/// A change to the hardware that the helper keeps up for a connected app.
 ///
 /// Fan speeds and power-adapter state do not undo themselves, so nothing of the kind is ever set
 /// and forgotten. It is held: for as long as the app that asked stays connected and the helper's
@@ -48,7 +48,7 @@ public final class Lease: @unchecked Sendable {
     private let check: @Sendable () -> Bool
     private let release: @Sendable () -> Void
     private var timer: DispatchSourceTimer?
-    private weak var holder: Peer?
+    private var holders: [Peer] = []
 
     /// - Parameters:
     ///   - name: One word, also the name of the marker file.
@@ -71,9 +71,17 @@ public final class Lease: @unchecked Sendable {
 
     /// Starts holding for a peer, or passes a lease that is already held on to it.
     public func begin(for peer: Peer) {
-        holder?.onEnd(name, nil)
-        holder = peer
-        peer.onEnd(name) { [weak self] in self?.end() }
+        holders.forEach { $0.onEnd(name, nil) }
+        holders = []
+        join(peer) { [weak self] in self?.end() }
+    }
+
+    /// Starts holding for a peer, next to those it is held for already.
+    /// - Parameter onLeave: The peer is gone. What it held is the caller's to take back: with
+    ///   `leave` while others hold on, with `end` otherwise.
+    public func join(_ peer: Peer, onLeave: @escaping @Sendable () -> Void) {
+        if !holders.contains(where: { $0 === peer }) { holders.append(peer) }
+        peer.onEnd(name, onLeave)
         guard timer == nil else { return }
         FileManager.default.createFile(atPath: marker.path, contents: nil)
         Self.active += 1
@@ -81,25 +89,33 @@ public final class Lease: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             guard let self, !check() else { return }
             // Taken back by the helper's own judgement: the app is told by losing the line.
-            let peer = holder
-            end()
-            peer?.drop()
+            end().forEach { $0.drop() }
         }
         timer.schedule(deadline: .now() + period, repeating: period, leeway: .milliseconds(200))
         timer.resume()
         self.timer = timer
     }
 
+    /// One of several lets go; the others hold on.
+    public func leave(_ peer: Peer) {
+        peer.onEnd(name, nil)
+        holders.removeAll { $0 === peer }
+    }
+
     /// Takes the change back and stops looking after it. Safe to call at any time.
-    public func end() {
-        holder?.onEnd(name, nil)
-        holder = nil
+    /// - Returns: Whom it was held for until now.
+    @discardableResult
+    public func end() -> [Peer] {
+        let holders = holders
+        self.holders = []
+        holders.forEach { $0.onEnd(name, nil) }
         release()
-        guard let timer else { return }
+        guard let timer else { return holders }
         timer.cancel()
         self.timer = nil
         Self.active -= 1
         try? FileManager.default.removeItem(at: marker)
+        return holders
     }
 
     /// Called once when the helper starts. A marker without a lease means the last helper died

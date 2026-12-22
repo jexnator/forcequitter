@@ -100,6 +100,10 @@ public struct Load: Equatable, Sendable {
 
 /// Turns what processes have used so far into what their programs take right now.
 public struct LoadMeter: Sendable {
+    /// Seconds after which a look says nothing about now any more. So long nobody looked, and what
+    /// came in between is not to be averaged into it.
+    static let memory: TimeInterval = 20
+
     private var last: (usages: [pid_t: Usage], at: TimeInterval)?
     private var cores: [Program.ID: Double] = [:]
 
@@ -109,7 +113,7 @@ public struct LoadMeter: Sendable {
     /// A program none of whose processes could be read has none.
     /// - Parameter now: Seconds on a clock that never jumps.
     public mutating func loads(of programs: [Program], from usages: [pid_t: Usage], at now: TimeInterval) -> [Program.ID: Load] {
-        let before = last.flatMap { now > $0.at ? $0 : nil }
+        let before = last.flatMap { now > $0.at && now - $0.at <= Self.memory ? $0 : nil }
         last = (usages, now)
         var fresh: [Program.ID: Double] = [:], loads: [Program.ID: Load] = [:]
         for program in programs {
@@ -146,5 +150,36 @@ public struct Streak<ID: Hashable & Sendable>: Sendable {
     public mutating func note(_ seen: some Sequence<ID>) -> Set<ID> {
         counts = seen.reduce(into: [:]) { $0[$1] = (counts[$1] ?? 0) + 1 }
         return Set(counts.lazy.filter { $0.value > 1 }.map(\.key))
+    }
+}
+
+/// A program and the processor time it takes.
+public struct Worker: Equatable, Sendable {
+    /// Root of the bundle or the executable.
+    public let path: String
+    public let name: String
+    /// How many processor cores it keeps busy.
+    public let cores: Double
+
+    public init(path: String, name: String, cores: Double) {
+        self.path = path
+        self.name = name
+        self.cores = cores
+    }
+}
+
+/// Finds out who works hardest. What a program takes shows from the second look on.
+public actor WorkMeter {
+    private var meter = LoadMeter()
+
+    public init() {}
+
+    /// Nil at the first look, and while nobody takes enough to be worth a name.
+    /// - Parameter others: Reads what the processes of other users have used, given the user it
+    ///   does not have to look at.
+    public func hardest(others: @Sendable (uid_t) -> [pid_t: Usage] = { Usage.overheard(by: $0) }) -> Worker? {
+        let look = Look.take(others: others), loads = meter.loads(of: look.programs, from: look.usages, at: look.at)
+        let workers = look.programs.compactMap { program in loads[program.id]?.cores.map { Worker(path: program.id, name: program.name, cores: $0) } }
+        return workers.max { $0.cores < $1.cores }.flatMap { $0.cores >= 0.1 ? $0 : nil }
     }
 }

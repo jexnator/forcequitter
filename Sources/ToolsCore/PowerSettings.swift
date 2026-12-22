@@ -16,7 +16,24 @@ public enum PowerSource: String, Codable, CaseIterable, Sendable {
     case battery, charger
 
     var flag: String { self == .battery ? "-b" : "-c" }
-    var heading: String { self == .battery ? "Battery Power:" : "AC Power:" }
+    private var heading: String { self == .battery ? "Battery Power:" : "AC Power:" }
+
+    /// Reads the output of `pmset -g custom`: a heading per power source, then one setting per
+    /// line. What is not a number is left out.
+    static func settings(in text: String) -> [PowerSource: [String: Int]] {
+        var settings: [PowerSource: [String: Int]] = [:], source: PowerSource?
+        for line in text.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let heading = allCases.first(where: { $0.heading == trimmed }) {
+                source = heading
+                continue
+            }
+            let fields = trimmed.split(separator: " ", omittingEmptySubsequences: true)
+            guard let source, fields.count >= 2, let value = Int(fields[1]) else { continue }
+            settings[source, default: [:]][String(fields[0])] = value
+        }
+        return settings
+    }
 }
 
 public typealias PowerProfile = [PowerSource: [PowerSwitch: Bool]]
@@ -28,20 +45,13 @@ public enum PowerSettings {
         parse(Tool.run("/usr/bin/pmset", ["-g", "custom"]) ?? "")
     }
 
-    /// Reads the output of `pmset -g custom`: a heading per power source, then one switch per line.
     static func parse(_ text: String) -> PowerProfile {
-        var profile: PowerProfile = [:], source: PowerSource?
-        for line in text.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let heading = PowerSource.allCases.first(where: { $0.heading == trimmed }) {
-                source = heading
-                continue
+        PowerSource.settings(in: text).compactMapValues { values in
+            let switches = values.reduce(into: [PowerSwitch: Bool]()) { switches, entry in
+                if let key = PowerSwitch(rawValue: entry.key) { switches[key] = entry.value != 0 }
             }
-            let fields = trimmed.split(separator: " ", omittingEmptySubsequences: true)
-            guard let source, fields.count >= 2, let key = PowerSwitch(rawValue: String(fields[0])), let value = Int(fields[1]) else { continue }
-            profile[source, default: [:]][key] = value != 0
+            return switches.isEmpty ? nil : switches
         }
-        return profile
     }
 }
 

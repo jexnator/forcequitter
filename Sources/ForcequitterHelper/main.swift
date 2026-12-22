@@ -1,5 +1,4 @@
 import BatteryCore
-import BoostCore
 import FansCore
 import Foundation
 import ForcequitterKit
@@ -44,7 +43,7 @@ enum Helper {
         router.serve(ProcessesCall.self) { $0.perform() }
         router.serve(UsageCall.self) { $0.perform() }
         router.serve(ToolsCall.self) { $0.perform() }
-        router.serve(BoostCall.self) { $0.perform() }
+        router.serve(EnergyCall.self) { $0.perform() }
         router.serve(FansCall.self) { fans.answer($0, from: $1) }
         router.serve(BatteryCall.self) { battery.answer($0, from: $1) }
         router.serve(LockdownCall.self) { $0.perform() }

@@ -109,9 +109,9 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Displays**  | Brightness, contrast and volume, one display at a time or all together, also with the light in the room; a dimmer for those without a channel; the Mac's keys for every display | Accessibility, for the keys |
 | **Windows**   | Profiles that open your apps and put the windows of every desktop back, at a press or when the desk is connected again; halves and thirds by key or click | Accessibility |
 | **Sound**     | Where sound goes and how loud, also on a display; who plays, who listens and through what; one mute for every microphone, for good if you like; whether a camera is on | Nothing |
-| **Battery**   | Charge, health, heat and power; uses the battery down to a level although plugged in                                      | Root access, for the discharge                |
-| **Fans**      | Cool, full or a speed of your own, with the heat as guard                                                                 | Root access                                   |
-| **Boost**     | The app in front gets the machine; the others are slowed or frozen while they wait                                        | Root access, for High Power Mode              |
+| **Battery**   | How long it lasts, where the power goes and who works hardest; health and heat; uses the battery down to a level although plugged in | Root access, for the discharge and Low Power Mode |
+| **Fans**      | Quiet, cool, full or a curve of your own over the heat, with a guard nothing switches off                                 | Root access                                   |
+| **Boost**     | The app in front gets the fast cores; the others are slowed or frozen while they wait, and the page shows what that wins  | Root access, for fans and High Power Mode     |
 | **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; screen recordings                         | Screen Recording                              |
 | **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for silent devices and the fence |
 | **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
@@ -296,15 +296,17 @@ A program is ended as a whole: main process, helpers, child processes and the la
 
 ### The Machine at a Glance
 
-Load per core, memory and its pressure, graphics, the hottest core, fans and network, calmed for the eye. Any reading can go into the menu bar, where it follows at once what moves and leaves alone what merely trembles. Battery, Fans and Boost act on what the readings show.
+Load per core, memory and its pressure, graphics, the hottest core, fans and network, calmed for the eye. Any reading can go into the menu bar, where it follows at once what moves and leaves alone what merely trembles.
+
+Battery, Fans and Boost act on what the readings show. Battery says until when it lasts and what drinks it. Fans follow a curve you drag into shape. Boost clears the fast cores for the app in front and gives everything back when it ends.
 
 <div align="center">
   <img src="doc/img/strip-dark.png" alt="Readings in the menu bar next to the icon" width="560">
 </div>
 <div align="center">
-  <img src="doc/img/battery-dark.png" alt="Battery with a discharge to a level" width="285">
-  <img src="doc/img/fans-light.png" alt="Fans left to macOS, with the guard" width="285">
-  <img src="doc/img/boost-on-dark.png" alt="Boost: the app in front gets the machine" width="285">
+  <img src="doc/img/battery-dark.png" alt="Battery: how long it lasts and where the power goes" width="285">
+  <img src="doc/img/fans-light.png" alt="Fans: air over heat, with the guard" width="285">
+  <img src="doc/img/boost-on-dark.png" alt="Boost: who has the fast cores, before and now" width="285">
 </div>
 
 ### Windows Back in Place
@@ -441,6 +443,8 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-access`, `--check-helper`              | The permissions macOS grants, and whether the helper answers                  |
 | `--check-displays`, `--check-sound`             | Every display and how it is reached; sound devices and cameras                |
 | `--check-fans`, `--check-radar`, `--check-speed` | Fans and sensors; the devices on the network; a real speed measurement       |
+| `--check-battery`                               | Charge, flow and health next to `pmset`; sets the energy modes to what they are |
+| `--check-boost`                                 | Slows and freezes a program of its own and measures it; what a change of apps costs |
 | `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again                   |
 | `--check-windows`, `--check-windows-move`       | Windows within reach on every desktop; sends two of them aside and back       |
 | `--check-windows-desktops`                      | Brings a small window of its own to another desktop and back                  |

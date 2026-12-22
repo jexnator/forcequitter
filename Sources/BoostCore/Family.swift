@@ -1,23 +1,53 @@
 import CoreAudio
+import CoreGraphics
 import Darwin
+import Hardware
 import ProcessesCore
 
-/// Every process that belongs to an app: what runs out of its bundle, and whatever those started.
-/// Holding back only the process that owns the windows would leave its helpers running at full
-/// speed, and in a browser the helpers are where the work is.
+/// Every process that works for an app: what it started, what runs out of its bundle, and what
+/// macOS runs on its behalf, such as the processes that draw its web pages. Holding back only the
+/// one that owns the windows would leave the rest running at full speed, and in a browser the rest
+/// is where the work is.
 public enum Family {
-    /// - Parameters:
-    ///   - pid: The app's own process.
-    ///   - bundle: Root of its bundle, if it has one.
-    public static func pids(of pid: pid_t, bundle: String?, in entries: [ProcessEntry]) -> [pid_t] {
-        let prefix = bundle.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
-        var members = Set(entries.filter { entry in entry.pid == pid || prefix.map { entry.path.hasPrefix($0) } == true }.map(\.pid))
-        let children = Dictionary(grouping: entries, by: \.parent)
-        var queue = Array(members)
-        while let next = queue.popLast() {
-            for child in children[next] ?? [] where members.insert(child.pid).inserted { queue.append(child.pid) }
+    /// The process a family starts with.
+    public struct Head: Hashable, Sendable {
+        public let pid: pid_t
+        /// Root of its bundle, if it has one.
+        public let bundle: String?
+
+        public init(pid: pid_t, bundle: String?) {
+            self.pid = pid
+            self.bundle = bundle
         }
-        return members.filter { $0 > 1 && $0 != getpid() }.sorted()
+    }
+
+    /// Sorts processes to the heads they work for, each to one at most. A head is a family of its
+    /// own wherever it came from: an app that was started from a terminal is not the terminal's.
+    /// - Parameter patron: Tells which process another one works for.
+    /// - Returns: The members by head, the head included.
+    public static func sort(_ entries: [ProcessEntry], to heads: [Head], patron: (pid_t) -> pid_t? = Responsibility.patron) -> [pid_t: [pid_t]] {
+        let table = Dictionary(entries.map { ($0.pid, $0) }) { first, _ in first }
+        // Where one bundle lies inside another, the inner one is the closer relative.
+        let roots = heads.compactMap { head in head.bundle.map { (path: $0.hasSuffix("/") ? $0 : $0 + "/", pid: head.pid) } }.sorted { $0.path.count > $1.path.count }
+        var owners: [pid_t: pid_t?] = Dictionary(heads.map { ($0.pid, $0.pid) }) { first, _ in first }
+
+        func owner(of pid: pid_t) -> pid_t? {
+            if let known = owners[pid] { return known }
+            // Nobody yet, which also ends a walk in circles.
+            owners.updateValue(nil, forKey: pid)
+            guard let entry = table[pid] else { return nil }
+            let found = (entry.parent > 1 ? owner(of: entry.parent) : nil)
+                ?? roots.first { entry.path.hasPrefix($0.path) }?.pid
+                ?? patron(pid).flatMap(owner)
+            owners.updateValue(found, forKey: pid)
+            return found
+        }
+
+        var families: [pid_t: [pid_t]] = [:]
+        for entry in entries where entry.pid > 1 && entry.pid != getpid() {
+            if let head = owner(of: entry.pid) { families[head, default: []].append(entry.pid) }
+        }
+        return families.mapValues { $0.sorted() }
     }
 }
 
@@ -43,5 +73,20 @@ public enum Audible {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var value: Int32 = 0, size = UInt32(MemoryLayout<Int32>.size)
         return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : 0
+    }
+}
+
+/// Which processes every key press or click passes through before it arrives, as with a tool that
+/// changes what a key does. Those are left alone as well: held back, they would hold back the
+/// keyboard of the whole Mac.
+public enum Gatekeepers {
+    public static func pids() -> Set<pid_t> {
+        var count: UInt32 = 0
+        guard CGGetEventTapList(0, nil, &count) == .success, count > 0 else { return [] }
+        var taps = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(count))
+        guard CGGetEventTapList(count, &taps, &count) == .success else { return [] }
+        // One that only listens is not waited for, and one that watches a single process is that
+        // process's own affair.
+        return Set(taps.prefix(Int(count)).filter { $0.enabled && $0.options == .defaultTap && $0.processBeingTapped == 0 }.map(\.tappingProcess))
     }
 }

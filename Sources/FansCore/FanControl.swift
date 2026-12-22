@@ -20,6 +20,9 @@ public enum FanPlan: Codable, Equatable, Sendable {
         }
     }
 
+    /// Moves air well before macOS would, and gives everything from 90 °C on.
+    public static let cool = FanPlan.curve([.init(heat: 50, share: 0.15), .init(heat: 65, share: 0.4), .init(heat: 80, share: 0.75), .init(heat: 90, share: 1)])
+
     /// Whether the plan is one the helper carries out: finite numbers in their ranges, and a
     /// curve of a few points that goes up with the heat.
     public var isValid: Bool {
@@ -33,7 +36,7 @@ public enum FanPlan: Codable, Equatable, Sendable {
     }
 
     /// The share the plan asks for at a temperature.
-    func share(at heat: Double) -> Double {
+    public func share(at heat: Double) -> Double {
         switch self {
         case .level(let share):
             return share
@@ -55,10 +58,10 @@ public struct FanReport: Codable, Equatable, Sendable {
         case system
         /// Forcequitter holds them at a plan.
         case held
-        /// It got too hot, so the fans went back to macOS.
-        case tooHot
         /// No temperature can be read, so the fans are not touched: they could not be guarded.
         case noSensors
+        /// A fan does not turn the way it was told to. macOS has them all again.
+        case stuck
         /// This Mac did not hand over its fans, or took them back.
         case refused
     }
@@ -66,15 +69,18 @@ public struct FanReport: Codable, Equatable, Sendable {
     public var state: State
     /// Revolutions per minute asked of each fan. Empty unless held.
     public var targets: [Double]
+    /// The heat asks for more air than the plan does, and gets it.
+    public var isGuarding: Bool
     /// The hottest sensor that is watched, in degrees Celsius.
     public var hottest: Double?
     /// For a refusal: at which step, and what the controller answered. Macs differ, and this
     /// is what tells one refusal from another.
     public var detail: String?
 
-    public init(state: State, targets: [Double] = [], hottest: Double? = nil, detail: String? = nil) {
+    public init(state: State, targets: [Double] = [], isGuarding: Bool = false, hottest: Double? = nil, detail: String? = nil) {
         self.state = state
         self.targets = targets
+        self.isGuarding = isGuarding
         self.hottest = hottest
         self.detail = detail
     }
@@ -85,26 +91,33 @@ public struct FanReport: Codable, Equatable, Sendable {
 /// The rules below are not settings. They hold for every plan, because they are applied here and
 /// not in the app:
 /// - Without a temperature to watch, the fans are not touched.
-/// - From 80 °C on the fans turn at least as fast as the heat demands, whatever the plan says,
-///   rising to full speed towards the limit.
-/// - At 95 °C the fans go back to macOS, which then cools the Mac the way Apple built it to.
-/// - Every value is checked by reading it back. A Mac that does not take one keeps its fans.
+/// - From 85 °C on the fans turn at least as fast as the heat demands, whatever the plan says.
+/// - At 95 °C they give everything they have, at once.
+/// - Every value is checked by reading it back. A Mac that does not take one keeps its fans, and
+///   one whose fans do not turn as told gets them back: macOS then cools it as Apple built it to.
 ///
 /// Not safe to share between threads; the helper uses it from its one serial queue only.
 public final class FanControl: @unchecked Sendable {
-    /// At this temperature the fans go back to macOS.
+    /// At this temperature the fans run at full speed.
     public static let limit = 95.0
     /// From here on a floor under the plan rises with the heat.
-    static let floorStart = 80.0
+    public static let floorStart = 85.0
     /// A new share is only written when it differs by this much, so the fans do not hunt.
     private static let step = 0.03
+    /// How many looks a fan has to come up to its speed.
+    private static let patience = 8
 
     private let bus: any SensorControl
     private let thermometer: Thermometer
     private let pause: (TimeInterval) -> Void
-    private var plan: FanPlan?
+    /// What is asked for. The one that wants the most air wins.
+    private var plans: [FanPlan] = []
+    /// The heat the plans go by, evened out.
+    private var calm: Double?
     /// The share each fan was last set to.
     private var shares: [Double] = []
+    /// How many looks in a row each fan turned far slower than it was told to.
+    private var lags: [Int] = []
     /// Whether the switch that makes macOS let go of the fans was set by us.
     private var isUnlocked = false
     private var last = FanReport(state: .system)
@@ -118,7 +131,7 @@ public final class FanControl: @unchecked Sendable {
         self.pause = pause
     }
 
-    public var isHeld: Bool { plan != nil }
+    public var isHeld: Bool { !plans.isEmpty }
 
     /// The hottest of the sensors that matter for the fans.
     private var hottest: Double? {
@@ -138,9 +151,18 @@ public final class FanControl: @unchecked Sendable {
         return ranges.count == count ? ranges : nil
     }
 
-    /// The floor under every plan: nothing below 80 °C, full speed at the limit.
-    static func floor(at heat: Double) -> Double {
+    /// The floor under every plan: nothing while the Mac is cool enough, full speed at the limit.
+    public static func floor(at heat: Double) -> Double {
         min(max((heat - floorStart) / (limit - floorStart), 0), 1)
+    }
+
+    /// Evens out the heat the plans go by. A core that flares up for a second is not worth a gust
+    /// of air, so it follows quickly on the way up and slowly on the way down. At the limit the
+    /// heat counts as it is.
+    private func follow(_ heat: Double) -> Double {
+        let next = heat < Self.limit ? calm.map { $0 + (heat - $0) * (heat > $0 ? 0.25 : 0.06) } ?? heat : heat
+        calm = next
+        return next
     }
 
     public func report() -> FanReport {
@@ -149,17 +171,17 @@ public final class FanControl: @unchecked Sendable {
         return report
     }
 
-    /// Takes the fans over and sets them to a plan.
+    /// Takes the fans over and sets them to whatever of the plans asks for the most air.
     @discardableResult
-    public func hold(_ plan: FanPlan) -> FanReport {
+    public func hold(_ plans: [FanPlan]) -> FanReport {
         // Refused before anything was written: fans we do not hold stay exactly as they are.
         complaint = nil
-        guard plan.isValid, let ranges else {
-            complaint = plan.isValid ? "the fans' keys are not the ones known" : "the plan makes no sense"
+        let isSane = !plans.isEmpty && plans.allSatisfy(\.isValid)
+        guard isSane, let ranges else {
+            complaint = isSane ? "the fans' keys are not the ones known" : "the plan makes no sense"
             return isHeld ? settle(.refused) : leave(.refused)
         }
         guard let heat = hottest else { return isHeld ? settle(.noSensors) : leave(.noSensors) }
-        guard heat < Self.limit else { return isHeld ? settle(.tooHot) : leave(.tooHot) }
         // Apple silicon has a switch that tells macOS's own fan control to stand back. Until it
         // has, the mode of a fan cannot be changed, so that gets a few attempts.
         var attempts = 1
@@ -171,10 +193,10 @@ public final class FanControl: @unchecked Sendable {
             isUnlocked = true
             attempts = 30
         }
-        for index in ranges.indices {
+        for index in ranges.indices where bus.read("F\(index)Md")?.number != 1 {
             guard take(index, attempts: attempts) else { return settle(.refused) }
         }
-        self.plan = plan
+        self.plans = plans
         shares = []
         return apply(at: heat, ranges: ranges)
     }
@@ -185,13 +207,27 @@ public final class FanControl: @unchecked Sendable {
         guard isHeld else { return report() }
         guard let ranges else { return settle(.refused) }
         guard let heat = hottest else { return settle(.noSensors) }
-        guard heat < Self.limit else { return settle(.tooHot) }
         // After sleep the controller starts over with the fans in macOS's hands.
         for index in ranges.indices where bus.read("F\(index)Md")?.number != 1 {
             guard take(index, attempts: 1) else { return settle(.refused) }
             shares = []
         }
+        if let index = lagging(ranges) {
+            complaint = "Fan \(index + 1) turns at \(Int(bus.read("F\(index)Ac")?.number ?? 0)) rpm instead of \(Int(last.targets[index]))."
+            return settle(.stuck)
+        }
         return apply(at: heat, ranges: ranges)
+    }
+
+    /// The first fan that has not come up to its speed for a good while: blocked, broken, or in
+    /// somebody else's hands. A fan that does not tell its speed is not judged.
+    private func lagging(_ ranges: [ClosedRange<Double>]) -> Int? {
+        guard last.targets.count == ranges.count else { return nil }
+        if lags.count != ranges.count { lags = [Int](repeating: 0, count: ranges.count) }
+        for (index, target) in last.targets.enumerated() {
+            lags[index] = bus.read("F\(index)Ac")?.number.map { $0 < target * 0.7 } == true ? lags[index] + 1 : 0
+        }
+        return lags.firstIndex { $0 >= Self.patience }
     }
 
     /// Gives the fans back to macOS. Safe to call when they were never taken.
@@ -215,14 +251,14 @@ public final class FanControl: @unchecked Sendable {
     }
 
     private func apply(at heat: Double, ranges: [ClosedRange<Double>]) -> FanReport {
-        guard let plan else { return report() }
-        let share = max(plan.share(at: heat), Self.floor(at: heat))
+        let calm = follow(heat), wish = plans.map { $0.share(at: calm) }.max() ?? 0, floor = Self.floor(at: calm)
+        let share = max(wish, floor)
         if shares.count != ranges.count { shares = [Double](repeating: -1, count: ranges.count) }
         var targets: [Double] = []
         for (index, range) in ranges.enumerated() {
             let current = shares[index]
-            // Up at once, down only by a real step.
-            let next = current < 0 || share > current || current - share >= Self.step ? share : current
+            // Only by a real step, except for the last one to full speed.
+            let next = abs(share - current) >= Self.step || share >= 1 ? share : current
             let speed = (range.lowerBound + (range.upperBound - range.lowerBound) * next).rounded()
             if next != current {
                 guard let type = bus.read("F\(index)Tg")?.type, let bytes = SensorValue.encode(speed, as: type) else { return settle(.refused) }
@@ -234,12 +270,12 @@ public final class FanControl: @unchecked Sendable {
             }
             targets.append(speed)
         }
-        last = FanReport(state: .held, targets: targets, hottest: heat)
+        last = FanReport(state: .held, targets: targets, isGuarding: floor > wish, hottest: heat)
         return last
     }
 
     private func leave(_ state: FanReport.State) -> FanReport {
-        last = FanReport(state: state, hottest: hottest, detail: state == .refused ? complaint : nil)
+        last = FanReport(state: state, hottest: hottest, detail: [.refused, .stuck].contains(state) ? complaint : nil)
         return last
     }
 
@@ -254,8 +290,10 @@ public final class FanControl: @unchecked Sendable {
             _ = bus.write("Ftst", [0])
             isUnlocked = false
         }
-        plan = nil
+        plans = []
+        calm = nil
         shares = []
+        lags = []
         return leave(state)
     }
 }

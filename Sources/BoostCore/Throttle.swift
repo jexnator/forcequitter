@@ -1,10 +1,12 @@
 import Darwin
 import Foundation
+import ProcessesCore
 
 /// How a program is held back so that another one gets the machine.
 public enum Restraint: String, Codable, Sendable {
     /// Marked as background work: macOS moves it to the efficiency cores, lowers its priority and
-    /// throttles its disk and network use. The program keeps running and stays usable.
+    /// throttles its disk and network use. The program keeps running and stays usable. Whatever
+    /// it starts meanwhile is born with the same mark, and keeps it until that is taken off, too.
     case background
     /// Stopped where it stands, with every byte of its memory kept. It does nothing at all until
     /// it is let go; its windows do not respond meanwhile.
@@ -62,11 +64,14 @@ public struct Ledger: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// Lets go of everything that is still the process it was when it was held back.
+    /// Lets go of everything that is still the process it was when it was held back, and of what
+    /// slowed programs have started since.
     public func release() {
-        for entry in held where Self.startTime(of: entry.pid) == entry.started {
-            Throttle.lift(entry.restraint, from: entry.pid)
-        }
+        let left = held.filter { Self.startTime(of: $0.pid) == $0.started }
+        for entry in left { Throttle.lift(entry.restraint, from: entry.pid) }
+        let slowed = left.filter { $0.restraint == .background }.map { Family.Head(pid: $0.pid, bundle: nil) }
+        guard !slowed.isEmpty else { return }
+        for pid in Family.sort(ProcessTable.snapshot(), to: slowed).values.joined() { Throttle.lift(.background, from: pid) }
     }
 
     /// When a process was started, in seconds since 1970. Nil once it is gone.

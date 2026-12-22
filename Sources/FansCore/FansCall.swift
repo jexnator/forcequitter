@@ -13,10 +13,13 @@ public enum FansCall: HelperCall, Equatable {
     public static let namespace = "fans"
 }
 
-/// Helper side of the fans: carries out the calls and keeps the lease.
+/// Helper side of the fans: carries out the calls and keeps the lease. Several may ask at once,
+/// such as the fans' own page and a boost, each over a line of its own. The fans follow whoever
+/// wants the most air, and go back to macOS with the last of them.
 public final class FanKeeper: @unchecked Sendable {
     private let control: FanControl?
     private let lease: Lease
+    private var plans: [ObjectIdentifier: FanPlan] = [:]
 
     /// - Parameters:
     ///   - bus: The controller; nil on a Mac that has none to open.
@@ -44,14 +47,31 @@ public final class FanKeeper: @unchecked Sendable {
         switch call {
         case .hold(let plan):
             guard plan.isValid else { return nil }
-            let report = control.hold(plan)
-            if report.state == .held { lease.begin(for: peer) } else { lease.end() }
+            plans[ObjectIdentifier(peer)] = plan
+            let report = control.hold(Array(plans.values))
+            if report.state == .held {
+                lease.join(peer) { [weak self, weak peer] in peer.map { self?.leave($0) } }
+            } else {
+                // Whoever asked knows by the answer, everybody else by losing the line.
+                plans = [:]
+                lease.end().filter { $0 !== peer }.forEach { $0.drop() }
+            }
             return report
         case .release:
-            lease.end()
+            leave(peer)
             return control.report()
         case .report:
             return control.report()
         }
+    }
+
+    private func leave(_ peer: Peer) {
+        plans[ObjectIdentifier(peer)] = nil
+        guard !plans.isEmpty else {
+            lease.end()
+            return
+        }
+        lease.leave(peer)
+        control?.hold(Array(plans.values))
     }
 }

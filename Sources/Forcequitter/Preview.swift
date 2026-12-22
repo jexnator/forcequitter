@@ -57,7 +57,7 @@ enum Preview {
             return (scene.name, shell)
         }
         scenes += BoostPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest])
+            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: .on)
             shell.open(scene.manifest.id)
             return (scene.name, shell)
         }

@@ -1,14 +1,13 @@
 import BatteryCore
-import DesignKit
 import ModuleKit
 import SwiftUI
 
-/// The battery: how it stands, how it has aged, the charge limit macOS keeps, and a discharge
-/// down to a level for a battery that sits full on the adapter.
+/// The battery: how long it lasts and what draws on it, how it has aged, and a discharge down to
+/// a level for one that is always plugged in.
 public enum BatteryModule {
     public static let manifest = ModuleManifest(
         id: "battery", title: "Battery", symbol: "battery.25percent",
-        summary: "Charge, health, heat and a discharge",
+        summary: "How long it lasts, what draws on it, how it ages",
         probe: { Battery.reading() == nil ? .unavailable("This Mac has no battery.") : .ready }
     ) { BatteryModel(context: $0) }
 }
@@ -20,19 +19,27 @@ extension BatteryModel: ForcequitterModule {
         if isDraining {
             return Headline(title: "Running on the battery.", detail: "Down to \(target) %, then the adapter comes back.")
         }
-        if reading.isCharging {
-            return Headline(title: "Charging, \(reading.charge) %.", detail: reading.minutesLeft.map { "Full in \(Self.time($0))." } ?? "macOS is still working out how long.")
+        let level = "\(reading.charge) %", unknown = "macOS is still working out how long."
+        switch reading.standing(limit: facts.limit) {
+        case .giving:
+            // macOS warns at ten percent as well.
+            let isLow = reading.charge <= 10
+            guard let minutes = reading.minutesLeft else { return Headline(title: "\(level) left.", detail: unknown, isAlert: isLow) }
+            return Headline(title: "Lasts until about \(clock(minutes)).", detail: "\(Self.span(minutes)) at this pace.", isAlert: isLow)
+        case .charging:
+            guard let minutes = reading.minutesLeft else { return Headline(title: "Charging.", detail: unknown) }
+            return Headline(title: "Charging until about \(clock(minutes)).", detail: "\(Self.span(minutes)) to go.")
+        case .helping:
+            return Headline(title: "The adapter is too weak.", detail: "The Mac draws more than it gives. The battery adds the rest.", isAlert: true)
+        case .held:
+            return Headline(title: "Held at \(level).", detail: "The limit you set in macOS. The adapter powers the Mac.")
+        case .sinking:
+            return Headline(title: "\(level), above your limit.", detail: "macOS lets it run down to \(facts.limit ?? 0) % by itself.")
+        case .full:
+            return Headline(title: "Full.", detail: "The adapter powers the Mac.")
+        case .resting:
+            return Headline(title: "\(level), on the adapter.", detail: "It is not being charged right now.")
         }
-        if reading.isOnAdapter {
-            if let limit = facts.limit, abs(reading.charge - limit) <= 1 {
-                return Headline(title: "Holding at \(reading.charge) %.", detail: "macOS keeps the limit of \(limit) % you set.")
-            }
-            if let limit = facts.limit, reading.charge > limit {
-                return Headline(title: "\(reading.charge) %, above your limit.", detail: "macOS lets it run down to \(limit) % by itself.")
-            }
-            return Headline(title: "\(reading.charge) %, on the adapter.", detail: reading.charge >= 99 ? "The battery is full." : "The battery is not being charged.")
-        }
-        return Headline(title: "\(reading.charge) % left.", detail: reading.minutesLeft.map { "About \(Self.time($0)) at this pace." } ?? "macOS is still working out how long.")
     }
 
     public var isSearchable: Bool { false }
@@ -46,95 +53,40 @@ extension BatteryModel: ForcequitterModule {
     }
 
     public func commands(matching query: String) -> [Command] {
-        var commands = [Command(id: "battery.settings", title: "Open Battery settings", detail: "Charge limit and Low Power Mode", icon: .symbol("battery.75percent")) { [weak self] in
+        var commands = [Command(id: "battery.settings", title: "Open Battery settings", detail: "Charge limit and health", icon: .symbol("battery.75percent")) { [weak self] in
             self?.openSettings()
         }]
+        if canSave {
+            commands.append(Command(id: "battery.save", title: isSaving ? "End Low Power Mode" : "Low Power Mode", detail: isSaving ? "Full speed again" : "Lasts longer, runs slower",
+                                    icon: .symbol("leaf")) { [weak self] in
+                guard let self else { return }
+                setSaving(!isSaving)
+            })
+        }
         if world.canDrain {
             commands.append(isDraining
                 ? Command(id: "battery.stop", title: "Back to the power adapter", icon: .symbol("powerplug")) { [weak self] in self?.stop() }
-                : Command(id: "battery.drain", title: "Use the battery down to \(target) %", detail: "Even while plugged in", icon: .symbol("battery.50percent")) { [weak self] in
+                : Command(id: "battery.drain", title: "Use the battery down to \(target) %", detail: "Although it is plugged in", icon: .symbol("battery.50percent")) { [weak self] in
                     self?.drain()
                 })
         }
         return commands
     }
 
-    /// Hours and minutes the way a clock shows them.
-    static func time(_ minutes: Int) -> String {
-        "\(minutes / 60):" + String(format: "%02d", minutes % 60)
-    }
-}
+    /// Minutes until a discharge has reached its level, as far as that can be told.
+    var timeToTarget: Int? { reading?.minutes(downTo: target) }
 
-struct BatteryView: View {
-    let model: BatteryModel
-
-    var body: some View {
-        if let reading = model.reading {
-            ScrollView {
-                VStack(spacing: 8) {
-                    Readout(title: "Charge", value: "\(reading.charge) %") {
-                        Meter(Double(reading.charge) / 100)
-                        caption(source(reading))
-                    }
-                    HStack(spacing: 8) {
-                        Readout(title: "Health", value: model.facts.health.map { "\($0) %" } ?? "–") { caption(health(reading)) }
-                        Readout(title: "Heat", value: reading.temperature.map { "\(Int($0.rounded())) °C" } ?? "–") {
-                            caption(reading.temperature == nil ? "This Mac does not say" : "Hottest cell")
-                        }
-                    }
-                    Readout(title: "Power", value: reading.load.map { String(format: "%.1f W", $0) } ?? "–") { caption(power(reading)) }
-                    Card {
-                        ListRow(title: "Charge limit", detail: model.facts.limit.map { "macOS holds \($0) %" } ?? "Set in macOS, not here") {
-                            SymbolIcon("gauge.with.needle")
-                        } trailing: {
-                            PillButton("Settings") { model.openSettings() }
-                        }
-                        .padding(-6)
-                    }
-                    if model.world.canDrain {
-                        Card {
-                            VStack(spacing: 8) {
-                                Fader(symbol: "battery.50percent", title: "Use the battery down to", text: "\(model.target) %",
-                                      value: Binding(get: { model.targetShare }, set: { model.targetShare = $0 })) { model.setTarget() }
-                                HStack {
-                                    caption(model.isDraining ? "The adapter is ignored until then" : "Even while plugged in. Never below 20 %.")
-                                    Spacer()
-                                    PillButton(model.isDraining ? "Stop" : "Start") { model.isDraining ? model.stop() : model.drain() }
-                                        .disabled(model.isBusy)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
-        } else {
-            EmptyState("Asking the battery.")
-        }
+    /// The time of day it will be in so many minutes. In steps of five: it is an estimate, and one
+    /// that jumps by a minute with every look would only pretend to be more.
+    func clock(_ minutes: Int) -> String {
+        let time = world.now().addingTimeInterval(Double(minutes) * 60).timeIntervalSinceReferenceDate
+        return Date(timeIntervalSinceReferenceDate: (time / 300).rounded() * 300).formatted(date: .omitted, time: .shortened)
     }
 
-    private func source(_ reading: BatteryReading) -> String {
-        if model.isDraining { return "On the battery, adapter ignored" }
-        if reading.isCharging { return "Charging" + (reading.adapterWatts.map { " from a \($0) W adapter" } ?? "") }
-        if reading.isOnAdapter { return "On the adapter, not charging" }
-        return "On the battery"
-    }
-
-    private func health(_ reading: BatteryReading) -> String {
-        let parts = [reading.cycles.map { "\($0) cycles" }, model.facts.condition].compactMap { $0 }
-        return parts.isEmpty ? "macOS does not say" : parts.joined(separator: " · ")
-    }
-
-    private func power(_ reading: BatteryReading) -> String {
-        var parts = ["What the Mac draws right now"]
-        // Taken from the battery, the flow is the figure above: said in words, not twice in numbers.
-        if let flow = reading.flow, abs(flow) >= 0.1 { parts = [flow > 0 ? String(format: "%.1f W into the battery", flow) : "All of it from the battery"] }
-        if let watts = reading.adapterWatts { parts.append("\(watts) W adapter") }
-        return parts.joined(separator: " · ")
-    }
-
-    private func caption(_ text: String) -> some View {
-        Text(text).font(.system(size: 10.5)).foregroundStyle(Theme.tertiary).lineLimit(1)
+    /// "3 h 10 min", "45 min": in steps of five minutes, and to the minute only for the last ten.
+    static func span(_ minutes: Int) -> String {
+        let rounded = minutes < 10 ? max(minutes, 1) : Int((Double(minutes) / 5).rounded()) * 5
+        let parts = [rounded >= 60 ? "\(rounded / 60) h" : nil, rounded % 60 > 0 ? "\(rounded % 60) min" : nil]
+        return parts.compactMap { $0 }.joined(separator: " ")
     }
 }

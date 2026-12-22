@@ -36,6 +36,14 @@ struct LoadTests {
         #expect(meter.loads(of: programs, from: [10: usage(900)], at: 106)[huddle.id]?.cores == nil)
     }
 
+    @Test func aLookAfterALongPauseSaysNothingAboutNow() {
+        var meter = LoadMeter()
+        let huddle = program("Huddle", 10)
+        _ = meter.loads(of: [huddle], from: [10: usage(0)], at: 0)
+        #expect(meter.loads(of: [huddle], from: [10: usage(60_000)], at: 60)[huddle.id]?.cores == nil, "what came in between is not averaged into it")
+        #expect(meter.loads(of: [huddle], from: [10: usage(61_000)], at: 62)[huddle.id]?.cores == 0.5)
+    }
+
     @Test func whereOnlyTheTimeIsKnownTheMemoryStaysOpen() {
         var meter = LoadMeter()
         let daemon = program("Daemon", 40)

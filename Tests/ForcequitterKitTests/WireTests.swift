@@ -41,7 +41,7 @@ private struct Echo: HelperCall {
         #expect(Wire.pack(Hello(), into: message))
         #expect(Wire.answer(message, into: reply, using: router) == nil)
         let helper = try Wire.unpack(Hello.self, from: reply).get()
-        #expect(helper.version == 3 && helper.user == 0 && helper.namespaces == ["echo", "helper"])
+        #expect(helper.version == Wire.version && helper.user == 0 && helper.namespaces == ["echo", "helper"])
     }
 
     @Test func aHandlerCanRefuse() {

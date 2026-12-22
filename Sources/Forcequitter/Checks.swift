@@ -1,5 +1,7 @@
 import AVFoundation
 import AppKit
+import Battery
+import Boost
 import Capture
 import CaptureCore
 import DisplaysCore
@@ -28,6 +30,8 @@ enum Checks {
     private static var all: [String: @MainActor (_ detail: String?) -> String] {
         var all: [String: @MainActor (String?) -> String] = [
             "--check-access": { _ in access() },
+            "--check-battery": { _ in BatteryCheck.report() },
+            "--check-boost": { _ in BoostCheck.report() },
             "--check-displays": { _ in displays() },
             "--check-fans": { _ in fans() },
             "--check-fence": { _ in fence() },

@@ -46,9 +46,9 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | Displays  | `Hardware`              | None                                        | The key routing, set off by key presses; the other displays going along, set off by the built-in one |
 | Windows   | Accessibility, `Hardware` | None                                        | A profile on its way, for three minutes at most; one that comes back with its desk, set off by displays |
 | Sound     | Core Audio, Core Media I/O, `DisplaysCore` | None                     | The microphones kept muted, set off by whatever unmutes one |
-| Battery   | `Hardware`              | Discharge to a level, stop, report          | A discharge, held by the helper                    |
+| Battery   | `Hardware`, `ProcessesCore`, `ToolsCore` | Discharge to a level, stop, report; energy modes | A discharge, held by the helper |
 | Fans      | `Hardware`              | Hold a plan, release, report                | A fan plan, held by the helper                     |
-| Boost     | `ProcessesCore`         | High Power Mode                             | Slowing and freezing, set off by app switches      |
+| Boost     | `ProcessesCore`, `TelemetryCore`, `FansCore`, `ToolsCore` | Energy modes, a fan plan | Slowing and freezing, set off by app switches; a fan plan, held by the helper |
 | Capture   | ScreenCaptureKit, AVFoundation, Vision | None                         | A recording, a pinned capture                      |
 | Radar     | `TelemetryCore`         | Read the neighbour table, raise the fence   | The fence, renewed every 30 s while devices are shut out |
 | Lockdown  | `Hardware`, `ToolsCore` | Block all traffic, lift it, Wi-Fi, report   | A seal, in force until it is lifted                |
@@ -63,7 +63,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | `ModuleManifest`        | Everything known without creating the module: name, symbol, placement (dock or palette only), a probe of the machine, a factory |
 | `start()`               | Wires up what reacts to events. Called once, right after creation          |
 | `attention(_:)`         | The module came on screen or left it                                       |
-| `stop()`                | Hands back to macOS whatever the module took over                          |
+| `stop()`                | Hands back to macOS whatever the module took over. What takes a moment, such as closing a movie or restoring the energy mode, goes through `host.finish`: quitting waits for it, up to 5 seconds |
 | `headline`              | The line under the mark                                                    |
 | `scopes`, `scope`       | Sub-areas, shown as chips                                                  |
 | `query`, `prompt`       | The composer's search                                                      |

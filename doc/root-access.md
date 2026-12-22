@@ -47,15 +47,15 @@ The helper answers typed calls and nothing else: no shell, no generic file acces
 | ------------- | --------------------------- | -------------------------------------- | -------------------------------------------------------------------------- |
 | **Processes** | Terminate                   | A program path and a verdict           | Runs the same termination as the app, as root, see [How It Works](how-it-works.md) |
 | **Processes** | Restore                     | launchd job labels                     | Re-enables jobs in the system domain when you unblock a program and loads them again from `/Library/LaunchDaemons` |
-| **Processes** | Usage                       | Your user identifier                   | Reads processor time and memory of the processes that are not yours. Changes nothing |
+| **Processes**, **Telemetry**, **Battery** | Usage           | Your user identifier                   | Reads processor time and memory of the processes that are not yours. Changes nothing |
 | **Tools**     | Power                       | A power source and named switches      | Sets those switches of `pmset` to 0 or 1 for quiet sleep, nothing else     |
-| **Boost**     | Energy                      | One of the energy modes                | Sets High Power Mode for as long as the boost lasts                        |
-| **Fans**      | Hold, release, report       | A fan plan                             | Holds fan speeds within the limits the fans report, with the heat as guard |
+| **Boost**, **Battery** | Energy             | One of the energy modes per power source | Sets High Power Mode for as long as a boost lasts, and Low Power Mode    |
+| **Fans**, **Boost** | Hold, release, report | A fan plan                             | Holds fan speeds within the limits the fans report, with the [heat as guard](how-it-works.md#fans-and-their-guard) |
 | **Battery**   | Drain, stop, report         | A level in percent                     | Runs on battery down to that level although plugged in                     |
 | **Lockdown**  | Block, unblock, Wi-Fi, report | Nothing, or on and off               | Loads a rule that blocks all traffic into its own anchor of the packet filter, or takes it out |
 | **Radar**     | Neighbours, fence           | Addresses that were checked one by one | Reads the neighbour table; shuts exactly those addresses out of this Mac in its own anchor |
 
-A fan plan, a discharge and a fence are held for the app that asked: each ends when that app's connection ends, and a marker lets the helper clean up after a crash. A seal is the exception on purpose: quitting the app must not be a way out of a lockdown, so it stays in force until it is lifted in the app or by `Forcequitter --reset`. The helper exits 30 seconds after its last request once nothing is held. No root process stays behind.
+A fan plan, a discharge and a fence are held for whoever asked: each ends when that connection ends, and a marker lets the helper clean up after a crash. A seal is the exception on purpose: quitting the app must not be a way out of a lockdown, so it stays in force until it is lifted in the app or by `Forcequitter --reset`. The helper exits 30 seconds after its last request once nothing is held. No root process stays behind.
 
 ## Trust Model
 

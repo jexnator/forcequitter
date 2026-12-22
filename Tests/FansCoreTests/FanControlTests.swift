@@ -19,12 +19,23 @@ private func mac(heat: Float = 60, unlock: Bool = false) -> FakeSensors {
         keys["F\(index)Ac"] = FakeSensors.float(0)
     }
     if unlock { keys["Ftst"] = SensorValue(type: "ui8 ", bytes: [0]) }
-    return FakeSensors(keys)
+    let bus = FakeSensors(keys)
+    bus.echo = ["F0Tg": "F0Ac", "F1Tg": "F1Ac"]
+    return bus
 }
 
 private func heat(_ bus: FakeSensors, _ degrees: Float) {
     bus.set("Tp01", FakeSensors.float(degrees))
     bus.set("Tg0f", FakeSensors.float(degrees - 10))
+}
+
+private extension FanControl {
+    @discardableResult
+    func hold(_ plan: FanPlan) -> FanReport { hold([plan]) }
+
+    /// Several looks in a row, two seconds apart in real life.
+    @discardableResult
+    func tick(_ times: Int) -> FanReport { (1..<times).reduce(tick()) { _, _ in tick() } }
 }
 
 private func hex(_ speed: Float) -> String {
@@ -50,36 +61,96 @@ struct FanControlTests {
         #expect(bus.writes.isEmpty)
     }
 
-    @Test func atTheLimitTheFansGoBackToMacOS() {
+    @Test func atTheLimitTheFansGiveEverythingWhateverThePlanSays() {
         let bus = mac(), control = FanControl(bus: bus)
-        control.hold(.level(0.2))
-        heat(bus, 94.9)
-        #expect(control.tick().state == .held)
-        bus.clearWrites()
+        #expect(control.hold(.level(0)).targets == [1200, 1200])
         heat(bus, 95)
-        #expect(control.tick() == FanReport(state: .tooHot, hottest: 95))
-        #expect(bus.writes == ["F0Md=00", "F1Md=00"] && !control.isHeld)
-        // Nothing is taken over while it is that hot, and nothing is written trying.
-        bus.clearWrites()
-        #expect(control.hold(.level(1)).state == .tooHot && bus.writes.isEmpty)
+        #expect(control.tick() == FanReport(state: .held, targets: [5779, 6241], isGuarding: true, hottest: 95), "at once, not evened out")
         // The graphics processor counts as much as the processor.
+        control.release()
         heat(bus, 60)
         control.hold(.level(0.2))
         bus.set("Tg0f", FakeSensors.float(97))
-        #expect(control.tick().state == .tooHot)
+        #expect(control.tick().targets == [5779, 6241])
+        // Taking over while it is that hot can only help, and starts at full speed.
+        control.release()
+        #expect(control.hold(.level(0)).targets == [5779, 6241])
+        // Who asked for everything anyway is not being overruled.
+        #expect(!control.hold(.level(1)).isGuarding)
     }
 
-    @Test func fromEightyDegreesTheHeatSetsAFloorUnderEveryPlan() {
-        #expect(FanControl.floor(at: 79) == 0 && FanControl.floor(at: 80) == 0)
-        #expect(FanControl.floor(at: 87.5) == 0.5 && FanControl.floor(at: 95) == 1 && FanControl.floor(at: 120) == 1)
+    @Test func fromEightyFiveDegreesTheHeatSetsAFloorUnderEveryPlan() {
+        #expect(FanControl.floor(at: 60) == 0 && FanControl.floor(at: 85) == 0)
+        #expect(FanControl.floor(at: 90) == 0.5 && FanControl.floor(at: 95) == 1 && FanControl.floor(at: 120) == 1)
 
         let bus = mac(), control = FanControl(bus: bus)
-        // The user asked for the slowest the fans can turn.
+        // The user asked for the slowest the fans can turn, and gets it for as long as it is safe.
         #expect(control.hold(.level(0)).targets == [1200, 1200])
-        heat(bus, 87.5)
-        #expect(control.tick().targets == [3490, 3721])
-        heat(bus, 92)
-        #expect(control.tick().targets == [4863, 5233])
+        heat(bus, 84)
+        #expect(control.tick(60) == FanReport(state: .held, targets: [1200, 1200], hottest: 84))
+        heat(bus, 90)
+        let warm = control.tick(60)
+        #expect(warm.isGuarding && warm.targets.allSatisfy { (3300...3750).contains($0) })
+        // A plan that asks for more than the floor is simply followed.
+        let busy = control.hold(.level(0.8))
+        #expect(!busy.isGuarding && busy.targets == [4863, 5233])
+    }
+
+    @Test func theFansDoNotHuntWhenACoreFlaresUp() {
+        let bus = mac(heat: 60), control = FanControl(bus: bus)
+        control.hold(.cool)
+        let calm = control.tick(5).targets[0]
+        // One core jumps by 25 degrees for two seconds, which is every other second in real life.
+        heat(bus, 85)
+        let flare = control.tick().targets[0]
+        heat(bus, 60)
+        #expect(flare - calm < 900, "a quarter of the way at most")
+        #expect(FanPlan.cool.share(at: 85) * 4579 + 1200 - calm > 2000, "where it would have gone without evening out")
+        // Heat that stays is followed all the way, and within a quarter of a minute most of it.
+        heat(bus, 80)
+        #expect(control.tick(8).targets[0] > 4200)
+        #expect(control.tick(20).targets[0] > 4500)
+        // Cooling down takes its time, so the sound does not rise and fall with every page load.
+        let before = control.report().targets[0]
+        heat(bus, 60)
+        #expect(control.tick(3).targets[0] > before - 700)
+        #expect(control.tick(80).targets[0] < 2900)
+    }
+
+    @Test func whoWantsTheMostAirWins() {
+        let bus = mac(heat: 60), control = FanControl(bus: bus)
+        #expect(control.hold([.level(0), .level(0.5)]).targets == [3490, 3721])
+        #expect(control.hold([.level(0.5), .cool]).targets == [3490, 3721])
+        #expect(control.hold([]).state == .refused && !control.isHeld)
+    }
+
+    @Test func aFanThatDoesNotTurnAsToldEndsItAndSaysWhich() {
+        let bus = mac(), control = FanControl(bus: bus)
+        control.hold(.level(1))
+        #expect(control.tick(20).state == .held)
+        // Blocked: the target is taken, and the blades stand still.
+        bus.echo = [:]
+        bus.set("F1Ac", FakeSensors.float(0))
+        #expect(control.tick(7).state == .held, "a fan has time to come up to its speed")
+        let report = control.tick()
+        #expect(report.state == .stuck && report.detail == "Fan 2 turns at 0 rpm instead of 6241." && !control.isHeld)
+        #expect(bus.number("F0Md") == 0 && bus.number("F1Md") == 0)
+
+        // A fan that only stumbled is not blamed for it later.
+        let other = mac(), patient = FanControl(bus: other)
+        patient.hold(.level(1))
+        for _ in 0..<5 {
+            other.set("F0Ac", FakeSensors.float(900))
+            #expect(patient.tick(7).state == .held)
+            other.set("F0Ac", FakeSensors.float(5700))
+            #expect(patient.tick().state == .held)
+        }
+        // One that does not tell its speed cannot be judged.
+        let silent = mac(), trusting = FanControl(bus: silent)
+        silent.echo = [:]
+        for key in ["F0Ac", "F1Ac"] { silent.set(key, SensorValue(type: "hex_", bytes: [0, 0])) }
+        trusting.hold(.level(1))
+        #expect(trusting.tick(20).state == .held)
     }
 
     @Test func withoutATemperatureTheFansAreNotTouched() {
@@ -161,20 +232,18 @@ struct FanControlTests {
         #expect(report.state == .refused && pauses == 20 && report.detail == "fan 1, manual mode: taken, but still reads back 0 a second later")
     }
 
-    @Test func aCurveFollowsTheHeatUpAtOnceAndDownInSteps() {
+    @Test func aCurveIsStraightLinesBetweenItsPoints() {
         let plan = FanPlan.curve([.init(heat: 50, share: 0.2), .init(heat: 70, share: 0.6), .init(heat: 90, share: 1)])
         #expect(plan.share(at: 30) == 0.2 && plan.share(at: 50) == 0.2 && plan.share(at: 60) == 0.4)
         #expect(plan.share(at: 70) == 0.6 && plan.share(at: 80) == 0.8 && plan.share(at: 99) == 1)
+        #expect(FanPlan.cool.isValid && FanPlan.cool.share(at: 40) == 0.15 && FanPlan.cool.share(at: 90) == 1)
 
+        // The first speed goes by the heat as it is. A change too small to hear is not written.
         let bus = mac(heat: 60), control = FanControl(bus: bus)
         #expect(control.hold(plan).targets == [3032, 3216])
-        heat(bus, 61)
-        #expect(control.tick().targets == [3123, 3317], "warmer: faster at once")
         bus.clearWrites()
-        heat(bus, 60)
-        #expect(control.tick().targets == [3123, 3317] && bus.writes.isEmpty, "a little cooler: no hunting")
-        heat(bus, 55)
-        #expect(control.tick().targets == [2574, 2712])
+        heat(bus, 61)
+        #expect(control.tick(20).targets == [3032, 3216] && bus.writes.isEmpty)
     }
 
     @Test func afterSleepTheFansAreTakenAgain() {
@@ -256,7 +325,7 @@ struct FanKeeperTests {
             #expect(keeper.answer(.hold(.level(7)), from: peer) == nil && bus.writes.isEmpty && Lease.active == 0)
             _ = keeper.answer(.hold(.level(1)), from: peer)
             #expect(keeper.answer(.release, from: peer)?.state == .system && Lease.active == 0 && bus.number("F0Md") == 0)
-            // Letting go of nothing is fine, and leaves fans alone that someone else holds.
+            // Letting go of nothing is fine, and leaves fans alone that another program holds.
             bus.set("F0Md", SensorValue(type: "ui8 ", bytes: [1]))
             bus.clearWrites()
             #expect(keeper.answer(.release, from: peer)?.state == .system && bus.writes.isEmpty)
@@ -265,17 +334,60 @@ struct FanKeeperTests {
         #expect(FanKeeper(bus: nil, queue: queue, directory: directory).answer(.hold(.level(1)), from: peer)?.state == .refused)
     }
 
-    @Test func whenItGetsTooHotTheAppLosesTheLine() async {
+    @Test func severalHoldTheFansAtOnceAndTheLastOneTurnsOutTheLight() {
         final class Line: @unchecked Sendable { var isCut = false }
-        let bus = mac(), keeper = FanKeeper(bus: bus, queue: queue, every: 0.02, directory: directory), line = Line()
-        let peer = Peer { line.isCut = true }
-        queue.sync { _ = keeper.answer(.hold(.level(0.1)), from: peer) }
+        let bus = mac(), keeper = FanKeeper(bus: bus, queue: queue, every: 60, directory: directory)
+        let line = Line(), page = Peer { line.isCut = true }, boost = Peer()
+        queue.sync {
+            // The user wants quiet, a boost wants air: the boost is heard.
+            #expect(keeper.answer(.hold(.level(0)), from: page)?.targets == [1200, 1200])
+            #expect(keeper.answer(.hold(.level(0.5)), from: boost)?.targets == [3490, 3721])
+            #expect(Lease.active == 1)
+            // It ends, however that happens, and what the page asked for is back.
+            boost.end()
+            #expect(keeper.answer(.report, from: page)?.targets == [1200, 1200] && Lease.active == 1 && !line.isCut)
+            // The other way round: letting go of one's own plan leaves the other's in force.
+            _ = keeper.answer(.hold(.level(0.5)), from: boost)
+            #expect(keeper.answer(.release, from: page)?.targets == [3490, 3721])
+            #expect(keeper.answer(.release, from: boost)?.state == .system && Lease.active == 0 && bus.number("F0Md") == 0)
+        }
+    }
+
+    @Test func whenTheFansAreGivenUpEverybodyWhoHeldThemLosesTheLine() async {
+        final class Lines: @unchecked Sendable { var cut: Set<String> = [] }
+        let bus = mac(), keeper = FanKeeper(bus: bus, queue: queue, every: 0.02, directory: directory), lines = Lines()
+        let page = Peer { lines.cut.insert("page") }, boost = Peer { lines.cut.insert("boost") }
+        queue.sync {
+            _ = keeper.answer(.hold(.level(0.1)), from: page)
+            _ = keeper.answer(.hold(.level(0.5)), from: boost)
+        }
         try? await Task.sleep(for: .milliseconds(80))
-        #expect(queue.sync { Lease.active } == 1 && !line.isCut, "looked after, and nothing wrong")
+        #expect(queue.sync { Lease.active == 1 && lines.cut.isEmpty }, "looked after, and nothing wrong")
+        // Heat alone is no reason to let go: the fans run at full speed.
         heat(bus, 96)
-        await settle { line.isCut }
-        #expect(line.isCut && queue.sync { Lease.active } == 0 && bus.number("F0Md") == 0 && bus.number("F1Md") == 0)
-        #expect(queue.sync { keeper.answer(.report, from: Peer()) }?.state == .tooHot)
+        await settle { bus.number("F0Tg") == 5779 }
+        #expect(queue.sync { Lease.active == 1 && lines.cut.isEmpty } && bus.number("F0Md") == 1)
+        // Without a temperature nothing can be guarded.
+        heat(bus, 0)
+        await settle { lines.cut.count == 2 }
+        #expect(queue.sync { lines.cut } == ["page", "boost"] && queue.sync { Lease.active } == 0)
+        #expect(bus.number("F0Md") == 0 && bus.number("F1Md") == 0)
+        #expect(queue.sync { keeper.answer(.report, from: Peer()) }?.state == .noSensors)
+    }
+
+    @Test func aRefusalReachesWhoAskedAsAnAnswerAndTheOthersByLosingTheLine() {
+        final class Line: @unchecked Sendable { var isCut = false }
+        let bus = mac(), keeper = FanKeeper(bus: bus, queue: queue, every: 60, directory: directory)
+        let line = Line(), asked = Line(), page = Peer { line.isCut = true }, boost = Peer { asked.isCut = true }
+        queue.sync {
+            _ = keeper.answer(.hold(.level(0.1)), from: page)
+            bus.locked = ["F0Tg"]
+            #expect(keeper.answer(.hold(.level(0.9)), from: boost)?.state == .refused)
+            #expect(line.isCut && !asked.isCut && Lease.active == 0)
+            // Nothing is left behind that a later look could stumble over.
+            bus.locked = []
+            #expect(keeper.answer(.hold(.level(0)), from: Peer())?.targets == [1200, 1200])
+        }
     }
 
     @Test func aHelperThatDiedHoldingFansIsCleanedUpByTheNextOne() {

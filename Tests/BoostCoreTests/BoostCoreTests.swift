@@ -88,6 +88,45 @@ struct ThrottleTests {
         #expect(Ledger.startTime(of: 99_999_999) == nil)
     }
 
+    @Test func whatASlowedProgramStartsIsBornSlowedAndLetGoWithIt() async throws {
+        // A shell that starts a child on demand, the way a terminal or a browser does.
+        let shell = Process(), input = Pipe(), output = Pipe()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", "read line; /bin/sleep 60 & echo $!; read line"]
+        shell.standardInput = input
+        shell.standardOutput = output
+        try shell.run()
+        let pid = shell.processIdentifier, started = try #require(Ledger.startTime(of: pid))
+        #expect(Throttle.apply(.background, to: pid))
+        input.fileHandleForWriting.write(Data("\n".utf8))
+        let child = try #require(pid_t(String(decoding: output.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        defer {
+            kill(child, SIGKILL)
+            shell.terminate()
+        }
+        func isBackground(_ pid: pid_t) -> Bool {
+            var info = proc_taskinfo()
+            let size = Int32(MemoryLayout<proc_taskinfo>.stride)
+            return proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size && info.pti_priority <= 4
+        }
+        // It is no `sleep` yet in the moment it is born, and its priority follows a little later.
+        func settles(_ condition: () -> Bool) async -> Bool {
+            for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+            return condition()
+        }
+        #expect(await settles { isBackground(child) }, "the mark is inherited")
+        // Taking it off the parent alone leaves the child slowed for as long as it lives.
+        Throttle.lift(.background, from: pid)
+        #expect(await settles { !isBackground(pid) } && isBackground(child))
+        Throttle.apply(.background, to: pid)
+
+        // The list knows the shell only; what it started since is let go along with it.
+        var ledger = Ledger()
+        ledger.held = [Ledger.Entry(pid: pid, started: started, restraint: .background)]
+        ledger.release()
+        #expect(await settles { !isBackground(pid) && !isBackground(child) })
+    }
+
     @Test func frozenProcessesAreGuardedAgainstACrash() throws {
         // Only that arming and re-arming holds; the handler itself runs when the app dies.
         Lifeline.guardFrozen([4242, 4243])
@@ -101,7 +140,9 @@ struct FamilyTests {
         ProcessEntry(pid: pid, parent: parent, uid: 501, path: path)
     }
 
-    @Test func anAppIsEverythingInItsBundleAndWhatThatStarted() {
+    private func head(_ pid: pid_t, _ bundle: String? = nil) -> Family.Head { Family.Head(pid: pid, bundle: bundle) }
+
+    @Test func anAppIsWhatItStartedWhatIsInItsBundleAndWhatMacOSRunsForIt() {
         let entries = [
             entry(100, 1, "/Applications/Browser.app/Contents/MacOS/Browser"),
             entry(101, 100, "/Applications/Browser.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper"),
@@ -110,62 +151,87 @@ struct FamilyTests {
             // Started by a helper, from somewhere else.
             entry(103, 101, "/usr/bin/python3"),
             entry(104, 103, "/bin/sh"),
+            // Part of macOS and started by launchd, but at work for the app: what draws its pages.
+            entry(105, 1, "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"),
             // Another app whose name merely starts the same way, and an unrelated process.
             entry(200, 1, "/Applications/Browser.app.bak/Contents/MacOS/Browser"),
             entry(300, 1, "/usr/sbin/cfprefsd"),
         ]
-        #expect(Family.pids(of: 100, bundle: "/Applications/Browser.app", in: entries) == [100, 101, 102, 103, 104])
+        func sort(_ entries: [ProcessEntry], _ heads: Family.Head...) -> [pid_t: [pid_t]] {
+            Family.sort(entries, to: heads) { $0 == 105 ? 100 : nil }
+        }
+        #expect(sort(entries, head(100, "/Applications/Browser.app")) == [100: [100, 101, 102, 103, 104, 105]])
         // A bare executable has only itself and its children.
-        #expect(Family.pids(of: 103, bundle: nil, in: entries) == [103, 104])
+        #expect(sort(entries, head(103)) == [103: [103, 104]])
         // The caller never ends up in a family, whoever started it.
-        #expect(Family.pids(of: 103, bundle: nil, in: entries + [entry(getpid(), 103, "/bin/test")]) == [103, 104])
+        #expect(sort(entries + [entry(getpid(), 103, "/bin/test")], head(103)) == [103: [103, 104]])
+        #expect(sort(entries).isEmpty && sort([], head(100)).isEmpty)
     }
 
-    @Test func whoPlaysSoundCanBeAsked() {
-        // No assumption about what plays right now; the call has to come back with real processes.
-        #expect(Audible.pids().allSatisfy { $0 > 0 })
+    @Test func anAppIsNobodysFamilyButItsOwn() {
+        let entries = [
+            entry(10, 1, "/Applications/Term.app/Contents/MacOS/Term"),
+            entry(11, 10, "/bin/zsh"),
+            // Started by typing its path: a child of the shell, and what macOS lays at the terminal's door.
+            entry(20, 11, "/Applications/Editor.app/Contents/MacOS/Editor"),
+            entry(21, 20, "/usr/bin/git"),
+            entry(22, 1, "/Applications/Editor.app/Contents/XPCServices/Spell.xpc/Contents/MacOS/Spell"),
+            // An app that lies inside another one.
+            entry(30, 1, "/Applications/Studio.app/Contents/MacOS/Studio"),
+            entry(31, 1, "/Applications/Studio.app/Contents/Developer/Simulator.app/Contents/MacOS/Simulator"),
+            entry(32, 1, "/Applications/Studio.app/Contents/Developer/Simulator.app/Contents/XPCServices/Pixels.xpc/Contents/MacOS/Pixels"),
+        ]
+        let heads = [head(10, "/Applications/Term.app"), head(20, "/Applications/Editor.app"), head(30, "/Applications/Studio.app"),
+                     head(31, "/Applications/Studio.app/Contents/Developer/Simulator.app")]
+        let families = Family.sort(entries, to: heads) { [20, 21].contains($0) ? 10 : nil }
+        #expect(families == [10: [10, 11], 20: [20, 21, 22], 30: [30], 31: [31, 32]])
+    }
+
+    @Test func processesThatPointAtEachOtherAreNobodys() {
+        let circle = [entry(50, 51, "/bin/a"), entry(51, 50, "/bin/b"), entry(52, 1, "/bin/c"), entry(53, 1, "/bin/d")]
+        #expect(Family.sort(circle, to: [head(60)]) { [52: 53, 53: 52][$0] }.isEmpty)
+    }
+
+    @Test func whoPlaysSoundAndWhoHandlesTheKeysCanBeAsked() {
+        // No assumption about who does right now; the calls have to come back with real processes.
+        #expect(Audible.pids().allSatisfy { $0 > 0 } && Gatekeepers.pids().allSatisfy { $0 > 0 })
     }
 }
 
-struct EnergyTests {
-    private let current = Energy(capabilities: "Capabilities for AC Power:\n displaysleep\n powermode\n lowpowermode\n womp\n")
-    private let older = Energy(capabilities: " lowpowermode\n highpowermode\n")
-    private let plain = Energy(capabilities: "Capabilities for AC Power:\n displaysleep\n lowpowermode\n")
-    private let desktop = Energy(capabilities: " displaysleep\n womp\n")
+struct CoreTallyTests {
+    /// Milliseconds on the fast cores.
+    private func times(_ times: [pid_t: UInt64]) -> [pid_t: UInt64] { times.mapValues { $0 * 1_000_000 } }
 
-    @Test func aMacOnlyHasTheModesItLists() {
-        #expect(current.hasHigh && current.hasLow && older.hasHigh && older.hasLow)
-        #expect(!plain.hasHigh && plain.hasLow && !desktop.hasHigh && !desktop.hasLow)
-        // A word that only contains the name is not the switch.
-        #expect(!Energy(capabilities: " nopowermode\n powermodes\n").hasHigh)
+    @Test func aFamilyTakesWhatItsMembersSpentBetweenTwoLooks() {
+        var tally = CoreTally()
+        let families: [pid_t: [pid_t]] = [10: [10, 11], 20: [20]]
+        #expect(tally.add(times([10: 1000, 11: 0, 20: 50]), families: families, busy: 3, of: 8, at: 100) == nil, "one look has nothing to compare with")
+        // Two seconds later: 1.5 s and 0.5 s are one core.
+        #expect(tally.add(times([10: 2500, 11: 500, 20: 50]), families: families, busy: 3, of: 8, at: 102) == CoreLoad(count: 8, busy: 3, families: [10: 1, 20: 0]))
+        // Evened out with the look before: idle now, it halves.
+        #expect(tally.add(times([10: 2500, 11: 500, 20: 50]), families: families, busy: 1, of: 8, at: 104) == CoreLoad(count: 8, busy: 2, families: [10: 0.5, 20: 0]))
+        // A process under an old number starts from nothing, one that joined counts from the next look on.
+        let next = tally.add(times([10: 3, 11: 500, 12: 9000, 20: 50]), families: [10: [10, 11, 12], 20: [20]], busy: 2, of: 8, at: 106)
+        #expect(next == CoreLoad(count: 8, busy: 2, families: [10: 0.25, 20: 0]))
     }
 
-    @Test func everyModeBecomesTheArgumentsThisMacUnderstands() {
-        #expect(current.arguments(for: .high) == ["-a", "powermode", "2"])
-        #expect(current.arguments(for: .low) == ["-a", "powermode", "1"])
-        #expect(current.arguments(for: .automatic) == ["-a", "powermode", "0"])
-        #expect(older.arguments(for: .high) == ["-a", "lowpowermode", "0", "highpowermode", "1"])
-        #expect(older.arguments(for: .automatic) == ["-a", "lowpowermode", "0", "highpowermode", "0"])
-        #expect(plain.arguments(for: .low) == ["-a", "lowpowermode", "1"])
-        #expect(plain.arguments(for: .automatic) == ["-a", "lowpowermode", "0"])
-        // A mode the Mac does not have is refused, not approximated.
-        #expect(plain.arguments(for: .high) == nil)
-        for mode in EnergyMode.allCases { #expect(desktop.arguments(for: mode) == nil) }
+    @Test func aLookAfterALongPauseSaysNothingAboutNow() {
+        var tally = CoreTally()
+        _ = tally.add(times([10: 0]), families: [10: [10]], busy: 0, of: 4, at: 0)
+        #expect(tally.add(times([10: 60_000]), families: [10: [10]], busy: 1, of: 4, at: 60) == nil)
+        #expect(tally.add(times([10: 62_000]), families: [10: [10]], busy: 1, of: 4, at: 62)?.families == [10: 1], "and nothing of the pause is left in it")
+        // A clock that did not move gives no figure, and no division by nothing.
+        #expect(tally.add(times([10: 62_000]), families: [10: [10]], busy: 1, of: 4, at: 62) == nil)
     }
 
-    @Test func theModeInUseIsReadFromTheSettings() {
-        #expect(Energy.mode(in: "Currently in use:\n standby 1\n powermode 2\n lowpowermode 0\n") == .high)
-        #expect(Energy.mode(in: " powermode            1\n") == .low)
-        #expect(Energy.mode(in: " lowpowermode         1\n hibernatemode 3\n") == .low)
-        #expect(Energy.mode(in: " lowpowermode 0\n highpowermode 1\n") == .high)
-        #expect(Energy.mode(in: " lowpowermode 0\n") == .automatic && Energy.mode(in: "") == .automatic)
-    }
-
-    @Test func thisMacAnswersAndTheHelperRefusesWhatItDoesNotHave() {
-        let energy = Energy.probe()
-        #expect(EnergyMode.allCases.contains(Energy.current()))
-        // Refused before any tool runs; a Mac that has the mode is not tested here, since that
-        // would change its settings.
-        if !energy.hasHigh { #expect(!BoostCall.energy(.high).perform()) }
+    @Test func thisMacTellsHowLongAProcessWasOnItsFastCores() async throws {
+        let own = try #require(FastTime.read([getpid(), -1], isMixed: false)[getpid()])
+        #expect(own > 0 && FastTime.read([getpid()])[getpid()].map { $0 <= own + 1_000_000_000 } == true)
+        #expect(FastTime.read([1]).isEmpty, "root's processes are not the user's to read")
+        let meter = CoreMeter(), heads = [Family.Head(pid: getppid(), bundle: nil)]
+        _ = await meter.look(at: heads)
+        try await Task.sleep(for: .milliseconds(120))
+        let load = try #require(await meter.look(at: heads))
+        #expect(load.count > 0 && (0...Double(load.count)).contains(load.busy) && load.families.values.allSatisfy { $0 >= 0 })
     }
 }

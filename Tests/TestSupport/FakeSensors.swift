@@ -18,6 +18,8 @@ public final class FakeSensors: SensorControl, @unchecked Sendable {
     /// out a moment after it took it.
     public var lag = 0
     private var pending: [String: (value: SensorValue, reads: Int)] = [:]
+    /// Keys that show what was last written to another one, as the speed of a fan follows its target.
+    public var echo: [String: String] = [:]
 
     public init(_ values: [String: SensorValue]) {
         self.values = values
@@ -69,6 +71,7 @@ public final class FakeSensors: SensorControl, @unchecked Sendable {
             if !deaf.contains(key) {
                 if lag > 0 { pending[key] = (SensorValue(type: current.type, bytes: bytes), lag) } else { values[key] = SensorValue(type: current.type, bytes: bytes) }
             }
+            if let follower = echo[key] { values[follower] = values[key] }
             writes.append("\(key)=" + bytes.map { String(format: "%02x", $0) }.joined())
             return nil
         }

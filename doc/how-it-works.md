@@ -143,6 +143,40 @@ Telemetry says how the Mac is doing, and names the programs that take most of it
 
 Before a listener is ended, the kernel is asked once more whether that process still holds that port. A service that macOS starts again is reported as back. For a service that belongs to macOS, such as the AirPlay receiver, the row leads to its switch in System Settings instead.
 
+## Who Gets the Fast Cores
+
+Apple Silicon has fast and slow cores, and macOS decides who runs where. Boost tells it that everything except the app in front can wait.
+
+| **What happens to an app**  | **By**                                                | **Measured on a program that only computes, M1 Pro** |
+| --------------------------- | ----------------------------------------------------- | ---------------------------------------------------- |
+| Slowed                      | The background priority of macOS: slow cores, last in line for disk and network | 1.00 fast core before, 0.00 after; it keeps running at less than a third of the pace |
+| Frozen                      | `SIGSTOP`, and `SIGCONT` to wake it                   | No processor time at all                             |
+| In front or set free        | Nothing                                               | Unchanged                                            |
+
+An app is held back as a whole: what it started, what lies in its bundle, and what macOS runs for it, such as the processes that draw web pages. A program that starts while its parent is slowed is born slowed and stays that way after only the parent is let go. So whatever joined an app during the boost is let go with it.
+
+| **Left alone**                               | **For how long**                                                            |
+| -------------------------------------------- | --------------------------------------------------------------------------- |
+| Finder and the apps in the menu bar          | Until you choose otherwise                                                  |
+| An app that plays or records sound           | As long as it does, whatever was chosen                                     |
+| A tool that every key press passes through   | Always. Held back, it would slow down or take away the keyboard             |
+
+What is held is written to disk before it happens. If the app crashes, a guard process wakes what was frozen, and the next launch lets go of the rest.
+
+## Fans and Their Guard
+
+The helper sets the fans, looks at the hottest sensor every two seconds and evens the heat out, quicker upwards than downwards. Whatever plan it holds, these rules stand above it:
+
+| **When**                               | **Then**                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------- |
+| 85 °C and more                         | A floor under the plan rises with the heat                             |
+| 95 °C and more                         | Full speed, at once                                                    |
+| No sensor can be read                  | macOS gets the fans back                                               |
+| A fan does not turn as it is told      | macOS gets the fans back, and the app says which fan                   |
+| The app quits or crashes, the helper ends | macOS gets the fans back                                            |
+
+Fans and Boost can ask at the same time. The one that wants more air wins, and when it lets go, the other one's plan is still there.
+
 ## The Other Modules
 
 Each module stands on what macOS offers for its job. Where that is not a documented interface, it sits behind a protocol in `Sources/Hardware`, is looked up at run time and has a fallback.
@@ -153,8 +187,9 @@ Each module stands on what macOS offers for its job. Where that is not a documen
 | **Displays**          | DDC over the display's own channel for external displays, the system's brightness for the built-in one, a dimmer of its own for the rest. macOS says when it moves the built-in one, so nothing is polled to follow it |
 | **Windows**           | The accessibility interface for position and size of windows, on every desktop; a display is told apart by maker, model and serial number; the window server for [desktops](#between-desktops) |
 | **Sound**             | Core Audio for devices, volume and mute, and for which program plays or listens through which of them; Core Media I/O for cameras; both say when something changes. The volume of a display goes over the display's own channel. Nothing is ever listened to |
-| **Battery**, **Fans** | Keys of the SMC, read as the user and written by the helper within the limits the hardware reports                                                                                |
-| **Boost**             | The background priority of macOS for what is slowed, `SIGSTOP` and `SIGCONT` for what is frozen                                                                                   |
+| **Battery**           | The battery's own account in the I/O registry for charge, flow and wear; a key of the SMC, written by the helper, to set the adapter aside; `pmset` for Low Power Mode              |
+| **Fans**              | Keys of the SMC, read as the user and written by the helper within the limits [the hardware reports](#fans-and-their-guard)                                                        |
+| **Boost**             | [Priorities and signals](#who-gets-the-fast-cores), the kernel's account of the time a process spent on the fast cores, `pmset` for High Power Mode                                |
 | **Capture**           | ScreenCaptureKit for pictures and recordings, AVFoundation for the movie (H.264 in an MP4), Vision for text                                                                       |
 | **Radar**             | Echo requests over an unprivileged socket, Bonjour for what devices announce, the [neighbour table](#who-is-on-the-network) of the kernel, `networkQuality` for the speed test, a `pf` anchor for the fence |
 | **Lockdown**          | A `pf` anchor that blocks all traffic, hooked in next to whatever rules are there                                                                                                 |

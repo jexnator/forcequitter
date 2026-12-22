@@ -19,6 +19,7 @@ import Testing
         // Checks run from the command line instead of the app: the span between their two looks.
         "Processes/Check.swift": ["Thread.sleep"],
         "Telemetry/Check.swift": ["Task.sleep"],
+        "Boost/Check.swift": ["Task.sleep", "Thread.sleep"],
         // Runs inside the helper, never in the app: a bounded wait between attempts while macOS
         // lets go of the fans.
         "FansCore/FanControl.swift": ["Thread.sleep"],

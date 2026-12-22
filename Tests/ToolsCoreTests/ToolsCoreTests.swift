@@ -81,3 +81,56 @@ import XPC
         #expect(!Volume.removable().contains { $0.url.path == "/" })
     }
 }
+
+struct EnergyTests {
+    private let current = Energy(capabilities: "Capabilities for AC Power:\n displaysleep\n powermode\n lowpowermode\n womp\n")
+    private let older = Energy(capabilities: " lowpowermode\n highpowermode\n")
+    private let plain = Energy(capabilities: "Capabilities for AC Power:\n displaysleep\n lowpowermode\n")
+    private let desktop = Energy(capabilities: " displaysleep\n womp\n")
+
+    @Test func aMacOnlyHasTheModesItLists() {
+        #expect(current.hasHigh && current.hasLow && older.hasHigh && older.hasLow)
+        #expect(!plain.hasHigh && plain.hasLow && !desktop.hasHigh && !desktop.hasLow)
+        // A word that only contains the name is not the switch.
+        #expect(!Energy(capabilities: " nopowermode\n powermodes\n").hasHigh)
+    }
+
+    @Test func everyModeBecomesTheArgumentsThisMacUnderstands() {
+        #expect(current.arguments(for: .high, on: .charger) == ["-c", "powermode", "2"])
+        #expect(current.arguments(for: .low, on: .battery) == ["-b", "powermode", "1"])
+        #expect(current.arguments(for: .automatic, on: .battery) == ["-b", "powermode", "0"])
+        #expect(older.arguments(for: .high, on: .charger) == ["-c", "lowpowermode", "0", "highpowermode", "1"])
+        #expect(older.arguments(for: .automatic, on: .charger) == ["-c", "lowpowermode", "0", "highpowermode", "0"])
+        #expect(plain.arguments(for: .low, on: .battery) == ["-b", "lowpowermode", "1"])
+        #expect(plain.arguments(for: .automatic, on: .charger) == ["-c", "lowpowermode", "0"])
+        // A mode the Mac does not have is refused, not approximated.
+        #expect(plain.arguments(for: .high, on: .charger) == nil)
+        for mode in EnergyMode.allCases { #expect(desktop.arguments(for: mode, on: .charger) == nil) }
+    }
+
+    @Test func everyPowerSourceHasAModeOfItsOwn() {
+        #expect(Energy.profile(in: """
+            Battery Power:
+             standby              1
+             lowpowermode         1
+            AC Power:
+             lowpowermode         0
+             sleep                0 (sleep prevented by powerd)
+            """) == [.battery: .low, .charger: .automatic])
+        #expect(Energy.profile(in: "Battery Power:\n powermode 1\n lowpowermode 0\nAC Power:\n powermode 2\n") == [.battery: .low, .charger: .high])
+        #expect(Energy.profile(in: "AC Power:\n lowpowermode 0\n highpowermode 1\n") == [.charger: .high])
+        // A Mac without any of the modes has nothing to say about them.
+        #expect(Energy.profile(in: "AC Power:\n displaysleep 10\n").isEmpty && Energy.profile(in: "").isEmpty)
+    }
+
+    @Test func thisMacAnswersAndTheHelperRefusesWhatItDoesNotHave() {
+        let energy = Energy.probe(), profile = Energy.current()
+        #expect(profile.isEmpty == !energy.hasLow)
+        #expect(EnergyCall.namespace == "energy")
+        // Refused before any tool runs, also for the source that could be set; a Mac that has the
+        // mode is not tested here, since that would change its settings.
+        if !energy.hasHigh { #expect(!EnergyCall.set([.battery: .automatic, .charger: .high]).perform()) }
+        // Nothing to set is nothing to run.
+        #expect(EnergyCall.set([:]).perform())
+    }
+}

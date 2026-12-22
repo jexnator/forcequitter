@@ -69,7 +69,7 @@ public actor TakerMeter {
     ///   does not have to look at.
     public func takers(others: @Sendable (uid_t) -> [pid_t: Usage] = { Usage.overheard(by: $0) }) -> Takers {
         let look = Look.take(others: others)
-        if look.at - last > Telemetry.memory { (loads, traffic, graphics) = (LoadMeter(), RateMeter(), RateMeter()) }
+        if look.at - last > Telemetry.memory { (traffic, graphics) = (RateMeter(), RateMeter()) }
         last = look.at
         // Several sockets may bear the same name, as those that wait for everybody do.
         let connections = Dictionary(Socket.connections().map { (Counter(pid: $0.pid, name: $0.name), $0.bytes) }, uniquingKeysWith: +)
