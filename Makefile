@@ -77,7 +77,7 @@ assets:
 	cp build/render/{demo.gif,menubar.png,strip-dark.png,editor-dark.png} doc/img/
 	cp build/render/{apps-dark,background-light,blocked-dark,telemetry-dark,displays-mixed-dark,windows-dark,windows-places-dark,sound-light}.png doc/img/
 	cp build/render/{battery-dark,fans-light,boost-on-dark,tools-active-dark,capture-dark,capture-video-dark,radar-picked-dark,radar-speed-dark}.png doc/img/
-	cp build/render/{lockdown-light,storage-dark,storage-clean-light,storage-apps-dark}.png doc/img/
+	cp build/render/{lockdown-light,storage-dark,storage-space-light,storage-apps-dark}.png doc/img/
 	sips -z 256 256 build/render/icon.png --out doc/img/icon.png >/dev/null
 
 ## Measure memory, processor time and wakeups of the installed app. Takes about five minutes;

@@ -70,79 +70,67 @@ public enum SpaceScan {
     /// million files, and a list of them would take more memory than it is worth.
     /// - Parameters:
     ///   - clouds: Folders of cloud services to stay out of, as `clouds(of:seenFrom:)` spells them.
-    ///   - progress: Called now and then with how many entries were seen and where the look is.
+    ///   - progress: Called now and then, from any thread.
     ///   - isCancelled: Asked now and then; true ends the look and returns nil.
-    public static func look(at location: URL, passing clouds: [String] = [], progress: (Int, String) -> Void = { _, _ in },
-                            isCancelled: () -> Bool = { false }) -> SpaceMap? {
-        var stack: [Node] = [], shut: [String] = [], passed: [String] = [], entries = 0, steps = 0, root: Node?, isOver = false
-        Disk.walk(location, passing: clouds) { step in
-            steps += 1
-            if steps % 8192 == 0 {
-                if isCancelled() {
-                    isOver = true
-                    return false
-                }
-                progress(entries, stack.count > 1 ? stack[1].name : "")
-            }
-            switch step {
-            case .enter(let path, _):
-                entries += 1
-                let full = String(cString: path)
-                stack.append(Node(name: stack.isEmpty ? location.lastPathComponent : (full as NSString).lastPathComponent, isFolder: true))
-            case .file(let path, let bytes, _):
-                entries += 1
-                guard let folder = stack.last else {
-                    // The place to look at is a single file.
-                    root = Node(name: location.lastPathComponent, isFolder: false, bytes: bytes)
-                    return true
-                }
-                folder.bytes += bytes
-                if bytes >= fileFloor { folder.children.append(Node(name: (String(cString: path) as NSString).lastPathComponent, isFolder: false, bytes: bytes)) }
-            case .pass(let path, _, let why, let bytes):
-                entries += 1
-                guard let folder = stack.last else { return true }
-                folder.bytes += bytes
-                // What a cloud never brought here takes no room and gets no line. A cloud
-                // folder that was stayed out of gets one: it explains what the sum lacks.
-                guard why == .cloud else { return true }
-                let name = (String(cString: path) as NSString).lastPathComponent
-                folder.children.append(Node(name: name, isFolder: true, bytes: bytes, isCloud: true))
-                passed.append((stack.dropFirst().map(\.name) + [name]).joined(separator: "/"))
-            case .leave(let level, let isShut, let bytes):
-                guard let node = stack.popLast() else { return true }
-                node.bytes += bytes
-                node.isShut = isShut
-                node.children.sort { $0.bytes > $1.bytes }
-                node.holdsShut = node.children.contains { $0.isShut || $0.isCloud || $0.holdsShut }
-                if isShut, level > 0, shut.count < 40 { shut.append((stack.dropFirst().map(\.name) + [node.name]).joined(separator: "/")) }
-                guard let parent = stack.last else {
-                    root = node
-                    return true
-                }
-                parent.bytes += node.bytes
-                // A folder macOS kept shut stays in the list whatever its size, and so does the
-                // way to it: it is what explains a gap.
-                if node.bytes >= folderFloor || isShut || node.holdsShut { parent.children.append(node) }
-            }
-            return true
-        }
-        guard !isOver, let root else { return nil }
-        return SpaceMap(root: root, location: location, entries: entries, shut: shut, clouds: passed)
+    public static func look(at location: URL, passing clouds: [String] = [], progress: @escaping @Sendable (Headway) -> Void = { _ in },
+                            isCancelled: @escaping @Sendable () -> Bool = { false }) -> SpaceMap? {
+        Look.take(at: location, passing: clouds, isHome: false, progress: progress, isCancelled: isCancelled)?.map
     }
 }
 
 public extension SpaceScan {
-    /// Takes something out of a map after it left the disk: every folder on the way to it
-    /// gets lighter by what it took.
-    /// - Parameter trail: The folders from the top of the map down to the one that held it.
-    static func drop(_ node: Node, from trail: [Node]) {
-        guard let folder = trail.last, let index = folder.children.firstIndex(where: { $0 === node }) else { return }
-        folder.children.remove(at: index)
-        for (depth, ancestor) in trail.enumerated() {
-            ancestor.bytes = max(ancestor.bytes - node.bytes, 0)
-            // Lighter, it may now stand further down among its neighbours.
-            if depth > 0 { trail[depth - 1].children.sort { $0.bytes > $1.bytes } }
+    /// How a look from `location` spells a place, from there on. Nil if it lies elsewhere.
+    static func path(of url: URL, seenFrom location: URL) -> String? {
+        let path = url.path, top = location.path == "/" ? "" : location.path
+        if path.hasPrefix(top + "/") { return String(path.dropFirst(top.count + 1)) }
+        // The data volume holds what the user knows from the top of the disk on.
+        return top == "/System/Volumes/Data" ? String(path.dropFirst()) : nil
+    }
+
+    /// Takes something out of a map after it left its place: every folder on the way to it gets
+    /// lighter by what it took.
+    /// - Parameters:
+    ///   - path: Where it was, from the top of the map on.
+    ///   - bytes: The room it took, in case it was too small to have a line of its own.
+    /// - Returns: What was taken out, to be put somewhere else, or back.
+    @discardableResult
+    static func take(_ path: String, bytes: Int64, from root: Node) -> Node {
+        let name = (path as NSString).lastPathComponent, (trail, missing) = trail(to: (path as NSString).deletingLastPathComponent, in: root)
+        let node = (missing.isEmpty ? trail.last?.children.first { $0.name == name } : nil) ?? Node(name: name, isFolder: false, bytes: bytes)
+        trail.last?.children.removeAll { $0 === node }
+        weigh(trail, by: -node.bytes)
+        return node
+    }
+
+    /// Puts something into a folder of a map, by the path of the folder from the top on.
+    static func put(_ node: Node, into folder: String, of root: Node) {
+        var (trail, missing) = trail(to: folder, in: root)
+        if node.bytes >= (node.isFolder ? folderFloor : fileFloor) {
+            // A folder that was too small for a line gets one with what it holds now.
+            for name in missing {
+                let next = Node(name: name, isFolder: true)
+                trail.last?.children.append(next)
+                trail.append(next)
+            }
+            trail.last?.children.append(node)
         }
+        weigh(trail, by: node.bytes)
+    }
+
+    /// The folders on the way to a place as far as they have a line of their own, and the names of those that have none.
+    private static func trail(to folder: String, in root: Node) -> (nodes: [Node], missing: [String]) {
+        var nodes = [root], names = folder.split(separator: "/").map(String.init)[...]
+        while let name = names.first, let next = nodes.last?.children.first(where: { $0.name == name }) {
+            nodes.append(next)
+            names.removeFirst()
+        }
+        return (nodes, Array(names))
+    }
+
+    private static func weigh(_ trail: [Node], by bytes: Int64) {
+        for folder in trail { folder.bytes = max(folder.bytes + bytes, 0) }
+        // Heavier or lighter, each may now stand elsewhere among its neighbours.
+        for folder in trail { folder.children.sort { ($1.bytes, $0.name) < ($0.bytes, $1.name) } }
     }
 }
 

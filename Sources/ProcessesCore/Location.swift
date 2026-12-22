@@ -1,5 +1,10 @@
+import Foundation
+
 /// Rules that turn an executable path into the program it belongs to.
 public enum Location {
+    /// The folders people install apps into.
+    public static let appFolders = ["/Applications", NSHomeDirectory() + "/Applications"]
+
     /// Bundle types that own every executable inside them. Frameworks are left out on purpose:
     /// they host unrelated daemons side by side.
     private static let bundleSuffixes = [".app", ".appex", ".xpc", ".systemextension", ".dext"]
@@ -32,6 +37,12 @@ public enum Location {
 
     public static func isSystem(_ path: String) -> Bool {
         systemPrefixes.contains { path.hasPrefix($0) } && !path.hasPrefix("/usr/local/")
+    }
+
+    /// Whether a bundle is an app somebody installed: in one of the folders for apps, or in one
+    /// its maker put in there.
+    public static func isInstalledApp(_ root: String, in folders: [String] = appFolders) -> Bool {
+        root.hasSuffix(".app") && folders.contains { root.hasPrefix($0 + "/") && root.dropFirst($0.count + 1).split(separator: "/").count <= 2 }
     }
 
     /// A helper that ships with macOS and works for whoever asks for it.

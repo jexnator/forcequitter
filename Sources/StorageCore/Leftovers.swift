@@ -1,17 +1,23 @@
+import Darwin
 import Foundation
 
 /// An app that can be uninstalled.
 public struct AppBundle: Identifiable, Equatable, Sendable {
     public let url: URL
+    /// As the Finder shows it.
     public let name: String
+    /// What else it calls itself, which is how some name the folder for their data.
+    public let aliases: [String]
     public let identifier: String
     public let version: String
 
     public var id: String { url.path }
+    var names: [String] { [name] + aliases }
 
-    public init(url: URL, name: String, identifier: String, version: String = "") {
+    public init(url: URL, name: String, aliases: [String] = [], identifier: String, version: String = "") {
         self.url = url
         self.name = name
+        self.aliases = aliases
         self.identifier = identifier
         self.version = version
     }
@@ -40,27 +46,53 @@ public struct Leftover: Identifiable, Equatable, Sendable {
 public enum Leftovers {
     /// Places in a Library where apps keep things, and whether a folder named after the app
     /// counts there. Everywhere else only the app's identifier does.
-    private static let places: [(folder: String, byName: Bool)] = [
+    static let places: [(folder: String, byName: Bool)] = [
         ("Application Support", true), ("Caches", true), ("Logs", true), ("Preferences", false), ("Preferences/ByHost", false), ("Containers", false),
         ("Group Containers", false), ("Saved Application State", false), ("LaunchAgents", false), ("HTTPStorages", false), ("WebKit", false),
         ("Application Scripts", false), ("Cookies", false),
     ]
     private static let systemPlaces = ["LaunchAgents", "LaunchDaemons", "PrivilegedHelperTools", "Application Support"]
 
-    /// The apps in a set of folders, by name. Apple's own are left out: they belong to macOS.
-    /// So is the app that asks, which cannot remove itself while it runs.
+    /// The apps in a set of folders, by name. What macOS keeps for itself is left out, and so is
+    /// the app that asks, which cannot remove itself while it runs.
     public static func apps(in folders: [URL], except own: String? = Bundle.main.bundleIdentifier) -> [AppBundle] {
-        folders.flatMap { folder in
-            ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []).compactMap { url -> AppBundle? in
-                guard url.pathExtension == "app", let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier, !identifier.hasPrefix("com.apple."),
-                      identifier != own else { return nil }
-                let info = bundle.infoDictionary ?? [:]
-                // Some bundles carry a name that is empty: the next one counts then, at last the file's.
-                let names = [info["CFBundleDisplayName"] as? String, info["CFBundleName"] as? String, url.deletingPathExtension().lastPathComponent]
-                let name = names.compactMap { $0?.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? identifier
-                return AppBundle(url: url, name: name, identifier: identifier, version: info["CFBundleShortVersionString"] as? String ?? "")
-            }
+        shelves(in: folders).flatMap(entries).filter { $0.pathExtension == "app" && !isSystem($0) }.compactMap { url -> AppBundle? in
+            guard let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier, identifier != own else { return nil }
+            let info = bundle.infoDictionary ?? [:], shown = FileManager.default.displayName(atPath: url.path)
+            // Some bundles carry a name that is empty, and many carry another one than the Finder shows.
+            let names = [shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown, url.deletingPathExtension().lastPathComponent, info["CFBundleDisplayName"] as? String,
+                         info["CFBundleName"] as? String].compactMap { $0?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let aliases = names.dropFirst().reduce(into: [String]()) { known, name in if !known.contains(name), name != names[0] { known.append(name) } }
+            return AppBundle(url: url, name: names.first ?? identifier, aliases: aliases, identifier: identifier, version: info["CFBundleShortVersionString"] as? String ?? "")
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Whether an app is the user's own to remove. Those from the App Store and from installer
+    /// packages belong to the whole Mac: only the Finder takes them, and asks for the password.
+    public static func isOurs(_ app: URL) -> Bool { access(app.path, W_OK) == 0 && access(app.deletingLastPathComponent().path, W_OK) == 0 }
+
+    /// Another one as soon as an app came to one of the folders or left it.
+    public static func stamp(of folders: [URL]) -> [Int] {
+        shelves(in: folders).map { folder in
+            var status = stat()
+            return lstat(folder.path, &status) == 0 ? status.st_mtimespec.tv_sec * 1_000_000_000 + status.st_mtimespec.tv_nsec : 0
+        }
+    }
+
+    /// The folders apps lie in: those that were named, and the ones makers put in there.
+    private static func shelves(in folders: [URL]) -> [URL] {
+        folders.flatMap { [$0] + entries(of: $0).filter(\.pathExtension.isEmpty) }
+    }
+
+    private static func entries(of folder: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+    }
+
+    /// Whether an app is part of macOS: protected by it, or a link into the sealed system as Safari
+    /// is one. Others by Apple, such as Xcode, were installed by somebody and can go like any app.
+    private static func isSystem(_ app: URL) -> Bool {
+        var status = stat()
+        return lstat(app.path, &status) != 0 || status.st_mode & S_IFMT == S_IFLNK || status.st_flags & UInt32(SF_RESTRICTED) != 0
     }
 
     /// Whether an entry of a Library belongs to an identifier: it is called exactly that, or
@@ -90,7 +122,8 @@ public enum Leftovers {
                 // Another app whose longer identifier fits as well has the better right.
                 return !rivals.contains { $0.identifier.count > app.identifier.count && isOwned(entry, by: $0.identifier) }
             }
-            return byName && entry.lowercased() == app.name.lowercased() && !rivals.contains { $0.name.lowercased() == app.name.lowercased() }
+            func isCalled(_ app: AppBundle) -> Bool { app.names.contains { $0.lowercased() == entry.lowercased() } }
+            return byName && isCalled(app) && !rivals.contains(where: isCalled)
         }
         func look(in root: URL, _ folder: String, byName: Bool, isSystemWide: Bool) -> [Leftover] {
             let entries = (try? FileManager.default.contentsOfDirectory(at: root.appending(path: folder), includingPropertiesForKeys: nil, options: [])) ?? []
@@ -119,26 +152,27 @@ public enum Leftovers {
         return plist["Label"] as? String
     }
 
-    /// Letters and digits only, in small letters: "Brave-Browser" and "Brave Browser" are the same.
+    /// Letters and digits only, in small letters: "Busy-Browser" and "Busy Browser" are the same.
     static func plain(_ name: String) -> String {
         String(name.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains))
     }
 
     /// Whether a folder is the maker's: its name holds the word of the app's identifier that
     /// says who made it, which is the second one ("com.google.Chrome"). The last word names the
-    /// app and says nothing about the maker: "Browser" would make every browser's folder Brave's.
+    /// app and says nothing about the maker: "Browser" would make every browser's folder the first one's.
     static func isMaker(_ folder: String, of app: AppBundle) -> Bool {
         let words = app.identifier.split(separator: ".")
         guard words.count >= 3 else { return false }
         let maker = plain(String(words[1]))
+        // Half of a Library is called after Apple, and belongs to macOS.
+        guard maker != "apple" else { return false }
         return maker.count >= 3 && plain(folder).contains(maker)
     }
 
     /// Whether a folder inside the maker's is this app's: it is called like the app, or like
     /// the app without the maker's name in front ("Chrome" in "Google" for "Google Chrome").
     static func isPart(_ entry: String, of app: AppBundle, in maker: String) -> Bool {
-        let name = plain(app.name), entry = plain(entry), maker = plain(maker)
-        guard !entry.isEmpty else { return false }
-        return entry == name || (name.hasPrefix(maker) && name.dropFirst(maker.count) == entry)
+        let entry = plain(entry), maker = plain(maker)
+        return !entry.isEmpty && app.names.map(plain).contains { $0 == entry || ($0.hasPrefix(maker) && $0.dropFirst(maker.count) == entry) }
     }
 }

@@ -16,6 +16,7 @@ import Sound
 import StorageCore
 import Telemetry
 import Windows
+import os
 
 /// What works on this very Mac, and what does not: each check runs with a flag instead of the
 /// panel, says what it found and ends.
@@ -104,50 +105,60 @@ enum Checks {
         return lines.joined(separator: "\n")
     }
 
-    /// What Storage reads on this Mac, with how long each look took: `Forcequitter --check-storage`.
+    /// What a scan of Storage finds on this Mac and when it finds it: `Forcequitter --check-storage`.
     /// Reads only, and like the module looks at nothing while Full Disk Access is off: macOS
     /// would ask for the data of every single app.
     private static func storage() -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        func timed<Result>(_ work: () -> Result) -> (Result, String) {
-            let start = Date(), result = work()
-            return (result, String(format: "%.1f s", Date().timeIntervalSince(start)))
-        }
+        let home = Disk.real(FileManager.default.homeDirectoryForCurrentUser), appFolders = [URL(fileURLWithPath: "/Applications"), home.appending(path: "Applications")]
+        let start = Date(), now = Int(start.timeIntervalSince1970)
         var lines = [Disk.volume(of: home).map { "Disk: \(Bytes.text($0.free)) free of \(Bytes.text($0.total))" } ?? "Disk: not readable"]
         guard Access.isWholeDiskOpen() else { return (lines + ["Full Disk Access is off: Storage waits for it and looks at nothing."]).joined(separator: "\n") }
         lines.append("Full Disk Access is on.")
-        let clouds = SpaceScan.clouds(of: home, seenFrom: home)
-        let (whole, walked) = timed { SpaceScan.look(at: home, passing: clouds) }
-        if let whole {
-            lines.append("Home folder: \(Bytes.text(whole.root.bytes)), \(whole.entries) files and folders in \(walked); \(whole.clouds.count) cloud folders stayed out, "
-                + "\(whole.shut.count) folders stayed shut\(whole.shut.isEmpty ? "" : " (" + whole.shut.prefix(5).joined(separator: ", ") + ")"); largest: "
-                + whole.root.children.prefix(5).map { "\($0.name) \(Bytes.text($0.bytes))" }.joined(separator: ", "))
+        let running = Running(NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, app.localizedName ?? "") } })
+        let subject = Scan.Subject(home: home, appFolders: appFolders, system: URL(fileURLWithPath: "/Library"), running: running, countsClouds: false) {
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
         }
-        let busy = Cleaner.busy(NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, app.localizedName ?? "") } })
-        let (piles, surveyed) = timed { Cleaner.survey(home: home, busy: busy) }
-        lines.append("What could be cleaned, added up in \(surveyed): \(Bytes.text(piles.filter { !$0.source.isShownOnly }.reduce(0) { $0 + $1.bytes }))")
-        for pile in piles {
-            lines.append("  \(pile.source.title): \(Bytes.text(pile.bytes)) in \(pile.items.count) \(pile.items.count == 1 ? "thing" : "things")\(pile.source.isShownOnly ? ", shown only" : ""); largest: "
-                + pile.items.prefix(3).map { "\($0.url.lastPathComponent) \(Bytes.text($0.bytes))" }.joined(separator: ", "))
+        let heard = OSAllocatedUnfairLock(initialState: [String]()), found = OSAllocatedUnfairLock(initialState: [Shelf: [Pile]]())
+        Scan.run(subject, now: now, isCancelled: { false }) { news in
+            let after = String(format: "%5.1f s", Date().timeIntervalSince(start))
+            switch news {
+            case .progress: break
+            case .found(let shelf, let piles):
+                found.withLock { $0[shelf] = piles }
+                heard.withLock { $0.append("\(after)  \(shelf.title): \(Bytes.text(piles.filter { $0.kind.fate != .kept }.reduce(0) { $0 + $1.bytes }))") }
+            case .mapped(let map):
+                heard.withLock {
+                    $0.append("\(after)  Map of the home folder: \(Bytes.text(map.root.bytes)), \(map.entries) files and folders; \(map.clouds.count) cloud folders stayed out, \(map.shut.count) folders stayed shut; largest: "
+                        + map.root.children.prefix(5).map { "\($0.name) \(Bytes.text($0.bytes))" }.joined(separator: ", "))
+                }
+            }
         }
-        let (apps, listed) = timed { Leftovers.apps(in: [URL(fileURLWithPath: "/Applications"), home.appending(path: "Applications")]) }
-        lines.append("Apps that can go: \(apps.count), listed in \(listed)")
-        // What every app left behind, by place and name: the way to see whether the rules claim too much or too little.
+        lines.append(String(format: "One scan, done after %.1f s:", Date().timeIntervalSince(start)))
+        lines += heard.withLock { $0 }
+        let finds = found.withLock { $0 }
+        // Every single thing with what becomes of it: the way to see whether the rules offer too much.
+        for pile in Shelf.allCases.flatMap({ finds[$0] ?? [] }) {
+            lines.append("\(pile.kind.shelf.title), \(pile.kind.title): \(Bytes.text(pile.bytes)) in \(pile.items.count) \(pile.items.count == 1 ? "thing" : "things")")
+            lines += pile.items.prefix(25).map { item in
+                "    \(Bytes.text(item.bytes))  \(item.title) [\(item.place)] \(pile.fate(of: item))\(item.last.map { ", \($0.text(now: now).lowercased())" } ?? "")\(item.warning.map { ", \($0)" } ?? "")"
+                    + (item.urls.count > 1 ? "; with " + item.urls.dropFirst().map(\.lastPathComponent).joined(separator: ", ") : "")
+            }
+        }
+        // What every app left behind, by place and name, and when something was last written there:
+        // whether the rules claim too much, and whether an app nobody opened really rests.
+        let apps = Leftovers.apps(in: appFolders)
         var claimed: [String: [String]] = [:]
+        lines.append("Apps that can go: \(apps.count)")
         for app in apps {
-            let found = Leftovers.find(for: app, among: apps, library: home.appending(path: "Library"))
-            for leftover in found { claimed[leftover.url.path, default: []].append(app.name) }
-            guard !found.isEmpty else { continue }
-            lines.append("  \(app.name) left \(found.count): " + found.map { "\($0.place)/\($0.url.lastPathComponent)\($0.isSystemWide ? " (whole Mac)" : "")" }.joined(separator: ", "))
+            let left = Leftovers.find(for: app, among: apps, library: home.appending(path: "Library"), system: URL(fileURLWithPath: "/Library"))
+            for leftover in left { claimed[leftover.url.path, default: []].append(app.name) }
+            let opened = Disk.lastOpened(app.url).map { Ago.text($0, now: now) } ?? "unknown"
+            let newest = left.compactMap { (try? FileManager.default.attributesOfItem(atPath: $0.url.path)[.modificationDate] as? Date).map { Int($0.timeIntervalSince1970) } }.max()
+            lines.append("  \(app.name): opened \(opened), leftovers written \(newest.map { Ago.text($0, now: now) } ?? "never"); \(left.count) left"
+                + (left.isEmpty ? "" : ": " + left.map { "\($0.place)/\($0.url.lastPathComponent)\($0.isSystemWide ? " (whole Mac)" : "")" }.joined(separator: ", ")))
         }
         let shared = claimed.filter { $0.value.count > 1 }
         lines.append(shared.isEmpty ? "Nothing is claimed by two apps." : "Claimed by more than one app: " + shared.map { "\($0.key) by \($0.value.joined(separator: " and "))" }.joined(separator: "; "))
-        for folder in [URL(fileURLWithPath: "/Applications"), home.appending(path: "Library/Caches")] {
-            let (map, looked) = timed { SpaceScan.look(at: folder) }
-            guard let map else { continue }
-            lines.append("\(folder.path): \(Bytes.text(map.root.bytes)), \(map.entries) files and folders in \(looked), \(map.shut.count) kept shut; largest: "
-                + map.root.children.prefix(4).map { "\($0.name) \(Bytes.text($0.bytes))" }.joined(separator: ", "))
-        }
         return lines.joined(separator: "\n")
     }
 

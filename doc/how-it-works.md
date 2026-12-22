@@ -193,7 +193,7 @@ Each module stands on what macOS offers for its job. Where that is not a documen
 | **Capture**           | ScreenCaptureKit for pictures and recordings, AVFoundation for the movie (H.264 in an MP4), Vision for text                                                                       |
 | **Radar**             | Echo requests over an unprivileged socket, Bonjour for what devices announce, the [neighbour table](#who-is-on-the-network) of the kernel, `networkQuality` for the speed test, a `pf` anchor for the fence |
 | **Lockdown**          | A `pf` anchor that blocks all traffic, hooked in next to whatever rules are there                                                                                                 |
-| **Storage**           | A walk like the one of `du`: no link followed, no volume left, a file with several names counted once, nothing fetched from a cloud                                               |
+| **Storage**           | A walk that takes whole folders from the kernel at once, on several cores: no link followed, no volume left, a file with several names counted once, nothing fetched from a cloud; then [rules for what can go](#what-can-go) |
 | **Launcher**          | The folders apps live in, and the index Spotlight keeps anyway                                                                                                                    |
 
 ## Between Desktops
@@ -235,6 +235,26 @@ No single source knows every device. Radar asks all of them at once and puts tog
 | Neighbour table, as root   | Whoever is awake: the ping makes each one say its hardware address | Whom the router keeps apart, as on a guest network |
 
 The helper reads the table only once you allowed Local Network. Without it Radar says "At least" and offers the lock. A hardware address is what a device is recognised by, so names, _New_ and _Away_ take root access as well. What is new or away counts for each network on its own.
+
+## What Can Go
+
+A scan looks at everything once and sorts what it finds by who can decide. Only what is made again by itself is ticked.
+
+| **Find**                     | **Counts if**                                                                                   | **Goes**                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------- |
+| App caches                   | The app is closed. Of an open one they are shown, and can go once it quits                      | At once                           |
+| Caches with more in them     | They may hold what is not made again, such as music for offline use. Never ticked               | To the Trash                      |
+| Logs, device software        | Nothing was written to a log for two weeks                                                      | At once                           |
+| Xcode builds, package downloads | They lie where the tool keeps them                                                           | At once                           |
+| Idle projects                | Nobody touched the repository for two months: its dependencies and build data, never its source | To the Trash                      |
+| Unused apps                  | Not opened for half a year, by Spotlight's account, and nothing written to their data since     | To the Trash, with their leftovers |
+| Leftovers                    | Named after an identifier no app, service or maker on this Mac goes by                          | To the Trash                      |
+| Old downloads                | Came more than half a year ago, and neither opened nor changed since                            | To the Trash                      |
+| Large files                  | Over 50 MB, apart by whether somebody used them within the year                                 | To the Trash                      |
+| Duplicates                   | Same length, same ends, same content. Clones share their data and do not count                  | To the Trash, one always stays    |
+| The Trash                    | It lies there already                                                                           | For good, after a second press    |
+
+Whatever a scan claims, a cleaning removes only what lies strictly below the folders its kind belongs to, and never a folder every home has. A link goes as a link, never what it points to. An app goes first and its data after it, so one that stays keeps what it needs. An app that was opened since the scan stays, and so does the last copy of a file.
 
 ## Files on Disk
 

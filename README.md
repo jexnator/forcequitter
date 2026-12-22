@@ -72,6 +72,7 @@ Forcequitter only acts on what you ask for. It never ends, blocks, moves or remo
 | **Blocking**                     | Disables those launchd jobs for good and watches the system for the program. Every later start is ended within a fraction of a second.                        |
 | **Root Access (optional)**       | Ends and blocks daemons that run as root through a small helper, after a one-time approval with Touch ID or password.                                         |
 | **Unblocking**                   | Removes the rule and re-enables the launchd jobs it disabled.                                                                                                 |
+| **Uninstalling**                 | Leads from a blocked app to Storage, which shows what it left in the Library and moves all of it to the Trash.                                                |
 
 ### What Stays With macOS
 
@@ -89,6 +90,7 @@ Forcequitter uses public interfaces and respects the limits macOS sets. Where a 
 | **The System's Charge Limit**    | Setting it needs an entitlement only Apple's own software has. Battery shows the limit macOS holds and can discharge to a level instead.                      |
 | **Other Devices**                | Radar can shut a device out of this Mac. It cannot take it off the network.                                                                                   |
 | **The Data of Other Apps**       | Without Full Disk Access macOS asks for the data of every single app. Storage waits for that one switch and looks at nothing before it is on.                 |
+| **Apps of the Whole Mac**        | What came from the App Store or an installer package belongs to the administrator. Storage shows it in the Finder, which asks for the password, and clears away what it left after that. |
 
 <div align="center">
   <img src="doc/img/apps-dark.png" alt="Apps with two of them ticked" width="285">
@@ -104,7 +106,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 
 | **Module**    | **What It Does**                                                                                                          | **Asks For**                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| **Processes** | Who hangs or keeps the Mac busy; force quit, stop the restart, start again with its services, block for good               | Root access for daemons (optional)            |
+| **Processes** | Who hangs or keeps the Mac busy; force quit, stop the restart, start again with its services, block for good, uninstall    | Root access for daemons (optional)            |
 | **Telemetry** | How the Mac is doing and which program is behind it; every open port, who holds it and how to free it; readings for the menu bar | Nothing                                |
 | **Displays**  | Brightness, contrast and volume, one display at a time or all together, also with the light in the room; a dimmer for those without a channel; the Mac's keys for every display | Accessibility, for the keys |
 | **Windows**   | Profiles that open your apps and put the windows of every desktop back, at a press or when the desk is connected again; halves and thirds by key or click | Accessibility |
@@ -115,7 +117,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; recordings; the latest ones to drag out   | Screen Recording                              |
 | **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for silent devices and the fence |
 | **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
-| **Storage**   | Where the disk space went, what can go without being missed, apps removed with their leftovers                            | Full Disk Access                              |
+| **Storage**   | One scan for everything that can go, and one click to clean it; a map of where the room went; apps removed with their leftovers | Full Disk Access                        |
 | **Tools**     | Keep awake, clean mode for wiping the keyboard, eject all, quiet sleep                                                    | Accessibility for clean mode, root access for quiet sleep |
 | **Launcher**  | Apps, files and sums in the command palette, found by beginnings and initials too                                         | Nothing                                       |
 
@@ -345,11 +347,13 @@ Radar shows the devices on your network by how fast they answer, says what each 
 
 ### Room on the Disk
 
-A look at a folder shows where the room went, as tiles and as a list, with a way into every folder. Clean adds up what really fills a disk and comes back by itself (build data, package downloads, caches of closed apps) and shows exactly what would go before anything does. Apps go together with what they left in the Library. Everything moves to the Trash unless you choose otherwise. Storage looks at nothing before Full Disk Access is on, so macOS never asks folder by folder; folders of cloud services stay out unless you ask for them, and no look downloads anything.
+One scan finds what can go within seconds, on seven shelves with exact sizes. What comes back by itself is ticked: caches of closed apps, old logs, build data, package downloads. The rest is yours to decide: apps nobody opened for half a year, leftovers of apps that are gone, installers, large and old files, duplicates. Every find opens down to the single file, and nothing goes before you press Clean. What cannot be made again moves to the Trash, from where one press puts it back.
+
+Space shows where the room went, as tiles and as a list, with a way into every folder. Apps go together with what they left in the Library. Storage looks at nothing before Full Disk Access is on, so macOS never asks folder by folder; folders of cloud services stay out unless you ask for them, and no look downloads anything. There is no virus scanner and no button that pretends to free memory.
 
 <div align="center">
-  <img src="doc/img/storage-dark.png" alt="Where the disk space went" width="285">
-  <img src="doc/img/storage-clean-light.png" alt="What can go, with exact sizes" width="285">
+  <img src="doc/img/storage-dark.png" alt="What a scan found, sorted by who decides" width="285">
+  <img src="doc/img/storage-space-light.png" alt="Where the disk space went" width="285">
   <img src="doc/img/storage-apps-dark.png" alt="An app and what it left behind" width="285">
 </div>
 
@@ -450,7 +454,7 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again                   |
 | `--check-windows`, `--check-windows-move`       | Windows within reach on every desktop; sends two of them aside and back       |
 | `--check-windows-desktops`                      | Brings a small window of its own to another desktop and back                  |
-| `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what Storage reads, timed     |
+| `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what a scan finds, timed      |
 | `--check-processes`                             | Who uses the processor and the memory over three seconds, to hold against `top` |
 | `--check-telemetry`                             | The readings next to what `top`, `vm_stat` and `lsof` say about the same seconds |
 | `--check-restart`                               | What was force quit and waits to be started again; with a name, starts it     |

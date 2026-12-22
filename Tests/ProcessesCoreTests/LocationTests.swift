@@ -3,7 +3,7 @@ import Testing
 
 @Suite struct LocationTests {
     @Test(arguments: [
-        ("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Brave Browser.app"),
+        ("/Applications/Busy Browser.app/Contents/MacOS/Busy Browser", "/Applications/Busy Browser.app"),
         ("/Applications/A.app/Contents/Frameworks/B.framework/Helpers/C.app/Contents/MacOS/C", "/Applications/A.app"),
         ("/Applications/A.app/Contents/XPCServices/S.xpc/Contents/MacOS/S", "/Applications/A.app"),
         ("/Library/SystemExtensions/1F/com.vendor.ext.systemextension/Contents/MacOS/com.vendor.ext", "/Library/SystemExtensions/1F/com.vendor.ext.systemextension"),
@@ -26,6 +26,16 @@ import Testing
         #expect(!Location.isSystem("/Systemic/tool"))
     }
 
+    @Test func anInstalledAppLiesInAFolderForApps() {
+        let home = "/Users/me/Applications", folders = ["/Applications", home]
+        #expect(Location.isInstalledApp("/Applications/Huddle.app", in: folders) && Location.isInstalledApp(home + "/Huddle.app", in: folders))
+        #expect(Location.isInstalledApp("/Applications/Suite/Draw.app", in: folders), "a maker may have a folder of its own")
+        #expect(!Location.isInstalledApp("/Applications/Suite/Extras/Setup.app", in: folders))
+        #expect(!Location.isInstalledApp("/System/Applications/Notes.app", in: folders) && !Location.isInstalledApp("/Applications2/Huddle.app", in: folders))
+        #expect(!Location.isInstalledApp("/Applications/tool", in: folders) && !Location.isInstalledApp("/Library/Application Support/Huddle/Agent.app", in: folders))
+        #expect(Location.appFolders.first == "/Applications" && Location.appFolders.count == 2)
+    }
+
     @Test func criticalProcessesAreSystemOnly() {
         #expect(Location.isCritical("/sbin/launchd"))
         #expect(Location.isCritical("/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"))
@@ -36,7 +46,7 @@ import Testing
     }
 
     @Test func names() {
-        #expect(Location.name(of: "/Applications/Brave Browser.app") == "Brave Browser")
+        #expect(Location.name(of: "/Applications/Busy Browser.app") == "Busy Browser")
         #expect(Location.name(of: "/opt/homebrew/bin/fish") == "fish")
         #expect(Location.name(of: "/Library/X/com.vendor.ext.systemextension") == "com.vendor.ext")
         #expect(Location.name(of: "/usr/bin/some.tool") == "some.tool")

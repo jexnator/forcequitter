@@ -76,10 +76,13 @@ public struct MenuGlyph: View {
 /// Selection state of a row: empty ring, filled tick, or a lock for what must not be ended.
 public struct Tick: View {
     private let isOn: Bool
+    private let isPartly: Bool
     private let isLocked: Bool
 
-    public init(isOn: Bool, isLocked: Bool = false) {
+    /// - Parameter isPartly: It stands for several things, and only some of them are ticked.
+    public init(isOn: Bool, isPartly: Bool = false, isLocked: Bool = false) {
         self.isOn = isOn
+        self.isPartly = isPartly
         self.isLocked = isLocked
     }
 
@@ -90,7 +93,7 @@ public struct Tick: View {
             } else {
                 Circle().strokeBorder(Theme.tertiary.opacity(0.55), lineWidth: 1.5).opacity(isOn ? 0 : 1)
                 Circle().fill(Theme.signal).opacity(isOn ? 1 : 0)
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.onSignal)
+                Image(systemName: isPartly ? "minus" : "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.onSignal)
                     .opacity(isOn ? 1 : 0)
             }
         }
@@ -122,29 +125,42 @@ public struct Tag: View {
 public struct PillButton: View {
     private let title: String
     private let symbol: String?
+    private let isMain: Bool
+    private let isWide: Bool
     private let action: () -> Void
 
-    /// - Parameter symbol: A sign in front of the word, where the word alone would not say enough.
-    public init(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// - Parameters:
+    ///   - symbol: A sign in front of the word, where the word alone would not say enough.
+    ///   - isMain: The one thing a page is there for: inverted against the canvas, like the button
+    ///     in the composer that does the same.
+    ///   - isWide: Takes all the width there is, and is a little taller.
+    public init(_ title: String, symbol: String? = nil, isMain: Bool = false, isWide: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.symbol = symbol
+        self.isMain = isMain
+        self.isWide = isWide
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondary) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(isMain ? Theme.onInverse : Theme.secondary) }
                 Text(title)
             }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.primary)
+                .font(.system(size: isWide ? 13 : 12, weight: isMain ? .semibold : .medium))
+                .foregroundStyle(isMain ? Theme.onInverse : Theme.primary)
                 // A button says what it does in full; where room is short, the text beside it gives way.
                 .fixedSize()
                 .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(Theme.control, in: Capsule(style: .circular))
+                .frame(maxWidth: isWide ? .infinity : nil)
+                .frame(height: isWide ? 34 : 28)
+                .background(isMain ? Theme.inverse : Theme.control, in: Capsule(style: .circular))
                 .overlay(Capsule(style: .circular).strokeBorder(Theme.rim, lineWidth: 1))
+                .opacity(isEnabled ? 1 : 0.4)
+                .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(Pressable())
         .keyTarget(activate: action)

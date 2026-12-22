@@ -52,7 +52,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | Capture   | ScreenCaptureKit, AVFoundation, Vision | None                         | A recording, a pinned capture                      |
 | Radar     | `TelemetryCore`         | Read the neighbour table, raise the fence   | The fence, renewed every 30 s while devices are shut out |
 | Lockdown  | `Hardware`, `ToolsCore` | Block all traffic, lift it, Wi-Fi, report   | A seal, in force until it is lifted                |
-| Storage   | fts, `ProcessesCore`    | None                                        | Nothing; a look runs to its end                    |
+| Storage   | `getattrlistbulk`, `ProcessesCore` | None                             | Nothing by itself; a scan or a cleaning runs to its end |
 | Tools     | `Hardware`              | Power switches for quiet sleep              | Keep awake, clean mode                             |
 | Launcher  | Spotlight's index       | None                                        | Nothing                                            |
 
@@ -129,5 +129,5 @@ Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `
 | `telemetry.json`                                                         | The readings shown in the menu bar                                                                            |
 | `windows.json`                                                           | Window profiles, one picture per desk setup, and which one goes into place by itself                          |
 | `radar.json`, `radar-view.json`, `speed.json`                            | Names given to devices, which are shut out, what each was last known as, when and on which network, the view, past speed measurements |
-| `capture.json`, `storage.json`                                           | Recording sound, the folder last saved to; skipping the Trash, counting cloud folders                         |
+| `capture.json`, `storage.json`                                           | Recording sound, the folder last saved to; how apps are sorted, what is never ticked, what the last cleaning freed, counting cloud folders |
 | `boost.json`, `fans.json`, `battery.json`, `lockdown.json`, `tools.json` | What each of these modules was asked to do                                                                    |

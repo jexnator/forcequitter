@@ -4,6 +4,7 @@ import SwiftUI
 public struct ListRow<Icon: View, Trailing: View>: View {
     private let title: String
     private let detail: String
+    private let shorter: [String]
     private let detailTint: Color
     private let detailLines: Int
     private let isLit: Bool
@@ -12,11 +13,14 @@ public struct ListRow<Icon: View, Trailing: View>: View {
 
     @State private var isHovered = false
 
-    /// - Parameter detailLines: More than one lets a long second line wrap and the row grow with it.
-    public init(title: String, detail: String, detailTint: Color = Theme.tertiary, detailLines: Int = 1, isLit: Bool = false,
+    /// - Parameters:
+    ///   - shorter: What the second line falls back to where it does not fit, the longest first.
+    ///   - detailLines: More than one lets a long second line wrap and the row grow with it.
+    public init(title: String, detail: String, shorter: [String] = [], detailTint: Color = Theme.tertiary, detailLines: Int = 1, isLit: Bool = false,
                 @ViewBuilder icon: () -> Icon, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.detail = detail
+        self.shorter = shorter
         self.detailTint = detailTint
         self.detailLines = detailLines
         self.isLit = isLit
@@ -29,9 +33,10 @@ public struct ListRow<Icon: View, Trailing: View>: View {
             icon.frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.primary).lineLimit(1)
-                if !detail.isEmpty {
-                    Text(detailLines > 1 ? detail.holdingUnits : detail).font(.system(size: 11.5)).foregroundStyle(detailTint).lineLimit(detailLines)
-                        .truncationMode(detailLines > 1 ? .tail : .middle).fixedSize(horizontal: false, vertical: true)
+                if !shorter.isEmpty {
+                    ViewThatFits(in: .horizontal) { ForEach([detail] + shorter, id: \.self, content: line) }
+                } else if !detail.isEmpty {
+                    line(detail)
                 }
             }
             Spacer(minLength: 8)
@@ -43,6 +48,11 @@ public struct ListRow<Icon: View, Trailing: View>: View {
         .background(isLit || isHovered ? Theme.highlight : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+    }
+
+    private func line(_ text: String) -> some View {
+        Text(detailLines > 1 ? text.holdingUnits : text).font(.system(size: 11.5)).foregroundStyle(detailTint).lineLimit(detailLines)
+            .truncationMode(detailLines > 1 ? .tail : .middle).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -384,6 +394,44 @@ public struct Meter: View {
         }
         .frame(height: 4)
         .accessibilityHidden(true)
+    }
+}
+
+/// A ring filled to shares of the whole, one after the other from the top on, with room for a
+/// reading in its middle. What is left of it is empty.
+public struct Ring<Center: View>: View {
+    private let shares: [(share: Double, tint: Color)]
+    private let width: CGFloat
+    private let center: Center
+
+    /// - Parameter shares: Each between 0 and 1, together at most 1. One that is nothing keeps its
+    ///   place in the order, so that the others stay the same arcs while it grows or shrinks.
+    public init(_ shares: [(share: Double, tint: Color)], width: CGFloat = 10, @ViewBuilder center: () -> Center) {
+        self.shares = shares
+        self.width = width
+        self.center = center()
+    }
+
+    public var body: some View {
+        ZStack {
+            Circle().strokeBorder(Theme.control, lineWidth: width)
+            ForEach(Array(arcs.enumerated()), id: \.offset) { _, arc in
+                Circle().inset(by: width / 2).trim(from: arc.from, to: arc.to).stroke(arc.tint, lineWidth: width).rotationEffect(.degrees(-90))
+            }
+            center
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Each share as a part of the way round. A small one is still seen, and a hair of space
+    /// keeps neighbours apart.
+    private var arcs: [(from: Double, to: Double, tint: Color)] {
+        var start = 0.0
+        return shares.map { part in
+            let length = part.share > 0 ? max(part.share, 0.008) : 0, from = min(start, 1), to = min(start + length, 1)
+            start = to
+            return (from, max(to - (length > 0 ? 0.004 : 0), from), part.tint)
+        }
     }
 }
 
