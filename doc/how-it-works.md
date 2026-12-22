@@ -117,7 +117,7 @@ Each module stands on what macOS offers for its job. Where that is not a documen
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Telemetry**         | Counters of the kernel for load, memory and traffic, the SMC for temperatures and fans, `proc_pidinfo` for who listens on which port                                              |
 | **Displays**          | DDC over the display's own channel for external displays, the system's brightness for the built-in one, a dimmer of its own for the rest                                          |
-| **Windows**           | The accessibility interface for position and size of windows, on every desktop; a display is told apart by maker, model and serial number                                         |
+| **Windows**           | The accessibility interface for position and size of windows, on every desktop; a display is told apart by maker, model and serial number; the window server for [desktops](#between-desktops) |
 | **Sound**             | Core Audio for devices, volume and mute, Core Media I/O for cameras; both say when something changes                                                                              |
 | **Battery**, **Fans** | Keys of the SMC, read as the user and written by the helper within the limits the hardware reports                                                                                |
 | **Boost**             | The background priority of macOS for what is slowed, `SIGSTOP` and `SIGCONT` for what is frozen                                                                                   |
@@ -126,6 +126,20 @@ Each module stands on what macOS offers for its job. Where that is not a documen
 | **Lockdown**          | A `pf` anchor that blocks all traffic, hooked in next to whatever rules are there                                                                                                 |
 | **Storage**           | A walk like the one of `du`: no link followed, no volume left, a file with several names counted once, nothing fetched from a cloud                                               |
 | **Launcher**          | The folders apps live in, and the index Spotlight keeps anyway                                                                                                                    |
+
+## Between Desktops
+
+No documented interface knows the desktops one swipes between. The window server has functions that do: those that move a single window answer nobody but the Dock on macOS 27, the one that ties a whole app to a desktop answers everybody. Forcequitter ties an app for the moment of the move and loosens the tie at once, so that new windows open where you are. A desktop is remembered by the name macOS keeps for it, whatever order the desktops are in.
+
+| **Case**                                                                                   | **What a profile does**                                                        |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| All windows of an app belong on one desktop                                                | Brings the app there, without a swipe and without a change of what is in front |
+| An app's windows belong on several desktops, or one the profile does not know is elsewhere | Places each window on the desktop it is on, and says so                        |
+| You tied the app to a desktop in the Dock, or one of its windows is full screen            | Leaves the app on its desktop, and says so                                     |
+| The profile was saved on another desk, or before it kept desktops                          | Places windows, and leaves desktops alone                                      |
+| An update of macOS takes the function away                                                 | Places each window on the desktop it is on                                     |
+
+`--check-windows-desktops` shows whether an app still follows, with a small window of its own.
 
 ## Files on Disk
 

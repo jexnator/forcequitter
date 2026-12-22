@@ -43,6 +43,15 @@ private final class Office: WindowSystem, @unchecked Sendable {
     private var fixed: Set<Int> = []
     private var record: [String] = []
     private var requests = 0
+    /// The desktops of this desk, where it says them, and the one each window is on.
+    private var rows: [Desktop] = []
+    private var places: [Int: String] = [:]
+    /// Apps the user tied to a desktop.
+    private var tied: Set<String> = []
+    /// How often it is asked where a window is before one that was brought over has arrived.
+    /// Nil: it never does.
+    private var delay: Int? = 0
+    private var underWay: [Int: (desktop: String, left: Int)] = [:]
 
     var events: [String] { lock.withLock { record } }
     var watchCount: Int { lock.withLock { watchers.count } }
@@ -55,6 +64,31 @@ private final class Office: WindowSystem, @unchecked Sendable {
     func fix(_ ticket: Int) { lock.withLock { _ = fixed.insert(ticket) } }
     func reachEveryDesktop() { lock.withLock { reaches = true } }
     func unplug() { lock.withLock { desks = [wide] } }
+    func place(_ ticket: Int) -> String? { lock.withLock { places[ticket] } }
+    func tie(_ app: String) { lock.withLock { _ = tied.insert(app) } }
+    func dawdle(_ delay: Int?) { lock.withLock { self.delay = delay } }
+    /// Takes a desktop away; its windows go to the one in front.
+    func drop(_ desktop: String) {
+        lock.withLock {
+            rows.removeAll { $0.name == desktop }
+            for (ticket, place) in places where place == desktop { places[ticket] = "one" }
+        }
+    }
+
+    /// Lays this desk out over desktops: "one" is in front and "two" and "three" beside it on
+    /// the wide display, "lid" is the only one of the other.
+    func spread(_ places: [Int: String]) {
+        lock.withLock {
+            reaches = true
+            rows = [("one", "wide", true), ("two", "wide", false), ("three", "wide", false), ("lid", "lid", true)].map { Desktop(name: $0.0, display: $0.1, isInFront: $0.2) }
+            self.places = places
+        }
+    }
+
+    /// Call with the lock held.
+    private func isHidden(_ ticket: Int) -> Bool {
+        rows.isEmpty ? away.contains(ticket) : places[ticket].map { place in !rows.contains { $0.name == place && $0.isInFront } } ?? false
+    }
     func stock(_ app: String, _ windows: [OpenWindow]) { lock.withLock { shelf[app] = windows } }
 
     /// Throws every window on a heap in the corner, and brings back what was minimized.
@@ -109,12 +143,13 @@ private final class Office: WindowSystem, @unchecked Sendable {
         lock.withLock {
             // A started app brings up one more window with every look.
             if !coming.isEmpty { all.append(coming.removeFirst()) }
-            let front = all.filter { !away.contains($0.ticket) }
+            let front = all.filter { !isHidden($0.ticket) }
             guard everywhere, reaches else { return front }
             // What is on another desktop comes after what is in front, and says where it is.
-            return front + all.filter { away.contains($0.ticket) }.map { window in
+            return (front + all.filter { isHidden($0.ticket) }).map { window in
                 var window = window
-                window.isAway = true
+                window.isAway = isHidden(window.ticket)
+                window.desktop = rows.isEmpty ? nil : places[window.ticket]
                 return window
             }
         }
@@ -127,6 +162,9 @@ private final class Office: WindowSystem, @unchecked Sendable {
             guard let index = all.firstIndex(where: { $0.ticket == ticket }), !fixed.contains(ticket) else { return false }
             all[index].frame = frame
             record.append("move \(ticket)")
+            // On another display it lands on the desktop in front there.
+            let display = frame.midX < 3440 ? "wide" : "lid"
+            if let place = places[ticket], rows.first(where: { $0.name == place })?.display != display { places[ticket] = rows.first { $0.display == display && $0.isInFront }?.name }
             return true
         }
     }
@@ -141,6 +179,34 @@ private final class Office: WindowSystem, @unchecked Sendable {
     }
 
     func raise(_ ticket: Int) { lock.withLock { record.append("raise \(ticket)") } }
+
+    var bringsApps: Bool { lock.withLock { !rows.isEmpty } }
+    func desktops() -> [Desktop] { lock.withLock { rows } }
+
+    func desktop(of ticket: Int) -> String? {
+        lock.withLock {
+            guard !rows.isEmpty else { return nil }
+            if let way = underWay[ticket] {
+                underWay[ticket] = way.left > 1 ? (way.desktop, way.left - 1) : nil
+                if way.left <= 1 { places[ticket] = way.desktop }
+            }
+            return places[ticket]
+        }
+    }
+
+
+    func bring(appOf ticket: Int, to desktop: String) -> Bool {
+        lock.withLock {
+            guard let app = all.first(where: { $0.ticket == ticket })?.app, !tied.contains(app), rows.contains(where: { $0.name == desktop }) else { return false }
+            record.append("bring \(app) to \(desktop)")
+            // All of its windows go, whether anybody asked for them or not.
+            for window in all where window.app == app && places[window.ticket] != nil {
+                guard let delay else { continue }
+                if delay == 0 { places[window.ticket] = desktop } else { underWay[window.ticket] = (desktop, delay) }
+            }
+            return true
+        }
+    }
     func isRunning(_ app: String) -> Bool { lock.withLock { running.contains(app) } }
 
     func open(_ app: String) async -> Bool {
@@ -171,7 +237,7 @@ struct WindowsModelTests {
         final class Log: @unchecked Sendable { var said: [Headline] = [] }
         let log = Log(), context = ModuleContext(host: ModuleHost(root: .off), directory: directory, pulse: Pulse(), name: "Windows")
         context.host.onAnnounce = { log.said.append($0) }
-        let world = WindowsModel.World(system: office, pace: 0.01, launch: 2, calm: 0.04, patience: patience, swipe: 0.01)
+        let world = WindowsModel.World(system: office, pace: 0.01, launch: 2, calm: 0.04, patience: patience, swipe: 0.01, arrival: 0.2)
         return (WindowsModel(context: context, world: world), context, { log.said })
     }
 
@@ -315,6 +381,142 @@ struct WindowsModelTests {
         for app in ["safari", "terminal", "music"] { office.quit(app) }
         await keep(model, as: "Nothing")
         #expect(model.profiles.count == 1 && model.headline == Headline(title: "No window within reach.", detail: "There is nothing to keep.", isAlert: true))
+    }
+
+    @Test func aProfileBringsAppsBackToTheirDesktop() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        office.spread([1: "one", 2: "two", 3: "lid", 4: "lid"])
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        #expect(model.headline == Headline(title: "Work is kept.", detail: "4 windows in 4 apps on 3 desktops, for this desk."))
+        let work = try #require(model.profiles.first), frames = [1, 2, 3, 4].map { office.frame($0) }
+        #expect(!model.lacksDesktops(work))
+        // The terminal comes over to the desktop in front, and everything lies on a heap.
+        office.spread([1: "one", 2: "one", 3: "lid", 4: "lid"])
+        office.scatter()
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect([1, 2, 3, 4].map { office.frame($0) } == frames && [1, 2, 3, 4].map { office.place($0) } == ["one", "two", "lid", "lid"])
+        // It is brought once and by itself, and not raised: that would bring its desktop to the front.
+        #expect(office.events.filter { $0.hasPrefix("bring") } == ["bring terminal to two"] && office.events.filter { $0.hasPrefix("raise") } == ["raise 3", "raise 1"])
+        #expect(model.headline == Headline(title: "Work is in place.", detail: "4 windows. 1 went back to its desktop."))
+
+        // Everything where it belongs: no app goes anywhere.
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(!office.events.contains { $0.hasPrefix("bring") } && model.headline.detail == "4 windows.")
+
+        // A window that takes its time is waited for before anything is said, and not raised on its way.
+        office.spread([1: "one", 2: "one", 3: "lid", 4: "lid"])
+        office.dawdle(4)
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(office.place(2) == "two" && !office.events.contains("raise 2") && model.headline.detail == "4 windows. 1 went back to its desktop.")
+        // One that never arrives, although macOS took the order, is not said to be there.
+        office.spread([1: "one", 2: "one", 3: "lid", 4: "lid"])
+        office.dawdle(nil)
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(office.place(2) == "one" && model.headline == Headline(title: "Work is in place as far as it goes.", detail: "4 windows. 1 stays on another desktop."))
+        office.dawdle(0)
+
+        // The other way round: what lies on a desktop out of sight comes back to the front, and up.
+        office.spread([1: "three", 2: "two", 3: "lid", 4: "lid"])
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(office.place(1) == "one" && office.events.contains("bring safari to one") && office.events.last == "raise 1")
+    }
+
+    @Test func whatCannotBeBroughtOverStaysAndIsNamed() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        // The browser has a second window, on a desktop of its own.
+        office.stock("safari", [window(5, "safari", "Mail archive", CGRect(x: 1200, y: 100, width: 900, height: 700))])
+        _ = await office.open("safari")
+        _ = office.windows()
+        office.spread([1: "one", 2: "two", 3: "lid", 4: "lid", 5: "three"])
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        let work = try #require(model.profiles.first)
+        office.spread([1: "one", 2: "one", 3: "lid", 4: "lid", 5: "one"])
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        // The app with windows on two desktops stays, the other one goes.
+        #expect(office.events.filter { $0.hasPrefix("bring") } == ["bring terminal to two"] && office.place(5) == "one" && office.place(2) == "two")
+        #expect(model.headline == Headline(title: "Work is in place as far as it goes.",
+                                           detail: "5 windows. 1 went back to its desktop. 1 stays on another desktop: macOS moves an app's windows only together."))
+        // An app the user tied to a desktop stays too, for another reason: none is given then.
+        office.spread([1: "one", 2: "one", 3: "lid", 4: "lid", 5: "one"])
+        office.tie("terminal")
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(!office.events.contains { $0.hasPrefix("bring") } && office.place(2) == "one" && model.headline.detail == "5 windows. 2 stay on another desktop.")
+        // A desktop that was removed since leads nowhere either, and nothing is sent there.
+        office.drop("two")
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(!office.events.contains { $0.hasPrefix("bring") })
+    }
+
+    @Test func aMinimizedWindowOutOfSightIsLeftDown() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        office.spread([1: "one", 2: "two", 3: "lid", 4: "lid"])
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        let work = try #require(model.profiles.first)
+        // Brought up on a desktop that is not in front, it would take the user there.
+        _ = office.setMinimized(true, 2)
+        // In sight, one comes up as ever.
+        _ = office.setMinimized(true, 1)
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(office.isMinimized(2) == true && office.isMinimized(1) == false && !office.events.contains("raise 2"))
+        #expect(model.headline == Headline(title: "Work is in place as far as it goes.", detail: "4 windows. 1 stays minimized, on a desktop out of sight."))
+        // Minimized in sight, but at home on another desktop: it comes up here and is brought over then.
+        office.spread([1: "one", 2: "one", 3: "lid", 4: "lid"])
+        office.forget()
+        model.arrange(work)
+        await settle { model.arranging == nil }
+        #expect(office.events.filter { $0.hasSuffix(" 2") || $0.hasPrefix("bring") } == ["restore 2", "move 2", "bring terminal to two"] && office.place(2) == "two")
+    }
+
+    @Test func desktopsOnlyCountWhereMacOSBringsAppsAndOnTheDeskTheyWereSavedOn() async throws {
+        let office = Office(), (model, _, _) = model(office)
+        // Where macOS has no way, a profile is what it was before: every window placed where it is.
+        office.reachEveryDesktop()
+        model.start()
+        model.attention(true)
+        await keep(model, as: "Work")
+        let plain = try #require(model.profiles.first)
+        #expect(model.picture(of: plain).placements.allSatisfy { $0.desktop == nil } && !model.lacksDesktops(plain))
+        #expect(model.headline.detail == "4 windows in 4 apps, for this desk.")
+        // Once it has one, the old profile still works and offers to add what it lacks.
+        office.spread([1: "one", 2: "two", 3: "lid", 4: "lid"])
+        #expect(model.lacksDesktops(plain))
+        office.forget()
+        model.arrange(plain)
+        await settle { model.arranging == nil }
+        #expect(!office.events.contains { $0.hasPrefix("bring") } && model.headline == Headline(title: "Work is in place.", detail: "4 windows."))
+        await keep(model, as: "Work")
+        let full = try #require(model.profiles.first)
+        #expect(!model.lacksDesktops(full))
+        // On another desk the desktops belong to other displays: windows go by proportion, and no app is brought anywhere.
+        office.unplug()
+        office.spread([1: "one", 2: "one", 3: "one", 4: "one"])
+        office.forget()
+        model.arrange(full)
+        await settle { model.arranging == nil }
+        #expect(!office.events.contains { $0.hasPrefix("bring") } && model.headline.detail == "4 windows. Placed by proportion: it was saved on another desk.")
     }
 
     @Test func closedAppsAreOpenedAndTheirWindowsPlacedAsTheyComeUp() async throws {

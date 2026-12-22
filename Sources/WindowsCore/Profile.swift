@@ -15,8 +15,12 @@ public struct Placement: Codable, Equatable, Sendable {
     /// The same as shares of that part, for a display of another size.
     public var share: CGRect
     public var isMinimized: Bool
+    /// The name of the desktop it was on. Nil in a profile from before desktops were kept, and
+    /// for a window that shows on all of them.
+    public var desktop: String?
 
-    public init(app: String, appName: String, title: String, desk: DeskIdentity, deskIndex: Int, frame: CGRect, share: CGRect, isMinimized: Bool = false) {
+    public init(app: String, appName: String, title: String, desk: DeskIdentity, deskIndex: Int, frame: CGRect, share: CGRect, isMinimized: Bool = false,
+                desktop: String? = nil) {
         self.app = app
         self.appName = appName
         self.title = title
@@ -25,6 +29,7 @@ public struct Placement: Codable, Equatable, Sendable {
         self.frame = frame
         self.share = share
         self.isMinimized = isMinimized
+        self.desktop = desktop
     }
 }
 
@@ -86,8 +91,48 @@ public enum Arranger {
             let local = CGRect(x: window.frame.minX - desk.visible.minX, y: window.frame.minY - desk.visible.minY, width: window.frame.width, height: window.frame.height)
             let share = CGRect(x: local.minX / desk.visible.width, y: local.minY / desk.visible.height, width: local.width / desk.visible.width, height: local.height / desk.visible.height)
             return Placement(app: window.app, appName: window.appName, title: window.title, desk: desk.identity, deskIndex: index, frame: local, share: share,
-                             isMinimized: window.isMinimized)
+                             isMinimized: window.isMinimized, desktop: window.desktop)
         }
+    }
+
+    /// An app that has to go to another desktop.
+    public struct Journey: Equatable, Sendable {
+        public let app: String
+        public let desktop: String
+        /// Its windows that are not there yet.
+        public let tickets: [Int]
+    }
+
+    /// Which apps go to another desktop so that their windows are where a profile holds them.
+    /// An app only goes as a whole, so it goes only if that takes no window to a wrong place:
+    /// all of its windows the profile knows belong on the same desktop, and any other window it
+    /// has is there already. An app whose windows belong on several desktops stays.
+    /// - Parameters:
+    ///   - windows: Every window within reach, with the desktop it is on now.
+    ///   - homes: The desktop each window of the profile belongs on, by ticket.
+    /// - Returns: The journeys, the windows that are on another desktop than they belong and
+    ///   stay there, and which of those stay for nothing but the other windows of their app.
+    public static func journeys(of windows: [OpenWindow], to homes: [Int: String],
+                                among desktops: [Desktop]) -> (journeys: [Journey], strays: Set<Int>, bound: Set<Int>) {
+        let places = Dictionary(desktops.map { ($0.name, $0.display) }, uniquingKeysWith: { first, _ in first })
+        var journeys: [Journey] = [], strays = Set<Int>(), bound = Set<Int>(), seen = Set<String>()
+        for app in windows.map(\.app) where seen.insert(app).inserted {
+            let own = windows.filter { $0.app == app }
+            // A window that shows on every desktop is nowhere else than it belongs.
+            let lost = own.filter { window in homes[window.ticket].map { window.desktop != nil && window.desktop != $0 } ?? false }
+            guard let home = lost.first.flatMap({ homes[$0.ticket] }) else { continue }
+            let isWhole = own.allSatisfy { window in homes[window.ticket].map { $0 == home } ?? (window.desktop == nil || window.desktop == home) }
+            // Desktops that are gone lead nowhere, and one that has moved to another display
+            // since would take the windows off the display they were just placed on.
+            let isNear = places[home] != nil && lost.allSatisfy { $0.desktop.flatMap { places[$0] } == places[home] }
+            if isWhole, isNear {
+                journeys.append(Journey(app: app, desktop: home, tickets: lost.map(\.ticket)))
+            } else {
+                strays.formUnion(lost.map(\.ticket))
+                if isNear { bound.formUnion(lost.map(\.ticket)) }
+            }
+        }
+        return (journeys, strays, bound)
     }
 
     /// Where a placement goes on the displays that are there now. On the display it was saved

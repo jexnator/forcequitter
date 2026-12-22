@@ -47,6 +47,8 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
 
     func windows(everywhere: Bool) -> [OpenWindow] {
         let own = getpid(), order = Self.order(), listed = everywhere && reachesEveryDesktop ? Self.listed() : [:]
+        // Which desktop a window is on is only asked for a profile, not at every look.
+        let names = everywhere ? Self.names() : [:]
         var found: [(element: AXUIElement, app: NSRunningApplication, title: String, frame: CGRect, isMinimized: Bool, rank: Int, isAway: Bool)] = []
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated && app.processIdentifier != own && app.bundleIdentifier != nil {
             let pid = app.processIdentifier, front: [AXUIElement] = Self.value(AXUIElementCreateApplication(pid), kAXWindowsAttribute) ?? []
@@ -74,7 +76,9 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
             let windows = sorted.map { entry in
                 let ticket = old.first { CFEqual($0.value, entry.element) }?.key ?? take()
                 table[ticket] = entry.element
-                return Self.window(ticket, entry.app, entry.title, entry.frame, entry.isMinimized, entry.isAway)
+                var window = Self.window(ticket, entry.app, entry.title, entry.frame, entry.isMinimized, entry.isAway)
+                window.desktop = Self.desktop(of: entry.element, among: names)
+                return window
             }
             if everywhere {
                 elsewhere = Set(windows.filter(\.isAway).map(\.ticket))
@@ -124,6 +128,64 @@ final class SystemWindows: WindowSystem, @unchecked Sendable {
     func raise(_ ticket: Int) {
         guard let window = lock.withLock({ table[ticket] }) else { return }
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+    }
+
+    var bringsApps: Bool { reachesEveryDesktop && Desktops.isAvailable }
+
+    func desktops() -> [Desktop] {
+        bringsApps ? Desktops.all().map { Desktop(name: $0.name, display: $0.display, isInFront: $0.isInFront) } : []
+    }
+
+    func desktop(of ticket: Int) -> String? {
+        lock.withLock { table[ticket] }.flatMap { Self.desktop(of: $0, among: Self.names()) }
+    }
+
+    @discardableResult func bring(appOf ticket: Int, to desktop: String) -> Bool {
+        let all = Desktops.all()
+        guard bringsApps, let program = program(of: ticket), let home = all.first(where: { $0.name == desktop }), Self.mayLeave(program, all) else { return false }
+        return Desktops.bring(program, to: home)
+    }
+
+    /// Whether the app a window belongs to may be brought to another desktop at all.
+    func mayLeave(appOf ticket: Int) -> Bool {
+        program(of: ticket).map { Self.mayLeave($0, Desktops.all()) } ?? false
+    }
+
+    private func program(of ticket: Int) -> pid_t? {
+        var program: pid_t = 0
+        guard let window = lock.withLock({ table[ticket] }), AXUIElementGetPid(window, &program) == .success else { return nil }
+        return program
+    }
+
+    private static func mayLeave(_ program: pid_t, _ desktops: [Desktops.Desktop]) -> Bool {
+        !isTied(program) && !fillsADesktop(program, besides: desktops)
+    }
+
+    /// Whether the user tied an app to a desktop, or to all of them, under Options in the Dock.
+    /// That choice stands above a profile, and bringing the app elsewhere would undo it.
+    private static func isTied(_ program: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: program)?.bundleIdentifier,
+              let ties = CFPreferencesCopyAppValue("app-bindings" as CFString, "com.apple.spaces" as CFString) as? [String: Any] else { return false }
+        return ties.contains { $0.key.caseInsensitiveCompare(app) == .orderedSame && ($0.value as? String)?.isEmpty == false }
+    }
+
+    /// Whether a window of an app is on a desktop that is not one of the ordinary ones: it is
+    /// full screen, and would be torn out of there.
+    private static func fillsADesktop(_ program: pid_t, besides ordinary: [Desktops.Desktop]) -> Bool {
+        let numbers = Set(ordinary.map(\.number))
+        return listed()[program]?.contains { !numbers.isSuperset(of: Desktops.numbers(of: $0)) } ?? false
+    }
+
+    /// The names of the desktops by the numbers the window server uses.
+    private static func names() -> [UInt64: String] {
+        Dictionary(Desktops.all().map { ($0.number, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Nil for a window that is on none of the desktops, or on several at once.
+    private static func desktop(of window: AXUIElement, among names: [UInt64: String]) -> String? {
+        guard !names.isEmpty, let number = DesktopWindows.number(of: window) else { return nil }
+        let places = Desktops.numbers(of: number)
+        return places.count == 1 ? names[places[0]] : nil
     }
 
     func isRunning(_ app: String) -> Bool {

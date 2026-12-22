@@ -74,7 +74,7 @@ private struct ProfileRow: View {
 
     /// What can be done with the profile, unfolded under it as a menu.
     private var choices: [Option] {
-        var choices = [Option("Save again", symbol: "arrow.triangle.2.circlepath", note: model.reachesEveryDesktop ? "Every desktop" : "This desktop",
+        var choices = [Option("Save again", symbol: "arrow.triangle.2.circlepath", note: model.lacksDesktops(profile) ? "Adds their desktops" : model.reachesEveryDesktop ? "Every desktop" : "This desktop",
                               help: "Takes the windows as they are now as its picture for this desk") { model.keep(as: profile.name) }]
         // Only where macOS hands out one desktop at a time is a profile built up desktop by desktop.
         if !model.reachesEveryDesktop {

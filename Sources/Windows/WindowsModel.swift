@@ -31,6 +31,9 @@ public final class WindowsModel {
         var patience: TimeInterval = 180
         /// The time a desktop takes to come to rest after a swipe.
         var swipe: TimeInterval = 0.7
+        /// How long a window gets to arrive on another desktop. It is there at once as a rule;
+        /// one that was just coming up from the Dock finishes that first.
+        var arrival: TimeInterval = 1.5
     }
 
     /// A profile on its way into place.
@@ -45,6 +48,17 @@ public final class WindowsModel {
         var left: [(order: Int, placement: Placement)]
         /// Windows that have their place, by ticket.
         var used: Set<Int> = []
+        /// The desktop each of them belongs on, as far as the profile knows it.
+        var homes: [Int: String] = [:]
+        /// Windows that were sent to their desktop, and where that is.
+        var sent: [Int: String] = [:]
+        var sentAt = Date.distantPast
+        /// Those that stay on another one.
+        var strays: Set<Int> = []
+        /// Those among the strays that stay only because their app has windows elsewhere.
+        var bound: Set<Int> = []
+        /// Minimized windows on a desktop out of sight, which are left down.
+        var asleep: Set<Int> = []
         /// Apps that were started for it and may still be bringing up windows.
         var opening: Set<String>
         var deadline: Date
@@ -309,7 +323,7 @@ public final class WindowsModel {
             persist()
             draft = ""
             show(Headline(title: "\(profiles.first { Self.isSame($0.name, name) }?.name ?? name) is kept.",
-                          detail: Self.contents(variant.placements) + (away > 0 ? " on every desktop, for this desk." : ", for this desk.")))
+                          detail: Self.contents(variant.placements) + (away > 0 && Self.desktops(of: variant.placements) < 2 ? " on every desktop, for this desk." : ", for this desk.")))
             context.host.acknowledge()
         }
     }
@@ -416,9 +430,20 @@ public final class WindowsModel {
         lhs.compare(rhs, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 
-    /// "9 windows in 5 apps".
+    /// "9 windows in 5 apps", "9 windows in 5 apps on 3 desktops".
     static func contents(_ placements: [Placement]) -> String {
-        "\(count(placements.count, "window")) in \(count(Arranger.apps(of: placements).count, "app"))"
+        let desktops = desktops(of: placements)
+        return "\(count(placements.count, "window")) in \(count(Arranger.apps(of: placements).count, "app"))" + (desktops > 1 ? " on \(desktops) desktops" : "")
+    }
+
+    /// How many desktops a picture knows its windows on. None in one from before they were kept.
+    static func desktops(of placements: [Placement]) -> Int {
+        Set(placements.compactMap(\.desktop)).count
+    }
+
+    /// Whether taking a profile's picture again would add which desktops its windows are on.
+    func lacksDesktops(_ profile: Profile) -> Bool {
+        world.system.bringsApps && Self.desktops(of: picture(of: profile).placements) == 0
     }
 
     // MARK: Putting a profile in place
@@ -472,7 +497,7 @@ public final class WindowsModel {
 
     private func place(_ windows: [OpenWindow]) {
         guard var run else { return }
-        let now = world.now()
+        let now = world.now(), desktops = world.system.desktops(), front = Set(desktops.filter(\.isInFront).map(\.name))
         var isWaiting = false, placed: [(order: Int, window: OpenWindow, isMinimized: Bool)] = []
         for app in Arranger.apps(of: run.left.map(\.placement)).map(\.app) {
             let free = windows.filter { $0.app == app && !run.used.contains($0.ticket) }, wanted = run.left.filter { $0.placement.app == app }
@@ -489,7 +514,12 @@ public final class WindowsModel {
             for (entry, match) in zip(wanted, Arranger.match(wanted.map(\.placement), to: free)) {
                 guard let match, let frame = Arranger.frame(for: entry.placement, in: setup) else { continue }
                 let window = free[match]
-                if window.isMinimized, !entry.placement.isMinimized { world.system.setMinimized(false, window.ticket) }
+                // On another desk the profile's desktops belong to other displays.
+                if run.isExact, let home = entry.placement.desktop { run.homes[window.ticket] = home }
+                if window.isMinimized, !entry.placement.isMinimized {
+                    // Coming up on a desktop out of sight, it would take the user there.
+                    if window.desktop.map(front.contains) ?? true { world.system.setMinimized(false, window.ticket) } else { run.asleep.insert(window.ticket) }
+                }
                 world.system.move(window.ticket, to: frame)
                 if !window.isMinimized, entry.placement.isMinimized { world.system.setMinimized(true, window.ticket) }
                 run.used.insert(window.ticket)
@@ -497,18 +527,54 @@ public final class WindowsModel {
                 placed.append((entry.order, window, entry.placement.isMinimized))
             }
         }
+        if !placed.isEmpty, !run.homes.isEmpty, !desktops.isEmpty { bringHome(Set(placed.map(\.window.app)), windows, among: desktops, in: &run) }
         // From the back to the front, so that what was in front is in front again. A window on
         // another desktop is left where it lies there: raising it could bring its desktop along.
-        for entry in placed.sorted(by: { $0.order > $1.order }) where !entry.isMinimized && !entry.window.isAway { world.system.raise(entry.window.ticket) }
+        for entry in placed.sorted(by: { $0.order > $1.order }) where !entry.isMinimized {
+            let desktop = desktops.isEmpty ? nil : run.sent[entry.window.ticket] ?? world.system.desktop(of: entry.window.ticket)
+            if desktop.map(front.contains) ?? !entry.window.isAway { world.system.raise(entry.window.ticket) }
+        }
         self.run = run
         if !placed.isEmpty, isOnScreen { look() }
-        if run.left.isEmpty { return finish() }
+        if run.left.isEmpty { return conclude() }
         if isWaiting {
             runStep?.release()
             runStep = context.after(world.pace) { [weak self] in self?.step() }
         } else {
             follow()
         }
+    }
+
+    /// Brings apps whose windows are on another desktop than the profile holds them on back
+    /// there. Their windows have their frames by now, which may have taken one to another
+    /// display and so to the desktop in front of it: where each is, is asked again.
+    private func bringHome(_ apps: Set<String>, _ windows: [OpenWindow], among desktops: [Desktop], in run: inout Run) {
+        let own = windows.filter { apps.contains($0.app) }.map { window in
+            var window = window
+            window.desktop = world.system.desktop(of: window.ticket)
+            return window
+        }
+        let (journeys, strays, bound) = Arranger.journeys(of: own, to: run.homes, among: desktops)
+        run.strays.formUnion(strays)
+        run.bound.formUnion(bound)
+        for journey in journeys {
+            guard let first = journey.tickets.first, world.system.bring(appOf: first, to: journey.desktop) else {
+                run.strays.formUnion(journey.tickets)
+                continue
+            }
+            for ticket in journey.tickets { run.sent[ticket] = journey.desktop }
+            run.sentAt = world.now()
+        }
+    }
+
+    /// Everything has its place. What is still on its way to another desktop is waited for, so
+    /// that the result says where windows are and not where they were sent.
+    private func conclude() {
+        guard let run else { return }
+        let isUnderWay = run.sent.contains { world.system.desktop(of: $0.key) != $0.value }
+        guard isUnderWay, world.now().timeIntervalSince(run.sentAt) < world.arrival else { return finish() }
+        runStep?.release()
+        runStep = context.after(world.pace) { [weak self] in self?.conclude() }
     }
 
     /// What is left has no window within reach: it is closed, or on a desktop macOS keeps out
@@ -541,7 +607,14 @@ public final class WindowsModel {
         var detail = placed == run.total ? Self.count(placed, "window") + "." : "\(placed) of \(Self.count(run.total, "window")). The others were not within reach."
         if !run.missing.isEmpty { detail = "\(placed) of \(Self.count(run.total, "window")). \(Self.list(run.missing)) \(run.missing.count == 1 ? "is" : "are") not on this Mac." }
         if !run.isExact { detail += " Placed by proportion: it was saved on another desk." }
-        say(Headline(title: placed == run.total ? "\(run.name) is in place." : "\(run.name) is in place as far as it goes.", detail: detail, isAlert: placed == 0))
+        let returned = run.sent.filter { world.system.desktop(of: $0.key) == $0.value }, strays = run.strays.union(run.sent.keys).subtracting(returned.keys)
+        if !returned.isEmpty { detail += returned.count == 1 ? " 1 went back to its desktop." : " \(returned.count) went back to their desktops." }
+        if !strays.isEmpty {
+            detail += " \(strays.count) \(strays.count == 1 ? "stays" : "stay") on another desktop" + (strays.isSubset(of: run.bound) ? ": macOS moves an app's windows only together." : ".")
+        }
+        if !run.asleep.isEmpty { detail += " \(run.asleep.count) \(run.asleep.count == 1 ? "stays" : "stay") minimized, on a desktop out of sight." }
+        let isWhole = placed == run.total && strays.isEmpty && run.asleep.isEmpty
+        say(Headline(title: isWhole ? "\(run.name) is in place." : "\(run.name) is in place as far as it goes.", detail: detail, isAlert: placed == 0))
         if placed > 0 { context.host.acknowledge() }
     }
 

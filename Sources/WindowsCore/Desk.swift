@@ -80,6 +80,22 @@ public struct Setup: Equatable, Sendable {
     }
 }
 
+/// One of the desktops one swipes between.
+public struct Desktop: Equatable, Sendable {
+    /// What macOS calls it. The desktops may be reordered by use and the Mac started again: the
+    /// name stays.
+    public let name: String
+    /// The display it belongs to, by whatever tells one from another.
+    public let display: String
+    public let isInFront: Bool
+
+    public init(name: String, display: String, isInFront: Bool) {
+        self.name = name
+        self.display = display
+        self.isInFront = isInFront
+    }
+}
+
 /// A window that can be reached right now.
 public struct OpenWindow: Equatable, Identifiable, Sendable {
     /// Hands the window back to the system to move it. Stays the same for as long as the window lives.
@@ -92,13 +108,16 @@ public struct OpenWindow: Equatable, Identifiable, Sendable {
     public var title: String
     public var frame: CGRect
     public var isMinimized: Bool
-    /// It is on a desktop that is not in front. It can be placed there, and stays there.
+    /// It is on a desktop that is not in front.
     public var isAway: Bool
+    /// The name of its desktop, told on a look everywhere. Nil for a window that shows on every
+    /// desktop, and where macOS does not say.
+    public var desktop: String?
 
     public var id: Int { ticket }
 
     public init(ticket: Int, app: String, appName: String, appPath: String = "", title: String = "", frame: CGRect, isMinimized: Bool = false,
-                isAway: Bool = false) {
+                isAway: Bool = false, desktop: String? = nil) {
         self.ticket = ticket
         self.app = app
         self.appName = appName
@@ -107,6 +126,7 @@ public struct OpenWindow: Equatable, Identifiable, Sendable {
         self.frame = frame
         self.isMinimized = isMinimized
         self.isAway = isAway
+        self.desktop = desktop
     }
 }
 
@@ -131,6 +151,17 @@ public protocol WindowSystem: Sendable {
     @discardableResult func move(_ ticket: Int, to frame: CGRect) -> Bool
     @discardableResult func setMinimized(_ isMinimized: Bool, _ ticket: Int) -> Bool
     func raise(_ ticket: Int)
+    /// Whether an app can be brought to another desktop on this Mac. Where it cannot, windows
+    /// are placed on the desktop they are on.
+    var bringsApps: Bool { get }
+    /// The desktops of every display. Empty where no app can be brought to another one.
+    func desktops() -> [Desktop]
+    /// The name of the desktop a window is on at this moment.
+    func desktop(of ticket: Int) -> String?
+    /// Brings the app a window belongs to to a desktop, with all of its windows: macOS does not
+    /// hand them over one by one. False if the app has to stay: the user tied it to a desktop
+    /// in the Dock, or one of its windows is full screen.
+    @discardableResult func bring(appOf ticket: Int, to desktop: String) -> Bool
     func isRunning(_ app: String) -> Bool
     /// Starts an app without bringing it to the front. False if there is no such app on this Mac.
     func open(_ app: String) async -> Bool

@@ -82,7 +82,7 @@ Forcequitter uses public interfaces and respects the limits macOS sets. Where a 
 | **System Extensions**            | Network filters, VPN tunnels and drivers are started and supervised by macOS. They are tagged in the list and switched off under _Login Items & Extensions_ in System Settings. |
 | **The Login Session**            | `launchd`, `kernel_task`, `WindowServer` and `loginwindow` are shown with a lock and never ended.                                                              |
 | **Stop on Start, Not Before**    | A blocked program is ended right after it starts. Vetoing the start itself needs an entitlement that Apple grants to security vendors only.                    |
-| **Other Desktops**               | macOS gives no app a way to move a window to another desktop. A window profile holds and places the windows of every desktop, each on the desktop it is on.   |
+| **Other Desktops**               | macOS lets the windows of an app go to another desktop only all together. A window profile brings an app back if all of its windows belong on one desktop, and otherwise places each window on the desktop it is on. |
 | **Cameras**                      | macOS has no switch for a camera. Sound shows when one is in use and leads to the list of apps that may use it.                                               |
 | **The System's Charge Limit**    | Setting it needs an entitlement only Apple's own software has. Battery shows the limit macOS holds and can discharge to a level instead.                      |
 | **Other Devices**                | Radar can shut a device out of this Mac. It cannot take it off the network.                                                                                   |
@@ -307,7 +307,7 @@ Load per core, memory and its pressure, graphics, the hottest core, fans and net
 
 ### Windows Back in Place
 
-A profile keeps which apps are open and where every window is, to the point, once per desk setup: the same _Work_ looks different on the wide display at home and on the two in the office. Arranging opens what is closed and sends every window to its place. A single window goes to a half, a quarter or a third by key, or by a click on the map of the displays.
+A profile keeps which apps are open, where every window is, to the point, and on which desktop, once per desk setup: the same _Work_ looks different on the wide display at home and on the two in the office. Arranging opens what is closed, sends every window to its place and brings apps back to their desktop, without a swipe. A single window goes to a half, a quarter or a third by key, or by a click on the map of the displays.
 
 <div align="center">
   <img src="doc/img/windows-dark.png" alt="Window profiles, each with a small picture of its arrangement" width="285">
@@ -441,6 +441,7 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-fans`, `--check-radar`, `--check-speed` | Fans and sensors; the devices on the network; a real speed measurement       |
 | `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again                   |
 | `--check-windows`, `--check-windows-move`       | Windows within reach on every desktop; sends two of them aside and back       |
+| `--check-windows-desktops`                      | Brings a small window of its own to another desktop and back                  |
 | `--check-record`, `--check-storage`             | Records three seconds and reads the movie back; what Storage reads, timed     |
 | `--check-restart`                               | What was force quit and waits to be started again; with a name, starts it     |
 

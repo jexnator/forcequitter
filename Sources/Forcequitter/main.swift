@@ -91,8 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(EXIT_SUCCESS)
         }
-        if let flag = CommandLine.arguments.firstIndex(where: { $0 == "--check-windows" || $0 == "--check-windows-move" }) {
-            let report = WindowsCheck.report(moves: CommandLine.arguments[flag] == "--check-windows-move")
+        if CommandLine.arguments.contains(WindowsCheck.holding) { WindowsCheck.holdWindow() }
+        if let flag = CommandLine.arguments.firstIndex(where: { ["--check-windows", "--check-windows-move", "--check-windows-desktops"].contains($0) }) {
+            let word = CommandLine.arguments[flag]
+            let report = word == "--check-windows-desktops" ? WindowsCheck.desktops() : WindowsCheck.report(moves: word == "--check-windows-move")
             if CommandLine.arguments.indices.contains(flag + 1) {
                 try? report.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
             } else {

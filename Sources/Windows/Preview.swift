@@ -18,17 +18,17 @@ public enum WindowsPreview {
         static let lid = Desk(identity: DeskIdentity(vendor: 2, model: 14, serial: 0), name: "Built-in Display",
                               frame: CGRect(x: 3440, y: 458, width: 1512, height: 982), visible: CGRect(x: 3440, y: 496, width: 1512, height: 944))
 
-        static func window(_ ticket: Int, _ app: String, _ path: String, _ title: String, _ frame: CGRect, isMinimized: Bool = false) -> OpenWindow {
-            OpenWindow(ticket: ticket, app: "paper." + app.lowercased(), appName: app, appPath: path, title: title, frame: frame, isMinimized: isMinimized)
+        static func window(_ ticket: Int, _ app: String, _ path: String, _ title: String, _ frame: CGRect, isMinimized: Bool = false, on desktop: String? = nil) -> OpenWindow {
+            OpenWindow(ticket: ticket, app: "paper." + app.lowercased(), appName: app, appPath: path, title: title, frame: frame, isMinimized: isMinimized, desktop: desktop)
         }
 
         static let open = [
-            window(1, "Safari", "/Applications/Safari.app", "Release notes", CGRect(x: 0, y: 25, width: 1147, height: 1415)),
-            window(2, "Terminal", "/System/Applications/Utilities/Terminal.app", "build", CGRect(x: 1147, y: 25, width: 1146, height: 707)),
-            window(3, "Notes", "/System/Applications/Notes.app", "Ideas", CGRect(x: 1147, y: 732, width: 1146, height: 708)),
-            window(4, "Mail", "/System/Applications/Mail.app", "Inbox", CGRect(x: 2293, y: 25, width: 1147, height: 1415)),
-            window(5, "Calendar", "/System/Applications/Calendar.app", "Week", CGRect(x: 3440, y: 496, width: 1512, height: 944)),
-            window(6, "Music", "/System/Applications/Music.app", "Listen Now", CGRect(x: 3700, y: 640, width: 900, height: 620), isMinimized: true),
+            window(1, "Safari", "/Applications/Safari.app", "Release notes", CGRect(x: 0, y: 25, width: 1147, height: 1415), on: "one"),
+            window(2, "Terminal", "/System/Applications/Utilities/Terminal.app", "build", CGRect(x: 1147, y: 25, width: 1146, height: 707), on: "one"),
+            window(3, "Notes", "/System/Applications/Notes.app", "Ideas", CGRect(x: 1147, y: 732, width: 1146, height: 708), on: "one"),
+            window(4, "Mail", "/System/Applications/Mail.app", "Inbox", CGRect(x: 2293, y: 25, width: 1147, height: 1415), on: "two"),
+            window(5, "Calendar", "/System/Applications/Calendar.app", "Week", CGRect(x: 3440, y: 496, width: 1512, height: 944), on: "lid"),
+            window(6, "Music", "/System/Applications/Music.app", "Listen Now", CGRect(x: 3700, y: 640, width: 900, height: 620), isMinimized: true, on: "lid"),
         ]
 
         var isAllowed = true
@@ -40,6 +40,12 @@ public enum WindowsPreview {
         func move(_ ticket: Int, to frame: CGRect) -> Bool { true }
         func setMinimized(_ isMinimized: Bool, _ ticket: Int) -> Bool { true }
         func raise(_ ticket: Int) {}
+        var bringsApps: Bool { true }
+        func desktops() -> [Desktop] {
+            [Desktop(name: "one", display: "wide", isInFront: true), Desktop(name: "two", display: "wide", isInFront: false), Desktop(name: "lid", display: "lid", isInFront: true)]
+        }
+        func desktop(of ticket: Int) -> String? { Self.open.first { $0.ticket == ticket }?.desktop }
+        func bring(appOf ticket: Int, to desktop: String) -> Bool { true }
         func isRunning(_ app: String) -> Bool { true }
         func open(_ app: String) async -> Bool { true }
         func watch(_ onChange: @escaping @Sendable () -> Void) -> @Sendable () -> Void { {} }

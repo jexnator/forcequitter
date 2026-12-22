@@ -138,4 +138,69 @@ struct ArrangerTests {
         decoder.dateDecodingStrategy = .iso8601
         #expect(try decoder.decode(Profile.self, from: encoder.encode(profile)) == profile)
     }
+
+    @Test func aProfileFromBeforeDesktopsWereKeptIsStillRead() throws {
+        var kept = window(1, "notes", "Ideas", CGRect(x: 0, y: 25, width: 800, height: 600))
+        kept.desktop = "two"
+        let placement = try #require(Arranger.capture([kept], in: home).first)
+        #expect(placement.desktop == "two")
+        let written = try JSONEncoder().encode(placement)
+        #expect(try JSONDecoder().decode(Placement.self, from: written) == placement)
+        // The same without a word about desktops, as earlier versions wrote it.
+        var old = try #require(try JSONSerialization.jsonObject(with: written) as? [String: Any])
+        #expect(old.removeValue(forKey: "desktop") != nil)
+        let read = try JSONDecoder().decode(Placement.self, from: JSONSerialization.data(withJSONObject: old))
+        #expect(read.desktop == nil && read.app == "notes" && read.frame == placement.frame)
+    }
+}
+
+/// macOS brings the windows of an app to another desktop only all together. The rule that comes
+/// of it: an app goes if that puts every one of its windows right, and stays otherwise.
+struct JourneyTests {
+    private let desktops = [Desktop(name: "one", display: "wide", isInFront: true), Desktop(name: "two", display: "wide", isInFront: false),
+                            Desktop(name: "three", display: "wide", isInFront: false), Desktop(name: "lid", display: "lid", isInFront: true)]
+
+    private func on(_ desktop: String?, _ ticket: Int, _ app: String) -> OpenWindow {
+        OpenWindow(ticket: ticket, app: app, appName: app, frame: .zero, desktop: desktop)
+    }
+
+    private func plan(_ windows: [OpenWindow], _ homes: [Int: String]) -> (journeys: [Arranger.Journey], strays: Set<Int>, bound: Set<Int>) {
+        Arranger.journeys(of: windows, to: homes, among: desktops)
+    }
+
+    @Test func anAppGoesWhereAllOfItsWindowsBelong() {
+        let windows = [on("one", 1, "mail"), on("three", 2, "mail"), on("two", 3, "mail"), on("one", 4, "notes")]
+        let plan = plan(windows, [1: "two", 2: "two", 3: "two", 4: "one"])
+        // The window that is there already is not counted as brought, and an app that is in place stays put.
+        #expect(plan.journeys == [.init(app: "mail", desktop: "two", tickets: [1, 2])] && plan.strays.isEmpty)
+        #expect(self.plan(windows, [:]).journeys.isEmpty, "a profile that knows no desktops moves nothing between them")
+    }
+
+    @Test func anAppWithWindowsOnSeveralDesktopsStays() {
+        // One belongs on two and one on three: whichever it went to, one of them would be wrong.
+        let plan = plan([on("one", 1, "browser"), on("one", 2, "browser"), on("one", 3, "mail")], [1: "two", 2: "three", 3: "two"])
+        #expect(plan.journeys == [.init(app: "mail", desktop: "two", tickets: [3])] && plan.strays == [1, 2] && plan.bound == [1, 2])
+        // Also if the one that would be taken along is right where it is.
+        #expect(self.plan([on("one", 1, "browser"), on("one", 2, "browser")], [1: "one", 2: "two"]).strays == [2])
+    }
+
+    @Test func aWindowTheProfileDoesNotKnowIsNeverTakenAlong() {
+        // The user opened a second window since, on another desktop: it is not the profile's to move.
+        let foreign = plan([on("one", 1, "notes"), on("three", 9, "notes")], [1: "two"])
+        #expect(foreign.journeys.isEmpty && foreign.strays == [1] && foreign.bound == [1])
+        // One that is at the destination, or shows on every desktop, is not in the way.
+        #expect(plan([on("one", 1, "notes"), on("two", 9, "notes")], [1: "two"]).journeys == [.init(app: "notes", desktop: "two", tickets: [1])])
+        #expect(plan([on("one", 1, "notes"), on(nil, 9, "notes")], [1: "two"]).journeys == [.init(app: "notes", desktop: "two", tickets: [1])])
+    }
+
+    @Test func aDesktopThatIsGoneOrOnAnotherDisplayLeadsNowhere() {
+        for nowhere in ["removed", "lid"] {
+            let plan = plan([on("one", 1, "notes")], [1: nowhere])
+            // It stays, but not because of other windows: no such reason is given then.
+            #expect(plan.journeys.isEmpty && plan.strays == [1] && plan.bound.isEmpty)
+        }
+        // Of a window macOS says nothing about nothing is claimed.
+        let silent = plan([on(nil, 1, "notes")], [1: "two"])
+        #expect(silent.journeys.isEmpty && silent.strays.isEmpty)
+    }
 }
