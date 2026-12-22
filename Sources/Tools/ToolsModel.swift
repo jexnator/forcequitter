@@ -67,8 +67,7 @@ public final class ToolsModel {
         }
         var power: @Sendable () async -> PowerProfile = { await background { PowerSettings.current() } }
         var setPower: @Sendable (PowerSource, [PowerSwitch: Bool]) async -> Bool = { await HelperLine.ask(ToolsCall.power(source: $0, switches: $1)) == true }
-        var bluetooth: (isAvailable: Bool, isOn: @MainActor () -> Bool?, set: @MainActor (Bool) -> Void)
-            = (Bluetooth.isAvailable, { Bluetooth.isOn }, { Bluetooth.setPower($0) })
+        var bluetooth = BluetoothSwitch.system
         var canTakeKeys: @MainActor () -> Bool = { Permission.accessibility.isGranted }
         var askForKeys: @MainActor () -> Void = { Permission.accessibility.request() }
         /// A password field has the keys to itself: macOS then hands them to nobody else.
@@ -102,6 +101,8 @@ public final class ToolsModel {
     private(set) var isDark = false
     private(set) var isQuiet = false
     private(set) var guardsBluetooth = false
+    /// What keeps the Bluetooth switch out of reach. Nil if nothing does.
+    private(set) var bluetoothHurdle: BluetoothSwitch.Hurdle?
 
     @ObservationIgnored let world: World
     @ObservationIgnored let context: ModuleContext
@@ -132,7 +133,7 @@ public final class ToolsModel {
         greeting = name.map { "What do you need, \($0)?" } ?? "What do you need?"
         if isLive { settings = store.load() ?? ToolSettings() }
         keepsDisplay = settings.keepsDisplay
-        guardsBluetooth = settings.guardsBluetooth && world.bluetooth.isAvailable
+        guardsBluetooth = settings.guardsBluetooth && world.bluetooth.hurdle() == nil
         isQuiet = settings.powerBefore != nil
     }
 
@@ -168,6 +169,7 @@ public final class ToolsModel {
     private func look() {
         volumes = world.volumes()
         isDark = world.isDark()
+        bluetoothHurdle = world.bluetooth.hurdle()
     }
 
     /// Ends what only lasts while Forcequitter looks after it. What the user set for good, like
@@ -428,19 +430,33 @@ public final class ToolsModel {
     }
 
     func setGuardsBluetooth(_ isOn: Bool) {
-        guard world.bluetooth.isAvailable, isOn != guardsBluetooth else { return }
+        guard isOn != guardsBluetooth, world.bluetooth.hurdle() != .missing else { return }
+        guard isOn else {
+            keepGuard(false)
+            bluetoothWatch?.release()
+            bluetoothWatch = nil
+            return
+        }
+        // The first time, macOS asks for permission. That has to happen now, while the user is
+        // here, and not at the moment the Mac goes to sleep.
+        Task { [weak self, world] in
+            await world.bluetooth.ask()
+            guard let self else { return }
+            bluetoothHurdle = world.bluetooth.hurdle()
+            switch bluetoothHurdle {
+            case nil:
+                keepGuard(true)
+                watchSleep()
+            case .refused: tell(BluetoothSwitch.refusal)
+            case .missing, .unasked: break
+            }
+        }
+    }
+
+    private func keepGuard(_ isOn: Bool) {
         guardsBluetooth = isOn
         settings.guardsBluetooth = isOn
         save()
-        if isOn {
-            // The first look at Bluetooth makes macOS ask for permission. That has to happen now,
-            // while the user is here, and not at the moment the Mac goes to sleep.
-            _ = world.bluetooth.isOn()
-            watchSleep()
-        } else {
-            bluetoothWatch?.release()
-            bluetoothWatch = nil
-        }
     }
 
     /// macOS says when it goes to sleep and when it is back. Nothing runs in between.

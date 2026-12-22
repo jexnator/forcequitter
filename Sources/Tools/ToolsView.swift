@@ -33,10 +33,11 @@ struct ToolsView: View {
                 row("moon.zzz", "Quiet sleep", "No background wakes, no Find My") {
                     toggle("Quiet sleep", model.isQuiet) { model.setQuiet($0) }
                 }
+                // What the switch is good for comes first; that macOS asks once is seen on flipping it.
                 row("antenna.radiowaves.left.and.right.slash", "Bluetooth off",
-                    model.world.bluetooth.isAvailable ? "No mouse or keyboard wakes it" : "macOS keeps Bluetooth to itself here") {
+                    model.bluetoothHurdle.flatMap { $0 == .unasked ? nil : $0.text } ?? "No mouse or keyboard wakes it") {
                     toggle("Bluetooth off", model.guardsBluetooth) { model.setGuardsBluetooth($0) }
-                        .disabled(!model.world.bluetooth.isAvailable)
+                        .disabled(model.bluetoothHurdle == .missing)
                 }
             }
             .padding(.horizontal, 8)

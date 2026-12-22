@@ -26,7 +26,7 @@ public enum ToolsPreview {
                          eject: { _ in false }, users: { _ in [Patron(id: 84, name: "Preview", path: "/System/Applications/Preview.app")] }, quit: { _ in },
                          isDark: { false }, setDark: { _ in true }, watch: { _ in {} },
                          power: { [.charger: [.powernap: true, .womp: true]] }, setPower: { _, _ in true },
-                         bluetooth: (true, { true }, { _ in }), canTakeKeys: { true }, askForKeys: {}, keysAreSecret: { false }, openSettings: { _ in },
+                         bluetooth: BluetoothSwitch(), canTakeKeys: { true }, askForKeys: {}, keysAreSecret: { false }, openSettings: { _ in },
                          now: { now })
     }
 

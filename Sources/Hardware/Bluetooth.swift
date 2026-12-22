@@ -2,6 +2,9 @@ import Foundation
 
 /// The power switch of the Bluetooth controller. macOS has no public way to flip it, so the two
 /// functions it uses itself are looked up at run time. Without them the switch is simply not there.
+///
+/// Whichever is called first makes macOS ask the user, and returns only once they have answered.
+/// The app goes through `BluetoothSwitch`, which sees to it that this never happens by surprise.
 public enum Bluetooth {
     private typealias Read = @convention(c) () -> Int32
     private typealias Write = @convention(c) (Int32) -> Int32

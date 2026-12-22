@@ -27,7 +27,9 @@ private final class Bench {
     var helperLasts = Int.max
     var bluetoothIsOn: Bool? = true
     var bluetoothSet: [Bool] = []
-    var hasBluetooth = true
+    /// What stands in front of the Bluetooth switch, and what the user says once macOS asks.
+    var hurdle: BluetoothSwitch.Hurdle?
+    var saysYes = true
     var canTakeKeys = false
     var keysAreSecret = false
     var opened: [String] = []
@@ -83,7 +85,11 @@ private final class Bench {
                     return true
                 }
             },
-            bluetooth: (hasBluetooth, { self.bluetoothIsOn }, { self.bluetoothSet.append($0); self.bluetoothIsOn = $0 }),
+            bluetooth: BluetoothSwitch(hurdle: { self.hurdle }, ask: {
+                guard self.hurdle == .unasked else { return }
+                self.asked.append("Bluetooth")
+                self.hurdle = self.saysYes ? nil : .refused
+            }, isOn: { self.bluetoothIsOn }, set: { self.bluetoothSet.append($0); self.bluetoothIsOn = $0 }),
             canTakeKeys: { self.canTakeKeys },
             askForKeys: { self.asked.append("Accessibility") },
             keysAreSecret: { self.keysAreSecret },
@@ -319,10 +325,11 @@ struct ToolsModelTests {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    @Test func bluetoothGoesToSleepWithTheMacAndComesBackWithIt() {
+    @Test func bluetoothGoesToSleepWithTheMacAndComesBackWithIt() async {
         let first = room(isLive: true), bench = first.bench
         first.model.setGuardsBluetooth(true)
-        #expect(first.model.guardsBluetooth)
+        await settle { first.model.guardsBluetooth }
+        #expect(first.model.guardsBluetooth && bench.asked.isEmpty)
         first.model.macWillSleep()
         first.model.macDidWake()
         #expect(bench.bluetoothSet == [false, true] && stored?.owesBluetooth == nil)
@@ -341,13 +348,32 @@ struct ToolsModelTests {
         #expect(bench.bluetoothIsOn == true && stored?.owesBluetooth == nil)
         next.model.stop()
 
-        // A macOS without the switch: the rule cannot be set, and the row says why.
-        let without = Bench()
-        without.hasBluetooth = false
-        let other = room(without)
-        other.model.setGuardsBluetooth(true)
-        #expect(!other.model.guardsBluetooth)
+        // The user has taken the permission back since: the rule does not pretend to hold.
+        bench.hurdle = .refused
+        #expect(stored?.guardsBluetooth == true && !room(bench, isLive: true).model.guardsBluetooth)
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    @Test func macOSAsksAboutBluetoothWhenTheSwitchIsFlippedAndNotAtNight() async {
+        let room = room(), model = room.model, bench = room.bench
+        (bench.hurdle, bench.saysYes) = (.unasked, false)
+        model.attention(true)
+        #expect(model.bluetoothHurdle == .unasked && bench.asked.isEmpty)
+        model.setGuardsBluetooth(true)
+        await settle { !room.said.isEmpty }
+        #expect(bench.asked == ["Bluetooth"] && !model.guardsBluetooth && room.said.last?.offer?.title == "Open that setting")
+
+        (bench.hurdle, bench.saysYes) = (.unasked, true)
+        model.setGuardsBluetooth(true)
+        await settle { model.guardsBluetooth }
+        #expect(model.guardsBluetooth && model.bluetoothHurdle == nil && room.said.count == 1)
+        model.setGuardsBluetooth(false)
+
+        // A macOS without the switch: the rule cannot be set, and the row says why.
+        bench.hurdle = .missing
+        model.setGuardsBluetooth(true)
+        #expect(!model.guardsBluetooth && bench.asked == ["Bluetooth", "Bluetooth"])
+        model.attention(false)
     }
 
     // MARK: Appearance and clean mode

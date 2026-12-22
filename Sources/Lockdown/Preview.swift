@@ -34,21 +34,21 @@ public enum LockdownPreview {
     private static let notes = LockApp(id: "com.apple.Notes", name: "Notes", path: "/System/Applications/Notes.app")
     private static let calendar = LockApp(id: "com.apple.iCal", name: "Calendar", path: "/System/Applications/Calendar.app")
 
-    private static func world(volumes: [String], stuck: Bool, needsBluetooth: Bool) -> LockdownModel.World {
+    private static func world(volumes: [String], stuck: Bool, needsBluetooth: Bool, hurdle: BluetoothSwitch.Hurdle?) -> LockdownModel.World {
         let drives = volumes.map { Volume(url: URL(fileURLWithPath: "/Volumes/\($0)"), name: $0) }
         return LockdownModel.World(lockScreen: {}, onUnlock: { _ in {} }, system: Desk(), display: .none, clearClipboard: {},
                                    apps: { [calendar, mail, notes] }, app: { id in [calendar, mail, notes].first { $0.id == id } }, quit: { _, _ in },
                                    volumes: { drives }, eject: { _ in !stuck }, wifi: { true }, setWifi: { _, _ in true },
-                                   bluetooth: (true, { true }, { _ in }), needsBluetooth: { needsBluetooth },
+                                   bluetooth: BluetoothSwitch(hurdle: { hurdle }), needsBluetooth: { needsBluetooth },
                                    helper: { call in LockdownCall.Reply(shield: ShieldReport(isUp: call != .unblock), wifi: false) },
                                    boot: { "" }, authenticate: { _ in true })
     }
 
-    private static func scene(_ name: String, hasRoot: Bool = true, volumes: [String] = ["Field Drive"], stuck: Bool = false, needsBluetooth: Bool = false,
+    private static func scene(_ name: String, hasRoot: Bool = true, volumes: [String] = ["Field Drive"], stuck: Bool = false, needsBluetooth: Bool = false, hurdle: BluetoothSwitch.Hurdle? = nil,
                               setup: @escaping @MainActor @Sendable (LockdownModel) -> Void = { _ in }) -> Scene {
         let real = LockdownModule.manifest
         return Scene(name: name, manifest: ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary) { context in
-            let model = LockdownModel(context: context, world: world(volumes: volumes, stuck: stuck, needsBluetooth: needsBluetooth), isLive: false)
+            let model = LockdownModel(context: context, world: world(volumes: volumes, stuck: stuck, needsBluetooth: needsBluetooth, hurdle: hurdle), isLive: false)
             setup(model)
             return model
         }, hasRoot: hasRoot)
@@ -56,6 +56,7 @@ public enum LockdownPreview {
 
     public static let scenes: [Scene] = [
         scene("lockdown") { $0.setQuits(mail, true) },
+        scene("lockdown-first", hasRoot: false, volumes: [], hurdle: .unasked),
         scene("lockdown-open", hasRoot: false, volumes: [], needsBluetooth: true),
         scene("lockdown-sealed", volumes: []) { $0.set(.mutes, false); $0.seal() },
         scene("lockdown-gaps", hasRoot: false, stuck: true) { $0.set(.mutes, false); $0.seal() },

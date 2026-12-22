@@ -20,7 +20,10 @@ private final class Bench {
     var isBlocked = false
     var wifi = true
     var bluetooth: Bool? = true
-    var hasBluetooth = true
+    /// What stands in front of the Bluetooth switch, and what the user says once macOS asks.
+    var hurdle: BluetoothSwitch.Hurdle?
+    var saysYes = true
+    var questions = 0
     var needsBluetooth = false
     var helperAnswers = true
     /// What another program does to the block as soon as it is up.
@@ -66,7 +69,11 @@ private final class Bench {
                     return self.switchesWifi
                 }
             },
-            bluetooth: (hasBluetooth, { self.bluetooth }, { self.bluetooth = $0; self.log.append("bluetooth \($0 ? "on" : "off")") }),
+            bluetooth: BluetoothSwitch(hurdle: { self.hurdle }, ask: {
+                guard self.hurdle == .unasked else { return }
+                self.questions += 1
+                self.hurdle = self.saysYes ? nil : .refused
+            }, isOn: { self.bluetooth }, set: { self.bluetooth = $0; self.log.append("bluetooth \($0 ? "on" : "off")") }),
             needsBluetooth: { self.needsBluetooth },
             helper: { call in
                 await MainActor.run {
@@ -420,10 +427,36 @@ struct LockdownModelTests {
         await seal(room)
         #expect(room.bench.bluetooth == true && !room.model.does(.switchesBluetoothOff), "or nobody could type the password any more")
 
-        let without = self.room({ let bench = Bench(); bench.hasBluetooth = false; return bench }())
-        #expect(!without.model.does(.switchesBluetoothOff))
+        let without = self.room({ let bench = Bench(); bench.hurdle = .missing; return bench }())
         await seal(without)
-        #expect(!without.bench.log.contains { $0.hasPrefix("bluetooth") })
+        #expect(!without.model.does(.switchesBluetoothOff) && !without.bench.log.contains { $0.hasPrefix("bluetooth") })
+    }
+
+    @Test func macOSAsksAboutBluetoothWhileSomebodyIsLookingAndNeverBehindTheLockedScreen() async {
+        let sealed = room()
+        sealed.bench.hurdle = .unasked
+        await seal(sealed)
+        #expect(sealed.bench.questions == 0 && !sealed.bench.log.contains { $0.hasPrefix("bluetooth") })
+        #expect(sealed.bench.isBlocked && !sealed.bench.wifi, "and nothing else waits for it")
+
+        // The switch on the page is the place to be asked.
+        let open = room(), model = open.model
+        open.bench.hurdle = .unasked
+        model.attention(true)
+        #expect(!model.does(.switchesBluetoothOff) && open.bench.questions == 0)
+        model.set(.switchesBluetoothOff, true)
+        await settle { model.does(.switchesBluetoothOff) }
+        #expect(model.does(.switchesBluetoothOff) && open.bench.questions == 1 && open.said.isEmpty)
+
+        // A no is taken as one. Whoever tries again learns where it can be changed.
+        let refused = room()
+        (refused.bench.hurdle, refused.bench.saysYes) = (.unasked, false)
+        for attempt in 1...2 {
+            refused.model.set(.switchesBluetoothOff, true)
+            await settle { refused.said.count == attempt }
+        }
+        #expect(refused.bench.questions == 1 && !refused.model.does(.switchesBluetoothOff))
+        #expect(refused.said.map(\.offer?.title) == ["Open that setting", "Open that setting"])
     }
 
     @Test func aRecordFromAnEarlierVersionIsStillRead() throws {

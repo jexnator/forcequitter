@@ -28,7 +28,7 @@ public enum ToolsCheck {
             "Clean mode: \(Permission.accessibility.isGranted ? "may take the keys" : "needs Accessibility")\(IsSecureEventInputEnabled() ? ", a password field has them right now" : "").",
             "Volumes: \(volumes.count) to eject, \(volumes.count { !$0.users().isEmpty }) in use.",
             "Wakes in its sleep: \(power.isQuiet ? "none, it is quiet" : switches.joined(separator: ", ") + " switches on").",
-            "Bluetooth: \(Bluetooth.isOn.map { $0 ? "on" : "off" } ?? "out of reach").",
+            "Bluetooth: \(BluetoothSwitch.system.summary).",
         ].joined(separator: "\n")
     }
 }

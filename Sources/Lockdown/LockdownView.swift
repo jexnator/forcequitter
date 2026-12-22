@@ -46,7 +46,7 @@ struct LockdownView: View {
     }
 
     private func row(_ step: LockdownModel.Step) -> some View {
-        let isMissing = step == .switchesBluetoothOff && (!model.world.bluetooth.isAvailable || model.needsBluetooth)
+        let isMissing = step == .switchesBluetoothOff && (model.bluetoothHurdle == .missing || model.needsBluetooth)
         let inForce = model.isSealed ? standing(of: step) : nil
         return ListRow(title: Self.title(step), detail: inForce ?? detail(step), detailTint: inForce == nil ? Theme.tertiary : Theme.accent) { SymbolIcon(Self.symbol(step)) } trailing: {
             Toggle(Self.title(step), isOn: Binding(get: { model.does(step) }, set: { model.set(step, $0) })).toggleStyle(SwitchStyle())
@@ -74,8 +74,7 @@ struct LockdownView: View {
         case .clearsClipboard: "Not what a clipboard history holds"
         case .blocksNetwork: model.context.host.root == .on ? "Wired, wireless and VPN" : "Takes root access, which is off"
         case .switchesWifiOff: "Comes back when you lift it"
-        case .switchesBluetoothOff:
-            !model.world.bluetooth.isAvailable ? "macOS keeps Bluetooth to itself here" : model.needsBluetooth ? "Stays on, your keyboard needs it" : "Comes back when you lift it"
+        case .switchesBluetoothOff: model.needsBluetooth ? "Stays on, your keyboard needs it" : model.bluetoothHurdle?.text ?? "Comes back when you lift it"
         case .ejects: model.volumes.isEmpty ? "Disks, cards and network shares" : model.volumes.spoken
         }
     }

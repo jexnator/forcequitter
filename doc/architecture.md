@@ -100,6 +100,7 @@ Modules decide what they can do by probing the machine at hand, never from a lis
 | Probe, then promise          | `Availability` is `ready`, `limited` with a reason, or `unavailable` with a reason           |
 | Tiers per device             | Each device gets the best backend that answers. Others fall back to the next tier            |
 | Private interfaces stay thin | Anything undocumented sits behind a protocol, is looked up at run time and has a fallback    |
+| Asked while you look         | A question of macOS comes up when a switch that needs the answer is flipped. Never at launch, and never behind a locked screen |
 | Wishes survive               | A module the user switched on returns by itself once its hardware is there                   |
 
 ## The Helper

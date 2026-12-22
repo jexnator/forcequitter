@@ -110,8 +110,7 @@ public final class LockdownModel {
         var setWifi: @Sendable (_ isOn: Bool, _ hasRoot: Bool) async -> Bool = { isOn, hasRoot in
             hasRoot ? await HelperLine.ask(LockdownCall.wifi(isOn))?.wifi == isOn : await background { Radio().set(isOn) }
         }
-        var bluetooth: (isAvailable: Bool, isOn: @MainActor () -> Bool?, set: @MainActor (Bool) -> Void)
-            = (Bluetooth.isAvailable, { Bluetooth.isOn }, { Bluetooth.setPower($0) })
+        var bluetooth = BluetoothSwitch.system
         /// The password could no longer be typed without Bluetooth.
         var needsBluetooth: @MainActor () -> Bool = { Keyboards.needBluetooth }
         var helper: @Sendable (LockdownCall) async -> LockdownCall.Reply? = { await HelperLine.ask($0) }
@@ -132,6 +131,8 @@ public final class LockdownModel {
     private(set) var isBusy = false
     /// Bluetooth has to stay on, or nobody could type the password any more.
     private(set) var needsBluetooth = false
+    /// What keeps the Bluetooth switch out of reach. Nil if nothing does.
+    private(set) var bluetoothHurdle: BluetoothSwitch.Hurdle?
     /// What would be ejected right now.
     private(set) var volumes: [String] = []
     /// The list of apps is unfolded.
@@ -177,7 +178,7 @@ public final class LockdownModel {
         guard isOnScreen else { return }
         // Whoever looks at the page is back, also if macOS did not say so.
         isAway = false
-        needsBluetooth = world.needsBluetooth()
+        lookAtBluetooth()
         volumes = world.volumes().map(\.name)
         let chosen = settings.quits.compactMap(world.app)
         apps = chosen + world.apps().filter { app in !chosen.contains { $0.id == app.id } }
@@ -200,7 +201,7 @@ public final class LockdownModel {
         case .clearsClipboard: settings.clearsClipboard
         case .blocksNetwork: settings.blocksNetwork
         case .switchesWifiOff: settings.switchesWifiOff
-        case .switchesBluetoothOff: settings.switchesBluetoothOff && world.bluetooth.isAvailable && !needsBluetooth
+        case .switchesBluetoothOff: settings.switchesBluetoothOff && bluetoothHurdle == nil && !needsBluetooth
         case .ejects: settings.ejects
         }
     }
@@ -212,10 +213,29 @@ public final class LockdownModel {
         case .clearsClipboard: settings.clearsClipboard = isOn
         case .blocksNetwork: settings.blocksNetwork = isOn
         case .switchesWifiOff: settings.switchesWifiOff = isOn
-        case .switchesBluetoothOff: settings.switchesBluetoothOff = isOn
+        case .switchesBluetoothOff:
+            settings.switchesBluetoothOff = isOn
+            if isOn { askForBluetooth() }
         case .ejects: settings.ejects = isOn
         }
         save()
+    }
+
+    private func lookAtBluetooth() {
+        needsBluetooth = world.needsBluetooth()
+        bluetoothHurdle = world.bluetooth.hurdle()
+    }
+
+    /// macOS lets nobody at Bluetooth without the user's yes. It is asked for here, while they are
+    /// looking, and never while sealing off: the question would wait behind the locked screen, and
+    /// the rest of the lockdown with it.
+    private func askForBluetooth() {
+        Task { [weak self, world] in
+            await world.bluetooth.ask()
+            guard let self else { return }
+            lookAtBluetooth()
+            if bluetoothHurdle == .refused { tell(BluetoothSwitch.refusal) }
+        }
     }
 
     func quits(_ app: LockApp) -> Bool {
@@ -264,7 +284,7 @@ public final class LockdownModel {
     func seal() {
         guard !isBusy, !isSealed else { return }
         isBusy = true
-        needsBluetooth = world.needsBluetooth()
+        lookAtBluetooth()
         settings.seal = Seal(boot: world.boot())
         save()
         shut()

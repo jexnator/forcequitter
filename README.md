@@ -116,9 +116,9 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Boost**     | The app in front gets the fast cores; the others are slowed or frozen while they wait, and the page shows what that wins  | Root access, for fans and High Power Mode     |
 | **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; recordings; the latest ones to drag out   | Screen & System Audio Recording               |
 | **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for silent devices and the fence |
-| **Lockdown**  | Lock the screen, mute every microphone, clear the clipboard and quit the apps you chose, in one move; sealing off also cuts every network and ejects every volume | Root access, for sealing off |
+| **Lockdown**  | Lock the screen, mute every microphone, clear the clipboard and quit the apps you chose, in one move; sealing off also cuts every network and ejects every volume | Root access and Bluetooth, for sealing off |
 | **Storage**   | One scan for everything that can go, and one click to clean it; a map of where the room went; apps removed with their leftovers | Full Disk Access                        |
-| **Tools**     | Keep awake for a while, or until an app or a command is done; cover the desktop to present; clean mode for wiping keys and screen; eject all; quiet sleep | Accessibility for clean mode, root access for quiet sleep |
+| **Tools**     | Keep awake for a while, or until an app or a command is done; cover the desktop to present; clean mode for wiping keys and screen; eject all; quiet sleep | Accessibility for clean mode, root access for quiet sleep, Bluetooth to switch it off at night |
 | **Launcher**  | Apps, files and sums in the command palette, found by beginnings and initials too                                         | Nothing                                       |
 
 <div align="center">
@@ -463,7 +463,7 @@ open -n -a Forcequitter --args --check-access ~/Desktop/check.txt   # Which perm
 | `--check-fans`, `--check-radar`, `--check-speed` | Fans and sensors; the devices on the network; a real speed measurement       |
 | `--check-battery`                               | Charge, flow and health next to `pmset`; sets the energy modes to what they are |
 | `--check-boost`                                 | Slows and freezes a program of its own and measures it; what a change of apps costs |
-| `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again                   |
+| `--check-fence`                                 | Shuts one device out for a moment and lifts the fence again; with an address, that one |
 | `--check-lockdown`, `--check-tools`             | What a lockdown would find to lock, silence and eject; what the tools have to work with |
 | `--check-windows`, `--check-windows-move`       | Windows within reach on every desktop; sends two of them aside and back       |
 | `--check-windows-desktops`                      | Brings a small window of its own to another desktop and back                  |
