@@ -112,7 +112,7 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 | **Battery**   | How long it lasts, where the power goes and who works hardest; health and heat; uses the battery down to a level although plugged in | Root access, for the discharge and Low Power Mode |
 | **Fans**      | Quiet, cool, full or a curve of your own over the heat, with a guard nothing switches off                                 | Root access                                   |
 | **Boost**     | The app in front gets the fast cores; the others are slowed or frozen while they wait, and the page shows what that wins  | Root access, for fans and High Power Mode     |
-| **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; screen recordings                         | Screen Recording                              |
+| **Capture**   | Area, window or display, drawn on right where it was taken; text reading; pins; recordings; the latest ones to drag out   | Screen Recording                              |
 | **Radar**     | Who is on the network, what each device is, how fast it answers; ping, a closer look, shutting one out; a speed test      | Local Network; root access for silent devices and the fence |
 | **Lockdown**  | Lock, mute and clear the clipboard in one move; sealing off cuts every network as well                                    | Root access, for sealing off                  |
 | **Storage**   | Where the disk space went, what can go without being missed, apps removed with their leftovers                            | Full Disk Access                              |
@@ -321,7 +321,9 @@ A profile keeps which apps are open, where every window is, to the point, and on
 
 ### Captures and Recordings
 
-Every display freezes, you drag a frame or click a window, and its tools stand under it at once. Copy it as it is, save it under a name and in a folder of your choice (the folder is offered again the next time); either way the capture draws back into the lower right corner and says what became of it, with a button to save what was only copied, put the frame right, or take up a tool and draw on the capture where it was taken: arrows, steps, boxes, text, a highlighter, hiding. Drawing starts in a colour that shows on that capture, light or dark. Text in a frame is read and copied. A recording is of one display, of every display with a file each, or of a frame. The latest captures and recordings are listed wherever they were saved, with what can be done with each unfolded under it.
+Every display freezes, you drag a frame or click a window, and its tools stand under it at once. Copy it as it is, save it under a name and in a folder of your choice (the folder is offered again the next time); either way the capture draws back into the lower right corner and says what became of it, with a button to save what was only copied, put the frame right, or take up a tool and draw on the capture where it was taken: arrows, steps, boxes, text, a highlighter, hiding. Drawing starts in a colour that shows on that capture, light or dark. Text in a frame is read and copied. A recording is of one display, of every display with a file each, or of a frame. What a shortcut did while the panel is closed is said on a small card below the status item.
+
+The latest ones stand below as pictures, wherever they were saved. A click unfolds what can be done with one, from copying its text to pinning it on screen, and each can be dragged into another app as the file it is.
 
 <div align="center">
   <img src="doc/img/capture-dark.png" alt="What a capture can be of" width="285">

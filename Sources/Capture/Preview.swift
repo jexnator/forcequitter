@@ -15,14 +15,14 @@ public enum CapturePreview {
 
     /// Never asked for a picture: the previews only show the lists.
     private struct NoShooter: Shooting {
-        var isAllowed: Bool { true }
+        var isAllowed = true
         func askForAccess() {}
         func windows() async -> [WindowInfo] { [] }
         func capture(_ target: Target) async -> Shot? { nil }
     }
 
     /// A window with a few lines in it, as something to draw on.
-    public static func sample(width: Int = 1280, height: Int = 800) -> CGImage? {
+    public nonisolated static func sample(width: Int = 1280, height: Int = 800) -> CGImage? {
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -48,14 +48,16 @@ public enum CapturePreview {
     private static func folder() -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-captures", directoryHint: .isDirectory)
         try? FileManager.default.removeItem(at: folder)
-        guard let image = sample() else { return folder }
+        // Captures of every shape: a window, a display, an ultrawide one, a line of text, a menu.
+        let shapes = [(1280, 800), (1512, 982), (3440, 1440), (900, 120), (420, 760)].compactMap { sample(width: $0.0, height: $0.1) }
+        guard !shapes.isEmpty else { return folder }
         // Each file is dated to the moment in its name, as a real capture is.
         func date(_ url: URL, _ moment: Date) {
             try? FileManager.default.setAttributes([.creationDate: moment, .modificationDate: moment], ofItemAtPath: url.path)
         }
-        for minute in [50, 41, 12] {
+        for (index, minute) in [50, 41, 36, 24, 12].enumerated() {
             let moment = Date(timeIntervalSince1970: 1_797_775_200 + Double(minute * 60 + 12))
-            if let url = try? Export.save(image, scale: 2, to: folder, at: moment) { date(url, moment) }
+            if let url = try? Export.save(shapes[index % shapes.count], scale: 2, to: folder, at: moment) { date(url, moment) }
         }
         // Two recordings, as far as the list is concerned: names with nothing in them.
         for minute in [47, 9] {
@@ -76,14 +78,20 @@ public enum CapturePreview {
         func stop() async -> TimeInterval? { nil }
     }
 
-    private static func scene(_ name: String, folder: URL?, displays: [DisplayChoice] = [DisplayChoice(id: 1, name: "Built-in Retina Display")],
+    /// A laptop on the left of a wide display, their lower edges level.
+    private static let desk = [DisplayChoice(id: 1, name: "Built-in Retina Display", frame: CGRect(x: -1512, y: 458, width: 1512, height: 982)),
+                               DisplayChoice(id: 2, name: "Meridian 34 Ultrawide", frame: CGRect(x: 0, y: 0, width: 3440, height: 1440))]
+
+    private static func scene(_ name: String, folder: URL?, displays: [DisplayChoice] = [desk[0]], isAllowed: Bool = true,
                               setup: @escaping @MainActor @Sendable (CaptureModel) -> Void = { _ in }) -> Scene {
         let real = CaptureModule.manifest
         return Scene(name: name, manifest: ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary) { context in
-            var world = CaptureModel.World(shooter: NoShooter())
+            var world = CaptureModel.World(shooter: NoShooter(isAllowed: isAllowed))
             world.folder = folder ?? FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-none")
             world.displays = { displays }
             world.pin = { _, _ in {} }
+            // The recordings of the previews have nothing in them.
+            world.reel = { _ in (42, sample(width: 264, height: 172)) }
             // The clock stands at the start for the first look and forty-two seconds later from then on.
             final class Clock { var looks = 0 }
             let clock = Clock()
@@ -98,16 +106,17 @@ public enum CapturePreview {
     }
 
     public static let scenes: [Scene] = [
-        scene("capture", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "Meridian 34 Ultrawide")]),
+        scene("capture", folder: folder(), displays: desk),
         scene("capture-empty", folder: nil),
-        scene("capture-video", folder: folder(), displays: [DisplayChoice(id: 1, name: "Built-in Retina Display"), DisplayChoice(id: 2, name: "Meridian 34 Ultrawide")]) { $0.area = .video },
+        scene("capture-permission", folder: nil, isAllowed: false),
+        scene("capture-video", folder: folder(), displays: desk) { $0.area = .video },
         // The newest capture with what can be done with it unfolded.
         scene("capture-latest", folder: folder()) { model in
             model.unfolded = Export.recent(in: model.world.folder, limit: 1).first
         },
         scene("capture-recording", folder: folder()) { model in
             model.area = .video
-            model.began([(NoTape(), URL(fileURLWithPath: "/dev/null"))])
+            model.began([(NoTape(), URL(fileURLWithPath: "/dev/null"))], of: desk[0].name)
         },
     ]
 

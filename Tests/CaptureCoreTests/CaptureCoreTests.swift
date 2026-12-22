@@ -705,6 +705,10 @@ struct RecorderTests {
         while let sample = output.copyNextSampleBuffer() { pictures += CMSampleBufferGetNumSamples(sample) }
         #expect(pictures == 30)
         #expect(await tape.stop() == nil, "a recording ends once")
+        // What the list shows of it: its length and a small picture out of it.
+        let reel = try #require(await Export.reel(of: url, side: 264)), poster = try #require(reel.poster)
+        #expect(abs(reel.seconds - length) < 0.01 && poster.width == 264 && abs(poster.height - 148) <= 1)
+        #expect(await Export.reel(of: folder.appending(path: "gone.mp4"), side: 264) == nil)
 
         // Not one picture: there is no movie, and no file is left behind.
         let nothing = folder.appending(path: "nothing.mp4"), empty = try ScreenTape(url: nothing, width: 640, height: 360, hasSound: true, onEnd: {})

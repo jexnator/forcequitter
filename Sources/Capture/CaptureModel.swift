@@ -4,22 +4,26 @@ import ForcequitterKit
 import ModuleKit
 import Observation
 
-/// A capture on disk, with a small preview of it.
-struct CaptureItem: Identifiable, Equatable {
+/// A capture or a recording on disk: what it is, and a small picture of it once that was made.
+struct CaptureItem: Identifiable, Equatable, @unchecked Sendable {
     let url: URL
-    let preview: CGImage?
+    var facts: Export.Facts?
+    /// Never changed again once it is there, so it may cross threads.
+    var preview: CGImage?
 
     var id: String { url.path }
+    var isMovie: Bool { url.pathExtension == "mp4" }
 
     static func == (lhs: CaptureItem, rhs: CaptureItem) -> Bool {
-        lhs.url == rhs.url && (lhs.preview == nil) == (rhs.preview == nil)
+        lhs.url == rhs.url && lhs.facts == rhs.facts && (lhs.preview == nil) == (rhs.preview == nil)
     }
 }
 
-/// A display that can be captured, as the list shows it.
+/// A display that can be captured, and where it stands on the desk.
 struct DisplayChoice: Identifiable, Equatable, Sendable {
     let id: CGDirectDisplayID
     let name: String
+    var frame = CGRect.zero
 }
 
 /// State and behaviour behind Capture. The module keeps no picture in memory: what is captured
@@ -86,7 +90,9 @@ public final class CaptureModel {
         var play: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
         var folder = Export.folder
         var now: @MainActor () -> Date = { Date() }
-        var displays: @MainActor () -> [DisplayChoice] = { NSScreen.screens.map { DisplayChoice(id: $0.displayID, name: $0.localizedName) } }
+        var displays: @MainActor () -> [DisplayChoice] = {
+            NSScreen.screens.map { DisplayChoice(id: $0.displayID, name: $0.localizedName, frame: CGDisplayBounds($0.displayID)) }
+        }
         var displayUnderPointer: @MainActor () -> CGDirectDisplayID = { Stage.displayUnderPointer() }
         /// Shows the frozen displays and lets the user choose and draw. Nil if they backed out.
         var stage: @MainActor (_ frozen: [Frozen], _ start: Stage.Start, _ windows: [WindowInfo], _ use: Stage.Use) async -> Stage.Outcome? = {
@@ -103,7 +109,16 @@ public final class CaptureModel {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }
+        var copyFile: @MainActor (URL) -> Void = { url in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([url as NSURL])
+        }
         var reveal: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        /// Length of a recording and a picture out of it.
+        var reel: @Sendable (URL) async -> (seconds: TimeInterval, poster: CGImage?)? = { await Export.reel(of: $0, side: CaptureModel.previewSide) }
+        var openSettings: @MainActor () -> Void = {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
+        }
         /// Asks under which name and where a capture is saved, with a name and a folder
         /// filled in. Nil if the user backed out.
         var ask: @MainActor (_ name: String, _ folder: URL) -> URL? = { name, folder in
@@ -129,9 +144,7 @@ public final class CaptureModel {
     var area = Area.picture
     private(set) var recent: [CaptureItem] = []
     /// The newest recordings.
-    private(set) var movies: [URL] = []
-    /// When each of the latest captures and recordings was made, and how large it is.
-    private(set) var facts: [URL: Export.Facts] = [:]
+    private(set) var movies: [CaptureItem] = []
     /// The capture or recording whose menu is unfolded under it.
     var unfolded: URL?
     private(set) var settings: Settings
@@ -139,6 +152,8 @@ public final class CaptureModel {
     private(set) var recordingSince: Date?
     /// How long the recording runs, counted once a second.
     private(set) var elapsed: TimeInterval = 0
+    /// What is being recorded, in words.
+    private(set) var subject = ""
     private(set) var displays: [DisplayChoice] = []
     private(set) var isBusy = false
     /// How many captures are pinned on screen.
@@ -154,6 +169,9 @@ public final class CaptureModel {
     @ObservationIgnored private var slip: Hold?
     @ObservationIgnored private var pins: [URL: (hold: Hold, close: @MainActor () -> Void)] = [:]
     @ObservationIgnored private var countdown: Hold?
+    @ObservationIgnored private var isOnScreen = false
+    /// Counts the looks at the files, so that a slow one does not undo what a later one found.
+    @ObservationIgnored private var looks = 0
     @ObservationIgnored private let preferences: Store<Settings>
     @ObservationIgnored private var tapes: [(tape: any Tape, url: URL)] = []
     @ObservationIgnored private var reelHold: Hold?
@@ -211,6 +229,7 @@ public final class CaptureModel {
     }
 
     public func attention(_ isOnScreen: Bool) {
+        self.isOnScreen = isOnScreen
         guard isOnScreen else {
             noticeEnd?.release()
             return notice = nil
@@ -229,21 +248,31 @@ public final class CaptureModel {
 
     var isAllowed: Bool { world.shooter.isAllowed }
 
+    /// The way to the one switch. Asking puts the app on the list there; the first time macOS
+    /// also shows a dialog of its own.
+    func askForAccess() {
+        world.shooter.askForAccess()
+        world.openSettings()
+    }
+
+    /// Whether macOS hands out the picture. Says so if it does not.
+    private func mayLook(for what: String) -> Bool {
+        guard !isAllowed else { return true }
+        // Puts the app on the list in System Settings, where the switch is.
+        world.shooter.askForAccess()
+        announce(Headline(title: "\(what) needs Screen Recording.", detail: "macOS hands out the picture only with your yes.", isAlert: true,
+                          offer: .init("Open settings") { [world] in world.openSettings() }))
+        return false
+    }
+
     /// Takes a capture. The panel gets out of the way first.
     /// - Parameter seconds: Waits that long before a capture of the screen, to get a menu or a
     ///   hover state into the picture.
     func shoot(_ mode: Mode, after seconds: Int = 0) {
-        guard !isBusy else { return }
-        guard world.shooter.isAllowed else {
-            world.shooter.askForAccess()
-            return show(Headline(title: "Capture needs Screen Recording.", detail: "Allow Forcequitter under Privacy & Security, then start it again.", isAlert: true))
-        }
+        guard !isBusy, mayLook(for: "Capture") else { return }
         context.host.dismiss()
-        if seconds > 0 {
-            countdown?.release()
-            countdown = context.after(Double(seconds)) { [weak self] in self?.shoot(mode) }
-            return
-        }
+        countdown?.release()
+        guard seconds == 0 else { return count(down: seconds, to: mode) }
         isBusy = true
         Task {
             defer { isBusy = false }
@@ -254,7 +283,10 @@ public final class CaptureModel {
             }
             switch mode {
             case .everything:
-                frozen.forEach { keep($0.shot) }
+                let kept = frozen.compactMap { keep($0.shot) }
+                guard let first = kept.first else { return }
+                announce(Headline(title: kept.count == 1 ? "1 capture saved." : "\(kept.count) captures saved.", detail: "One per display, in \(world.folder.lastPathComponent).",
+                                  offer: .init("Show") { [world] in world.reveal(first) }))
             case .pick, .text:
                 await take(world.stage(frozen, .pick, await world.shooter.windows(), mode == .text ? .read : .edit))
             case .screen:
@@ -263,6 +295,16 @@ public final class CaptureModel {
                 await take(world.stage(frozen, .display(id), [], .edit))
             }
         }
+    }
+
+    /// Counts the seconds where they can be seen, since the panel is gone by then, and where the
+    /// capture can still be called off. Windows of this app are never in the picture.
+    private func count(down seconds: Int, to mode: Mode) {
+        countdown = context.after(1) { [weak self] in
+            if seconds > 1 { self?.count(down: seconds - 1, to: mode) } else { self?.shoot(mode) }
+        }
+        context.host.announce(Headline(title: "Capture in \(seconds) s.", detail: "Open what should be in it.",
+                                       offer: .init("Cancel") { [weak self] in self?.countdown?.release() }, time: 1))
     }
 
     private func freeze() async -> [Frozen] {
@@ -382,11 +424,7 @@ public final class CaptureModel {
     /// Starts a recording. The panel gets out of the way first; for an area the user draws the
     /// frame on the frozen displays, and the recording begins once it is accepted.
     func record(_ reel: Reel) {
-        guard !isBusy, !isRecording else { return }
-        guard world.shooter.isAllowed else {
-            world.shooter.askForAccess()
-            return show(Headline(title: "Recording needs Screen Recording.", detail: "Allow Forcequitter under Privacy & Security, then start it again.", isAlert: true))
-        }
+        guard !isBusy, !isRecording, mayLook(for: "Recording") else { return }
         context.host.dismiss()
         isBusy = true
         Task {
@@ -404,7 +442,7 @@ public final class CaptureModel {
                 guard case .area(let frame, let display)? = await world.stage(frozen, .pick, await world.shooter.windows(), .frame) else { return }
                 targets = [.area(frame, on: display)]
             }
-            var started: [(tape: any Tape, url: URL)] = [], reason = "Check Screen Recording under Privacy & Security."
+            var started: [(tape: any Tape, url: URL)] = [], begun: [Target] = [], reason = "Check Screen Recording under Privacy & Security."
             let moment = world.now(), onEnd = whenItEndsByItself
             for target in targets {
                 // What the Mac plays goes into the first file: the same sound twice helps nobody.
@@ -412,13 +450,15 @@ public final class CaptureModel {
                 do {
                     let url = try Export.movie(in: world.folder, at: moment, besides: started.map(\.url))
                     started.append((try await world.recorder.start(take, to: url, onEnd: onEnd), url))
+                    begun.append(target)
                 } catch {
                     reason = error.localizedDescription
                 }
             }
             // A display that did not start does not keep the others from being recorded.
             guard !started.isEmpty else { return announce(Headline(title: "The recording did not start.", detail: reason, isAlert: true)) }
-            began(started)
+            began(started, of: name(of: begun))
+            sayItRuns()
         }
     }
 
@@ -428,8 +468,24 @@ public final class CaptureModel {
         { [weak self] in Task { @MainActor in self?.stopRecording() } }
     }
 
-    func began(_ started: [(tape: any Tape, url: URL)]) {
+    /// What a recording is of, in a word or two.
+    private func name(of targets: [Target]) -> String {
+        guard targets.count == 1 else { return "\(targets.count) displays" }
+        guard case .display(let id) = targets[0] else { return "an area" }
+        return world.displays().first { $0.id == id }?.name ?? "the display"
+    }
+
+    /// For whoever started it by a shortcut; the open panel says it by itself. Windows of this
+    /// app are not in the movie.
+    private func sayItRuns() {
+        guard !isOnScreen else { return }
+        context.host.announce(Headline(title: "Recording \(subject).", detail: recordKeys.map { "\($0) ends it." },
+                                       offer: .init("Stop") { [weak self] in self?.stopRecording() }, time: 5))
+    }
+
+    func began(_ started: [(tape: any Tape, url: URL)], of subject: String) {
         tapes = started
+        self.subject = subject
         recordingSince = world.now()
         tick()
         // Switching the module off ends the recording and still finishes its file.
@@ -469,31 +525,30 @@ public final class CaptureModel {
         }
     }
 
-    func play(_ movie: URL) {
-        guard FileManager.default.fileExists(atPath: movie.path) else { return missing() }
-        world.play(movie)
+    func play(_ movie: CaptureItem) {
+        guard FileManager.default.fileExists(atPath: movie.url.path) else { return gone(movie) }
+        world.play(movie.url)
     }
 
-    func reveal(_ movie: URL) {
-        world.reveal(movie)
-    }
-
-    func trash(_ movie: URL) {
-        guard world.trash(movie) else { return missing() }
-        look()
-    }
-
-    private func missing() {
-        show(Headline(title: "That recording is gone.", detail: "The file was moved or deleted.", isAlert: true))
-        look()
-    }
-
-    // MARK: Recent captures
+    // MARK: The latest
 
     func copy(_ item: CaptureItem) {
         guard let data = try? Data(contentsOf: item.url) else { return gone(item) }
         world.copyImage(data)
         show(Headline(title: "Copied.", detail: item.url.lastPathComponent))
+    }
+
+    /// Reads the words in a capture and copies them.
+    func copyText(of item: CaptureItem) {
+        guard let shot = Export.load(item.url) else { return gone(item) }
+        Task { await read(shot) }
+    }
+
+    /// Copies a recording as the file it is.
+    func copyFile(_ item: CaptureItem) {
+        guard FileManager.default.fileExists(atPath: item.url.path) else { return gone(item) }
+        world.copyFile(item.url)
+        show(Headline(title: "Copied.", detail: "Paste it into a folder, a mail or a chat."))
     }
 
     func edit(_ item: CaptureItem) {
@@ -537,49 +592,66 @@ public final class CaptureModel {
     }
 
     private func gone(_ item: CaptureItem) {
-        show(Headline(title: "That capture is gone.", detail: "The file was moved or deleted.", isAlert: true))
+        show(Headline(title: item.isMovie ? "That recording is gone." : "That capture is gone.", detail: "The file was moved or deleted.", isAlert: true))
         look()
     }
 
-    /// Reads the newest captures from the folder, with previews decoded at their small size.
-    /// How many captures and recordings the lists of the latest show.
-    nonisolated static let latest = 8
+    /// How many captures and recordings are shown: three rows of three.
+    nonisolated static let latest = 9
+    /// The longer side of a preview, in pixels.
+    nonisolated static let previewSide = 264
 
-    /// Reads the newest captures, from the folder and wherever they were saved by hand, with
-    /// previews decoded at their small size.
+    /// Reads the newest captures and recordings, from the folder and wherever they were saved by
+    /// hand. They are listed at once; previews that are still missing follow one by one, the
+    /// newest first, because a large picture takes its time.
     private func look() {
         let folder = world.folder, elsewhere = settings.saved.map { URL(fileURLWithPath: $0) }
+        looks += 1
+        let round = looks
         Task { [weak self] in
-            let (items, movies, facts) = await background {
+            let (pictures, movies) = await background {
                 // One file, however it is spelled: /var and /private/var are the same place.
                 func key(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
                 var seen = Set<String>(), pictures: [URL] = []
                 for url in Export.recent(in: folder, limit: Self.latest) + elsewhere where FileManager.default.fileExists(atPath: url.path) {
                     if seen.insert(key(url)).inserted { pictures.append(url) }
                 }
-                let movies = Export.recordings(in: folder, limit: Self.latest)
-                let facts = Dictionary((pictures + movies).map { ($0, Export.facts(of: $0)) }, uniquingKeysWith: { first, _ in first })
-                pictures = Array(pictures.sorted { (facts[$0]?.date ?? .distantPast) > (facts[$1]?.date ?? .distantPast) }.prefix(Self.latest))
-                return (pictures.map { Loaded(url: $0, preview: Export.thumbnail(of: $0, side: 120)) }, movies, facts)
+                func items(_ urls: [URL]) -> [CaptureItem] { urls.map { CaptureItem(url: $0, facts: Export.facts(of: $0)) } }
+                let newest = items(pictures).sorted { ($0.facts?.date ?? .distantPast) > ($1.facts?.date ?? .distantPast) }
+                return (Array(newest.prefix(Self.latest)), items(Export.recordings(in: folder, limit: Self.latest)))
             }
-            self?.recent = items.map { CaptureItem(url: $0.url, preview: $0.preview) }
-            if self?.movies != movies { self?.movies = movies }
-            if self?.facts != facts { self?.facts = facts }
+            guard let self, round == looks else { return }
+            // A file that is still the same keeps what is known about it.
+            let known = Dictionary((recent + self.movies).map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+            func kept(_ item: CaptureItem) -> CaptureItem {
+                guard let last = known[item.url], last.facts?.date == item.facts?.date, last.facts?.bytes == item.facts?.bytes else { return item }
+                return last
+            }
+            let (new, newMovies) = (pictures.map(kept), movies.map(kept))
+            if recent != new { recent = new }
+            if self.movies != newMovies { self.movies = newMovies }
+            for item in new where item.preview == nil {
+                let found = await background { CaptureItem(url: item.url, facts: item.facts, preview: Export.thumbnail(of: item.url, side: Self.previewSide)) }
+                guard round == looks else { return }
+                if let index = recent.firstIndex(where: { $0.url == item.url }) { recent[index] = found }
+            }
+            for item in newMovies where item.facts?.seconds == nil {
+                guard let reel = await world.reel(item.url), round == looks, let index = self.movies.firstIndex(where: { $0.url == item.url }) else { continue }
+                self.movies[index].preview = reel.poster
+                self.movies[index].facts?.seconds = reel.seconds
+            }
         }
-    }
-
-    /// Carries a preview across threads. A decoded image is never changed again.
-    private struct Loaded: @unchecked Sendable {
-        let url: URL
-        let preview: CGImage?
     }
 
     // MARK: Internals
 
-    /// Says something although the panel is closed: in the header, the next time it opens.
+    /// Says something that nobody may be looking at the panel for, which is closed after every
+    /// capture: below the status item, and still in the header if the panel opens soon after.
     private func announce(_ headline: Headline) {
         show(headline)
+        guard !isOnScreen else { return }
         context.host.flash()
+        context.host.announce(headline)
     }
 
     private func show(_ notice: Headline) {

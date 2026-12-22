@@ -64,7 +64,7 @@ A new module is two targets, one line in `Package.swift` and one line in `Roster
 | `start()`               | Wires up what reacts to events. Called once, right after creation          |
 | `attention(_:)`         | The module came on screen or left it                                       |
 | `stop()`                | Hands back to macOS whatever the module took over. What takes a moment, such as closing a movie or restoring the energy mode, goes through `host.finish`: quitting waits for it, up to 5 seconds |
-| `headline`              | The line under the mark                                                    |
+| `headline`              | The line under the mark. News that nobody may be looking for goes through `host.announce`: into the header, or onto a card below the status item while the panel is closed |
 | `scopes`, `scope`       | Sub-areas, shown as chips                                                  |
 | `query`, `prompt`       | The composer's search                                                      |
 | `actions`               | Buttons in the composer. Return runs the primary one, ⌘Return the secondary one |

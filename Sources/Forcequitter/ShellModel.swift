@@ -62,6 +62,9 @@ final class ShellModel {
 
     /// Closes the panel. Set by the menu bar controller.
     @ObservationIgnored var close: () -> Void = {}
+    /// Shows a headline below the status item, for as long as there is no header to show it in.
+    /// Set by the menu bar controller.
+    @ObservationIgnored var toast: (Headline) -> Void = { _ in }
     /// Where versions before the list of shortcuts kept the one shortcut there was.
     @ObservationIgnored private let oldShortcut: Store<Shortcut>
     @ObservationIgnored private var isOpen = false
@@ -445,13 +448,15 @@ final class ShellModel {
         }
     }
 
-    private func show(_ notice: Headline) {
+    /// Says it where it can be seen.
+    func show(_ notice: Headline) {
+        guard isOpen else { return toast(notice) }
         self.notice = notice
         noticeExpiry?.cancel()
         let expiry = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.notice = nil }
         }
         noticeExpiry = expiry
-        DispatchQueue.main.asyncAfter(deadline: .now() + (notice.isAlert ? 8 : 5), execute: expiry)
+        DispatchQueue.main.asyncAfter(deadline: .now() + notice.time, execute: expiry)
     }
 }

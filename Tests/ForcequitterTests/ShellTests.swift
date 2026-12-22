@@ -250,7 +250,9 @@ struct ShellTests {
             book.offer(ShellModel.paletteShortcut, "Open the palette", group: ShellModel.name) {}
             return shell
         }
+        // Keys are recorded in the open panel, whose header says what became of them.
         let first = shell(), book = first.host.shortcuts
+        first.panelDidOpen()
         #expect(book.label(ShellModel.paletteShortcut) == nil && book.label("test.other") == "⇧⌘A")
 
         // While recording, every key goes to the recorder. A key without ⌘, ⌥ or ⌃ is waited out.
@@ -455,6 +457,20 @@ struct ShellTests {
         #expect(shell.headline.title == "Copied 42." && !shell.headline.isAlert)
         shell.host.announce("That did not work.", detail: "Why", isAlert: true)
         #expect(shell.headline == Headline(title: "That did not work.", detail: "Why", isAlert: true))
+        // With the panel closed there is no header: the card below the status item takes it.
+        var cards: [Headline] = []
+        shell.toast = { cards.append($0) }
+        shell.panelDidClose()
+        shell.host.announce("Sound is muted.")
+        #expect(cards == [Headline(title: "Sound is muted.")])
+        shell.panelDidOpen()
+        #expect(shell.headline.title != "Sound is muted." && cards.count == 1)
+    }
+
+    @Test func aCardStandsAsLongAsItTakesToReadIt() {
+        #expect(Headline(title: "Muted.").time < Headline(title: "Muted.", detail: "Studio Headphones").time)
+        #expect(Headline(title: "Saved.", detail: "In Pictures", offer: .init("Show") {}).time == 8 && Headline(title: "No.", isAlert: true).time == 8)
+        #expect(Headline(title: "Capture in 3 s.", offer: .init("Cancel") {}, time: 1).time == 1)
     }
 
     @Test func linksLeadSomewhereAndNeverDoAnything() throws {

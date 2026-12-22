@@ -136,6 +136,17 @@ enum Preview {
                 write(render(toolbar, size: CGSize(width: 914, height: 84), appearance: appearance), to: directory.appending(path: "toolbar-loose-\(suffix).png"))
             }
         }
+        // What is said below the status item while the panel is closed.
+        if wanted("toasts") {
+            let said = [Headline(title: "Sound is muted.", detail: "Studio Headphones"), Headline(title: "Safari has the machine.", detail: "3 slowed, 1 frozen."),
+                        Headline(title: "Capture in 4 s.", detail: "Open what should be in it.", offer: .init("Cancel") {}),
+                        Headline(title: "No text in that frame.", detail: "Nothing was copied.", isAlert: true),
+                        Headline(title: "Fans need root access.", detail: "The boost is on, the fans stay with macOS.", isAlert: true, offer: .init("Unlock root access") {})]
+            let sheet = VStack(spacing: 14) { ForEach(said.indices, id: \.self) { ToastView(headline: said[$0]) {} } }.frame(maxWidth: .infinity, maxHeight: .infinity).background(.gray)
+            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                write(render(sheet, size: CGSize(width: 520, height: 400), appearance: appearance), to: directory.appending(path: "toasts-\(appearance == .darkAqua ? "dark" : "light").png"))
+            }
+        }
         // The arrow keys on a control: a slider of a display, and a switch in the list of modules.
         if wanted("keys") {
             let displays = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest])

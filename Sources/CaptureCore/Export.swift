@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -117,11 +118,14 @@ public enum Export {
         public let bytes: Int64?
         /// Width and height in pixels; nil for a recording, or where the file does not say.
         public let pixels: CGSize?
+        /// How long a recording is; nil for a picture, or where the file does not say.
+        public var seconds: TimeInterval?
 
-        public init(date: Date?, bytes: Int64?, pixels: CGSize?) {
+        public init(date: Date?, bytes: Int64?, pixels: CGSize?, seconds: TimeInterval? = nil) {
             self.date = date
             self.bytes = bytes
             self.pixels = pixels
+            self.seconds = seconds
         }
     }
 
@@ -137,11 +141,31 @@ public enum Export {
         return Facts(date: values?.creationDate, bytes: values?.fileSize.map(Int64.init), pixels: pixels)
     }
 
-    /// A small preview, decoded straight to that size without ever holding the full picture.
+    /// How long a recording is, and a small picture out of it. Not the very first one: that is
+    /// often still the moment before anything happened.
+    public static func reel(of url: URL, side: Int) async -> (seconds: TimeInterval, poster: CGImage?)? {
+        let asset = AVURLAsset(url: url)
+        guard let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 else { return nil }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.maximumSize = CGSize(width: side, height: side)
+        generator.appliesPreferredTrackTransform = true
+        // Whatever whole picture lies nearest will do, and is the cheapest to get at.
+        (generator.requestedTimeToleranceBefore, generator.requestedTimeToleranceAfter) = (.positiveInfinity, .positiveInfinity)
+        return (seconds, (try? await generator.image(at: CMTime(seconds: min(seconds / 3, 2), preferredTimescale: 600)).image).map(packed))
+    }
+
+    /// A small preview, decoded straight to that size without ever holding the full picture. It is
+    /// kept compressed, so that a page full of them can stay in memory.
     public static func thumbnail(of url: URL, side: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side,
                                         kCGImageSourceCreateThumbnailWithTransform: true]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(packed)
+    }
+
+    private static func packed(_ image: CGImage) -> CGImage {
+        let isKeptPacked = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let data = png(image, scale: 1), let source = CGImageSourceCreateWithData(data as CFData, isKeptPacked) else { return image }
+        return CGImageSourceCreateImageAtIndex(source, 0, isKeptPacked) ?? image
     }
 }

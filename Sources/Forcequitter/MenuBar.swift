@@ -14,6 +14,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     /// Exists only while it is on screen; its view tree is released when it closes.
     private var panel: Panel?
+    private let toast = Toast()
     private var closedAt = Date.distantPast
     /// What the status item shows right now, to redraw only when it changes.
     private var shown: (indicators: [Indicator], isDark: Bool) = ([], true)
@@ -31,6 +32,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         shell.host.onReveal = { [weak self] in self?.open() }
         shell.host.onDismiss = { [weak self] in self?.close() }
         shell.close = { [weak self] in self?.close() }
+        shell.toast = { [weak self] in self?.say($0) }
         // The shell's own shortcut: it brings up the palette from any app, and puts it away again.
         shell.host.shortcuts.offer(ShellModel.paletteShortcut, "Open the palette", group: ShellModel.name) { [weak self] in
             guard let self else { return }
@@ -157,22 +159,38 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         }
     }
 
-    func open() {
-        guard panel == nil, let screen = item.button?.window?.screen ?? NSScreen.main else { return }
+    /// Where something hangs below the status item: the middle of its upper edge, and the area it
+    /// has to stay in. macOS may not have placed the item (right after launch, behind the notch on
+    /// a crowded menu bar, or in full screen); then it is the top right corner.
+    private var hook: (spot: CGPoint, area: CGRect)? {
+        guard let screen = item.button?.window?.screen ?? NSScreen.main else { return nil }
         let area = screen.visibleFrame.insetBy(dx: 8, dy: 6)
-        let size = CGSize(width: Theme.panelSize.width, height: min(Theme.panelSize.height, area.height))
-        // Hang below the status item. macOS may not have placed it (right after launch, or hidden
-        // behind the notch on a crowded menu bar); then the panel takes the top right corner.
         let anchor = item.button.flatMap { button in
             button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) }
         }.flatMap { $0.midY > screen.frame.maxY - 60 && screen.frame.contains(CGPoint(x: $0.midX, y: $0.midY)) ? $0 : nil }
-        let x = min(max((anchor?.midX ?? area.maxX) - size.width / 2, area.minX), area.maxX - size.width)
-        let top = min(area.maxY, (anchor?.minY ?? area.maxY) - 6)
+        return (CGPoint(x: anchor?.midX ?? area.maxX, y: min(area.maxY, (anchor?.minY ?? area.maxY) - 6)), area)
+    }
+
+    /// Says something while the panel is closed.
+    private func say(_ headline: Headline) {
+        guard panel == nil, let hook else { return }
+        toast.show(headline, at: hook.spot, in: hook.area)
+    }
+
+    func open() {
+        guard panel == nil, let hook else { return }
+        let area = hook.area, size = CGSize(width: Theme.panelSize.width, height: min(Theme.panelSize.height, area.height))
+        let x = min(max(hook.spot.x - size.width / 2, area.minX), area.maxX - size.width)
 
         let panel = makePanel()
-        panel.setFrame(CGRect(x: x, y: top - size.height, width: size.width, height: size.height), display: false)
+        panel.setFrame(CGRect(x: x, y: hook.spot.y - size.height, width: size.width, height: size.height), display: false)
         self.panel = panel
         shell.panelDidOpen()
+        // What was being said goes on in the header.
+        if let headline = toast.headline {
+            toast.close()
+            shell.show(headline)
+        }
         panel.makeKeyAndOrderFront(nil)
         press(lit: true)
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)

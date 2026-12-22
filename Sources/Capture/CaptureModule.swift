@@ -20,12 +20,12 @@ extension CaptureModel: ForcequitterModule {
     public var headline: Headline {
         if isRecording {
             // Among the recordings the running one has a row with its own Stop: the headline leaves it there.
-            return Headline(title: "Recording.", detail: Movie.clock(elapsed) + " so far." + (recordKeys.map { " \($0) ends it from any app." } ?? ""), isAlert: true,
+            return Headline(title: "Recording \(subject).", detail: Movie.clock(elapsed) + " so far." + (recordKeys.map { " \($0) ends it from any app." } ?? ""), isAlert: true,
                             offer: area == .video ? nil : .init("Stop") { [weak self] in self?.stopRecording() })
         }
         if let notice { return notice }
         if !isAllowed {
-            return Headline(title: "Capture needs your say.", detail: "macOS asks for Screen Recording at the first capture.")
+            return Headline(title: "Capture needs your yes.", detail: "Screen Recording is off for Forcequitter.", offer: .init("Open settings") { [weak self] in self?.askForAccess() })
         }
         if area == .video {
             return Headline(title: "What should be in the movie?", detail: recordKeys.map { "\($0) starts and ends a recording from any app." } ?? "A display, all of them, or a frame you draw.")
@@ -109,213 +109,122 @@ extension CaptureModel: ForcequitterModule {
 struct CaptureView: View {
     let model: CaptureModel
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// What the pointer is on in the plan of the displays, in words.
+    @State private var meant: String?
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                switch model.area {
-                case .picture: picture
-                case .video: video
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if !model.isAllowed {
+                        gate
+                    } else if model.area == .picture {
+                        picture
+                    } else {
+                        video
+                    }
+                    latest
                 }
+                .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 10)
+            .contentMargins(.vertical, 10, for: .scrollContent)
+            // The menu under a picture at the lower end comes into view with it.
+            .onChange(of: model.unfolded) { _, unfolded in
+                guard unfolded != nil else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo(Gallery.menu) }
+            }
+            .onAppear { if model.unfolded != nil { proxy.scrollTo(Gallery.menu) } }
         }
     }
 
+    /// Stands where the ways to capture would be for as long as macOS hands out no picture. The
+    /// button is in the headline above.
+    private var gate: some View {
+        GuideCard(symbol: "camera.viewfinder", title: "macOS asks before an app sees the screen", subtitle: "Screen & System Audio Recording",
+                  text: "Capture takes a picture only when you ask for one. It is kept as a file of yours and sent nowhere.",
+                  steps: ["Open Privacy & Security › Screen & System Audio Recording", "Turn on Forcequitter", "Let macOS reopen it"])
+    }
+
     @ViewBuilder private var picture: some View {
-        row("viewfinder", "Area or window", "Drag, or click a window") { keyed(.pick) { PillButton("Capture") { model.shoot(.pick) } } }
+        row("viewfinder", "Area or window", "Drag, or click a window") {
+            keys(model.keys(for: .pick))
+            PillButton("Capture") { model.shoot(.pick) }
+        }
         row("display", "This display", model.displays.count > 1 ? "At the pointer" : "All of it") {
-            keyed(.screen) {
-                PillButton("5 s", symbol: "timer") { model.shoot(.screen, after: 5) }.help("Capture in five seconds, with time to open a menu")
-                PillButton("Capture") { model.shoot(.screen) }
-            }
+            keys(model.keys(for: .screen))
+            PillButton("5 s", symbol: "timer") { model.shoot(.screen, after: 5) }.help("Capture in five seconds, with time to open a menu")
+            PillButton("Capture") { model.shoot(.screen) }
         }
-        if model.displays.count > 1 {
-            // Each display by its name, and all of them at once.
-            ForEach(model.displays) { display in
-                row("display", display.name, "The whole display") { PillButton("Capture") { model.shoot(.display(display.id)) } }
-            }
-            row("display.2", "All displays", "One file each, nothing to draw") { PillButton("Capture") { model.shoot(.everything) } }
-        }
-        row("text.viewfinder", "Text", "Copies what a frame says") { keyed(.text) { PillButton("Read") { model.shoot(.text) } } }
-        SectionTitle("Latest")
-        if model.recent.isEmpty {
-            Text("Nothing saved yet.")
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.tertiary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-        }
-        ForEach(model.recent) { item in
-            let isPinned = model.isPinned(item), facts = model.facts[item.url]
-            LatestRow(title: Self.when(facts?.date), detail: Self.detail(facts, isPinned: isPinned), isAccent: isPinned, isPicked: model.unfolded == item.url,
-                      onPick: { pick(item.url) }) {
-                Thumbnail(image: item.preview)
-            } primary: {
-                PillButton("Copy") { model.copy(item) }
-            } options: {
-                [Option("Edit", symbol: "pencil.tip.crop.circle") { model.edit(item) },
-                 Option(isPinned ? "Take down" : "Pin on screen", symbol: isPinned ? "pin.slash" : "pin") { model.togglePin(item) },
-                 Option("Show in Finder", symbol: "folder", note: item.url.deletingLastPathComponent().lastPathComponent) { model.reveal(item) },
-                 Option("Move to Trash", symbol: "trash", isGrave: true) { pick(nil); model.trash(item) }]
-            }
+        choice("Capture", all: "One file each, nothing to draw") { model.shoot($0.map { .display($0) } ?? .everything) }
+        row("text.viewfinder", "Text", "Copies what a frame says") {
+            keys(model.keys(for: .text))
+            PillButton("Read") { model.shoot(.text) }
         }
     }
 
     @ViewBuilder private var video: some View {
         if model.isRecording {
-            ListRow(title: "Recording", detail: Movie.clock(model.elapsed), detailTint: Theme.accent) {
+            ListRow(title: "Recording \(model.subject)", detail: Movie.clock(model.elapsed), detailTint: Theme.accent) {
                 SymbolIcon("record.circle")
             } trailing: {
                 PillButton("Stop") { model.stopRecording() }
             }
         } else {
             row("display", "This display", model.displays.count > 1 ? "At the pointer" : "All of it") {
-                HStack(spacing: 6) {
-                    if let keys = model.recordKeys {
-                        Button { model.showShortcuts() } label: { KeyCap(keys).contentShape(Rectangle()) }
-                            .buttonStyle(.plain)
-                            .help("Starts and ends a recording in every app. Click to give it other keys.")
-                            .accessibilityLabel("Shortcut \(keys). Change")
-                    }
-                    PillButton("Record") { model.record(.screen) }
-                }
+                keys(model.recordKeys)
+                PillButton("Record") { model.record(.screen) }
             }
-            if model.displays.count > 1 {
-                ForEach(model.displays) { display in
-                    row("display", display.name, "The whole display") { PillButton("Record") { model.record(.display(display.id)) } }
-                }
-                row("display.2", "All displays", "One file each, started together") { PillButton("Record") { model.record(.everything) } }
-            }
+            choice("Record", all: "One file each, started together") { model.record($0.map { .display($0) } ?? .everything) }
             row("rectangle.dashed", "An area", "Draw a frame and put it right") { PillButton("Record") { model.record(.area) } }
         }
         row("speaker.wave.2", "Sound of the Mac", "What it plays goes into the movie") {
             Toggle("Sound of the Mac", isOn: Binding(get: { model.settings.recordsSound }, set: { model.setRecordsSound($0) })).toggleStyle(SwitchStyle())
                 .disabled(model.isRecording)
         }
-        SectionTitle("Latest")
-        if model.movies.isEmpty {
-            Text("Nothing recorded yet.")
+    }
+
+    /// With more than one display: any of them by a click on where it stands, or all at once.
+    @ViewBuilder private func choice(_ verb: String, all: String, onPick: @escaping (CGDirectDisplayID?) -> Void) -> some View {
+        if model.displays.count > 1 {
+            row("display.2", "Any display", meant ?? "Click on it") {
+                DisplayMap(displays: model.displays, verb: verb, onHover: { meant = $0?.name }) { onPick($0.id) }
+                PillButton("All") { onPick(nil) }
+                    .onHover { meant = $0 ? all : nil }
+                    .help(all)
+                    .padding(.leading, 4)
+            }
+        }
+    }
+
+    @ViewBuilder private var latest: some View {
+        let isPicture = model.area == .picture, items = isPicture ? model.recent : model.movies
+        // Nothing to show and nothing to say while the guide stands above.
+        if !items.isEmpty || model.isAllowed {
+            SectionTitle("Latest")
+            Gallery(model: model, items: items)
+        }
+        if items.isEmpty, model.isAllowed {
+            Text(isPicture ? "What you save shows up here, to copy, to draw on, or to drag into another app." : "Recordings show up here, to play or to drag into another app.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-        }
-        ForEach(model.movies, id: \.self) { movie in
-            let facts = model.facts[movie]
-            LatestRow(title: Self.when(facts?.date), detail: Self.detail(facts, isPinned: false), isAccent: false, isPicked: model.unfolded == movie,
-                      onPick: { pick(movie) }) {
-                SymbolIcon("film")
-            } primary: {
-                PillButton("Play", symbol: "play.fill") { model.play(movie) }
-            } options: {
-                [Option("Show in Finder", symbol: "folder", note: movie.deletingLastPathComponent().lastPathComponent) { model.reveal(movie) },
-                 Option("Move to Trash", symbol: "trash", isGrave: true) { pick(nil); model.trash(movie) }]
-            }
         }
     }
 
     private func row(_ symbol: String, _ title: String, _ detail: String, @ViewBuilder trailing: () -> some View) -> some View {
-        ListRow(title: title, detail: detail) { SymbolIcon(symbol) } trailing: { trailing() }
+        ListRow(title: title, detail: detail) { SymbolIcon(symbol) } trailing: { HStack(spacing: 6) { trailing() } }
     }
 
-    /// Buttons with the keys that do the same from any app written next to them.
-    private func keyed(_ mode: CaptureModel.Mode, @ViewBuilder buttons: () -> some View) -> some View {
-        HStack(spacing: 6) {
-            if let keys = model.keys(for: mode) {
-                // The keys are the way to the list where they can be changed.
-                Button { model.showShortcuts() } label: { KeyCap(keys).contentShape(Rectangle()) }
-                    .buttonStyle(.plain)
-                    .help("Works in every app. Click to give it other keys.")
-                    .accessibilityLabel("Shortcut \(keys). Change")
-            }
-            buttons()
+    /// The keys that do the same from any app, and the way to the list where they can be changed.
+    @ViewBuilder private func keys(_ label: String?) -> some View {
+        if let label {
+            Button { model.showShortcuts() } label: { KeyCap(label).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .help("Works in every app. Click to give it other keys.")
+                .accessibilityLabel("Shortcut \(label). Change")
         }
-    }
-
-    /// The file's name carries when it was taken: "Capture 2026-12-20 at 17.50.12".
-    /// The row whose menu is unfolded; a second click folds it again.
-    private func pick(_ url: URL?) {
-        withAnimation(.easeOut(duration: 0.15)) { model.unfolded = model.unfolded == url ? nil : url }
-    }
-
-    /// When a capture was made, the way one says it: "Today, 15:50", "Yesterday, 09:12",
-    /// "Monday, 18:03", "20 Dec, 15:50".
-    static func when(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
-        guard let date else { return "Some time ago" }
-        let time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDate(date, inSameDayAs: now) { return "Today, \(time)" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday, \(time)" }
-        if let week = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), date >= week {
-            return "\(date.formatted(.dateTime.weekday(.wide))), \(time)"
-        }
-        let isThisYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-        return isThisYear ? "\(date.formatted(.dateTime.day().month(.abbreviated))), \(time)" : date.formatted(.dateTime.day().month(.abbreviated).year())
-    }
-
-    /// How large it is: pixels for a picture, bytes for both. A pinned picture says so first.
-    static func detail(_ facts: Export.Facts?, isPinned: Bool) -> String {
-        var parts: [String] = isPinned ? ["Pinned"] : []
-        if let pixels = facts?.pixels { parts.append("\(Int(pixels.width)) × \(Int(pixels.height))") }
-        if let bytes = facts?.bytes { parts.append(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) }
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// One of the latest captures: a click unfolds what can be done with it, the button at its end
-/// does what is done most.
-private struct LatestRow<Icon: View, Primary: View>: View {
-    let title: String
-    let detail: String
-    let isAccent: Bool
-    let isPicked: Bool
-    let onPick: () -> Void
-    @ViewBuilder let icon: Icon
-    @ViewBuilder let primary: Primary
-    let options: () -> [Option]
-
-    @State private var isHovered = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: onPick) {
-                ListRow(title: title, detail: detail, detailTint: isAccent ? Theme.accent : Theme.tertiary, isLit: isPicked || isHovered) {
-                    icon
-                } trailing: {
-                    HStack(spacing: 8) {
-                        primary
-                        UnfoldMark(isOpen: isPicked)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
-            .accessibilityAddTraits(isPicked ? .isSelected : [])
-            .accessibilityHint("Shows what can be done with it")
-            if isPicked {
-                OptionMenu(options()).padding(.leading, 51).padding(.trailing, 10).padding(.top, 2).padding(.bottom, 10)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-}
-
-/// A small preview with the proportions of a row's icon.
-private struct Thumbnail: View {
-    let image: CGImage?
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill)
-            } else {
-                Theme.control
-            }
-        }
-        .frame(width: 30, height: 30)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 }

@@ -95,7 +95,13 @@ private final class Bench {
     var lines = ["First line", "Second line"]
     var images: [Data] = []
     var texts: [String] = []
+    var files: [URL] = []
     var revealed: [URL] = []
+    /// What was said below the status item, and how often the way into System Settings was taken.
+    var said: [Headline] = []
+    var settingsOpened = 0
+    /// How often a recording was opened to look at it.
+    var reels = 0
     var edited: [URL] = []
     var pinned: [URL] = []
     var taken = 0
@@ -143,6 +149,12 @@ private final class Bench {
         world.copyImage = { self.images.append($0) }
         world.copyText = { self.texts.append($0) }
         world.reveal = { self.revealed.append($0) }
+        world.copyFile = { self.files.append($0) }
+        world.openSettings = { self.settingsOpened += 1 }
+        world.reel = { _ in
+            await MainActor.run { self.reels += 1 }
+            return (42, picture(264, 165))
+        }
         world.pin = { url, onClose in
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
             self.pinned.append(url)
@@ -160,6 +172,7 @@ struct CaptureModelTests {
         let host = ModuleHost(root: .off)
         host.onDismiss = { bench.order.append("dismiss") }
         host.onFlash = { bench.order.append("flash") }
+        host.onAnnounce = { bench.said.append($0) }
         let context = ModuleContext(host: host, directory: bench.folder, pulse: bench.pulse)
         return (CaptureModel(context: context, world: bench.world), context)
     }
@@ -176,7 +189,7 @@ struct CaptureModelTests {
     @Test func everyDisplayIsFrozenFirstAndTheUserChoosesOnTheStage() async {
         let bench = Bench(), (model, context) = model(bench)
         model.shoot(.pick)
-        await settle { model.recent.count == 1 }
+        await settle { model.recent.first?.preview != nil }
         // The panel goes first, then every display stands still, then the result is announced.
         #expect(bench.order == ["dismiss", "stage", "flash"])
         #expect(bench.studio.targets.count == 2 && bench.studio.targets.contains(.display(1)) && bench.studio.targets.contains(.display(2)))
@@ -201,7 +214,7 @@ struct CaptureModelTests {
         // Wherever it went and whatever it is called, it is among the latest, with what it is.
         await settle { model.recent.contains { $0.url.lastPathComponent == "Step one.png" } }
         let saved = try #require(model.recent.first { $0.url.lastPathComponent == "Step one.png" })
-        #expect(model.facts[saved.url]?.pixels != nil && (model.facts[saved.url]?.bytes ?? 0) > 0)
+        #expect(saved.facts?.pixels == CGSize(width: 320, height: 200) && (saved.facts?.bytes ?? 0) > 0)
         // From then on the folder that was chosen is the one offered, also after the app starts again.
         bench.answer = { name, folder in folder.appending(path: name + ".png") }
         model.shoot(.pick)
@@ -259,16 +272,17 @@ struct CaptureModelTests {
         }
         func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
         let today = try ago(days: 0, hours: 2), yesterday = try ago(days: 1), sunday = try ago(days: 3), autumn = try ago(days: 40), last = try ago(days: 400)
-        #expect(CaptureView.when(today, now: now) == "Today, \(time(today))")
-        #expect(CaptureView.when(yesterday, now: now) == "Yesterday, \(time(yesterday))")
-        #expect(CaptureView.when(sunday, now: now) == "\(sunday.formatted(.dateTime.weekday(.wide))), \(time(sunday))")
-        #expect(CaptureView.when(autumn, now: now) == "\(autumn.formatted(.dateTime.day().month(.abbreviated))), \(time(autumn))")
-        #expect(CaptureView.when(last, now: now) == last.formatted(.dateTime.day().month(.abbreviated).year()))
-        #expect(CaptureView.when(nil, now: now) == "Some time ago")
-        // How large it is, and that it is pinned, first.
-        let facts = Export.Facts(date: nil, bytes: 23_000, pixels: CGSize(width: 1280, height: 800))
-        #expect(CaptureView.detail(facts, isPinned: true) == "Pinned · 1280 × 800 · 23 KB")
-        #expect(CaptureView.detail(Export.Facts(date: nil, bytes: 24_300_000, pixels: nil), isPinned: false) == "24.3 MB")
+        #expect(Gallery.when(today, now: now) == "Today, \(time(today))")
+        #expect(Gallery.when(yesterday, now: now) == "Yesterday, \(time(yesterday))")
+        #expect(Gallery.when(sunday, now: now) == "\(sunday.formatted(.dateTime.weekday(.wide))), \(time(sunday))")
+        #expect(Gallery.when(autumn, now: now) == "\(autumn.formatted(.dateTime.day().month(.abbreviated))), \(time(autumn))")
+        #expect(Gallery.when(last, now: now) == last.formatted(.dateTime.day().month(.abbreviated).year()))
+        #expect(Gallery.when(nil, now: now) == "Some time ago")
+        // What it is called and how large it is; a recording says how long it is.
+        let still = CaptureItem(url: URL(filePath: "/tmp/Step one.png"), facts: Export.Facts(date: nil, bytes: 23_000, pixels: CGSize(width: 1280, height: 800)))
+        #expect(Gallery.detail(still) == "Step one · 1280 × 800 · 23 KB" && !still.isMovie)
+        let movie = CaptureItem(url: URL(filePath: "/tmp/Recording.mp4"), facts: Export.Facts(date: nil, bytes: 24_300_000, pixels: nil, seconds: 725))
+        #expect(Gallery.detail(movie) == "Recording · 12:05 · 24.3 MB" && movie.isMovie)
     }
 
     @Test func aDisplayCanBeTakenWholeByPointerOrByName() async {
@@ -281,8 +295,12 @@ struct CaptureModelTests {
         #expect(bench.stages[1].start == .display(1))
         // All displays at once: one file each, without a stage.
         model.shoot(.everything)
-        await settle { model.recent.count == 4 }
+        await settle { model.recent.count == 4 && !bench.said.isEmpty }
         #expect(bench.stages.count == 2 && model.recent.count == 4)
+        // Nothing was seen of it on the way, so it is said, with a way to the files.
+        #expect(bench.said.last?.title == "2 captures saved." && bench.said.last?.detail == "One per display, in \(bench.folder.lastPathComponent).")
+        bench.said.last?.offer?.run()
+        #expect(bench.revealed.count == 1)
         try? FileManager.default.removeItem(at: bench.folder)
     }
 
@@ -318,9 +336,15 @@ struct CaptureModelTests {
 
         let other = Bench(), (locked, _) = self.model(other)
         other.studio.allowed = false
-        #expect(locked.headline.title == "Capture needs your say.")
+        #expect(locked.headline == Headline(title: "Capture needs your yes.", detail: "Screen Recording is off for Forcequitter.", offer: .init("Open settings") {}))
+        // The way there leads through macOS, which lists only an app that has asked.
+        locked.headline.offer?.run()
+        #expect(other.studio.requests == 1 && other.settingsOpened == 1)
+        // Pressed in another app: said below the status item, with the same way there.
         locked.shoot(.pick)
-        #expect(other.studio.requests == 1 && other.order.isEmpty && locked.headline.title == "Capture needs Screen Recording.")
+        #expect(other.studio.requests == 2 && other.order == ["flash"] && other.said.map(\.title) == ["Capture needs Screen Recording."])
+        other.said.last?.offer?.run()
+        #expect(other.settingsOpened == 2)
     }
 
     @Test func textInAFrameIsReadAndCopiedNotSaved() async {
@@ -330,23 +354,61 @@ struct CaptureModelTests {
         await settle { !bench.texts.isEmpty }
         #expect(bench.texts == ["First line\nSecond line"] && bench.stages[0].isQuick)
         await settle { model.notice != nil }
-        #expect(model.headline == Headline(title: "2 lines copied.", detail: "First line"))
+        // Nobody is looking at the panel: it is said outside, and still in the header soon after.
+        let copied = Headline(title: "2 lines copied.", detail: "First line")
+        #expect(bench.said == [copied] && model.headline == copied)
         #expect(model.recent.isEmpty && bench.images.isEmpty && !FileManager.default.fileExists(atPath: bench.folder.path))
 
         bench.lines = []
         model.shoot(.text)
         await settle { model.headline.isAlert }
-        #expect(model.headline.title == "No text in that frame." && bench.texts.count == 1)
+        #expect(model.headline.title == "No text in that frame." && bench.texts.count == 1 && bench.said.count == 2)
+        // With the panel open the header says it, and nothing comes up beside it.
+        model.attention(true)
+        bench.lines = ["Only line"]
+        model.shoot(.text)
+        await settle { model.headline.title == "1 line copied." }
+        #expect(model.headline.title == "1 line copied." && bench.said.count == 2)
     }
 
     @Test func aTimedCaptureWaitsAndCanBeCalledOff() async {
         let bench = Bench(), (model, context) = model(bench)
         model.shoot(.screen, after: 5)
         #expect(bench.order == ["dismiss"] && bench.studio.targets.isEmpty && !context.isClear)
+        // The seconds are counted where they can be seen, with a way to call it off.
+        #expect(bench.said.map(\.title) == ["Capture in 5 s."] && bench.said[0].offer?.title == "Cancel")
+        bench.said[0].offer?.run()
+        #expect(context.isClear)
+        model.shoot(.screen, after: 5)
         model.stop()
         #expect(context.isClear)
         try? await Task.sleep(for: .milliseconds(30))
         #expect(bench.studio.targets.isEmpty)
+        // At the end of the seconds it is taken like any other.
+        model.shoot(.screen, after: 1)
+        await settle { bench.stages.count == 1 }
+        #expect(bench.said.last?.title == "Capture in 1 s." && bench.stages.count == 1)
+        await settle { !model.isBusy }
+        // One taken by hand in the meantime takes the place of the one that is waited for.
+        model.shoot(.screen, after: 1)
+        model.shoot(.pick)
+        await settle { bench.stages.count == 2 && !model.isBusy }
+        try? await Task.sleep(for: .milliseconds(1_100))
+        #expect(bench.stages.count == 2 && bench.stages[1].start == .pick)
+        try? FileManager.default.removeItem(at: bench.folder)
+    }
+
+    @Test func thePlanOfTheDisplaysKeepsTheirPlacesAndProportions() {
+        let room = CGSize(width: 100, height: 40)
+        // A laptop on the left of a wide display, their lower edges level.
+        let plan = DisplayMap.plan(of: [CGRect(x: -1500, y: 500, width: 1500, height: 1000), CGRect(x: 0, y: 0, width: 3500, height: 1500)], in: room)
+        #expect(plan.size == CGSize(width: 100, height: 30) && plan.spots == [CGRect(x: 0, y: 10, width: 30, height: 20), CGRect(x: 30, y: 0, width: 70, height: 30)])
+        // One above the other: the height is what limits them.
+        let stack = DisplayMap.plan(of: [CGRect(x: 0, y: 0, width: 2000, height: 1000), CGRect(x: 0, y: 1000, width: 1000, height: 1000)], in: room)
+        #expect(stack.size == CGSize(width: 40, height: 40) && stack.spots[1] == CGRect(x: 0, y: 20, width: 20, height: 20))
+        // Displays that do not say where they are stand side by side, and none is no reason to divide by nothing.
+        #expect(DisplayMap.plan(of: [.zero, .zero], in: room).spots.map(\.minX) == [0, 50])
+        #expect(DisplayMap.plan(of: [], in: room).spots.isEmpty)
     }
 
     @Test func capturesCanBeCopiedEditedPinnedAndThrownAway() async throws {
@@ -357,6 +419,10 @@ struct CaptureModelTests {
 
         model.copy(item)
         #expect(bench.images.count == 1 && model.headline.title == "Copied.")
+        // The words in it are still to be had long after it was taken.
+        model.copyText(of: item)
+        await settle { bench.texts.count == 1 }
+        #expect(bench.texts == ["First line\nSecond line"])
         // Editing a saved capture ends like the stage does: here, in another file.
         model.edit(item)
         await settle { model.recent.count == 2 }
@@ -902,6 +968,7 @@ struct RecordingTests {
         let host = ModuleHost(root: .off)
         host.onDismiss = { bench.order.append("dismiss") }
         host.onFlash = { bench.order.append("flash") }
+        host.onAnnounce = { bench.said.append($0) }
         let context = ModuleContext(host: host, directory: bench.folder, pulse: bench.pulse)
         return (CaptureModel(context: context, world: bench.world), context)
     }
@@ -926,9 +993,12 @@ struct RecordingTests {
         #expect(bench.deck.urls.map(\.lastPathComponent) == ["Recording 2026-12-20 at \(Self.hour).10.12.mp4"])
         #expect(context.notes == ["Records the screen"], "with the panel closed nothing ticks")
         // Among the recordings the running one has its own Stop; elsewhere the headline offers it.
-        #expect(model.headline == Headline(title: "Recording.", detail: "0:00 so far. ⌃⌥⇧⌘A ends it from any app.", isAlert: true))
+        #expect(model.headline == Headline(title: "Recording Wide.", detail: "0:00 so far. ⌃⌥⇧⌘A ends it from any app.", isAlert: true))
         model.scope = "picture"
-        #expect(model.headline == Headline(title: "Recording.", detail: "0:00 so far. ⌃⌥⇧⌘A ends it from any app.", isAlert: true, offer: .init("Stop") {}))
+        #expect(model.headline == Headline(title: "Recording Wide.", detail: "0:00 so far. ⌃⌥⇧⌘A ends it from any app.", isAlert: true, offer: .init("Stop") {}))
+        // Whoever pressed the keys in another app is told what is being recorded, and how to end it.
+        await settle { !model.isBusy }
+        #expect(bench.said == [Headline(title: "Recording Wide.", detail: "⌃⌥⇧⌘A ends it.", offer: .init("Stop") {})])
         model.scope = "video"
         // The menu bar says that a recording runs for as long as it does, and no more than that:
         // it is not drawn again every second.
@@ -956,12 +1026,21 @@ struct RecordingTests {
         model.headline.offer?.run()
         #expect(bench.revealed.map(\.lastPathComponent) == bench.deck.urls.map(\.lastPathComponent))
         // It is in the list, where it can be played and thrown away.
-        await settle { model.movies.count == 1 }
+        await settle { model.movies.first?.facts?.seconds != nil }
+        #expect(model.movies.count == 1 && model.movies[0].facts?.seconds == 42 && model.movies[0].preview != nil)
+        // Not looked at again: what is known about a file that stayed the same is kept.
+        let looked = bench.reels
+        model.attention(true)
+        model.attention(false)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(bench.reels == looked && model.movies[0].preview != nil)
+        model.copyFile(model.movies[0])
+        #expect(bench.files == [model.movies[0].url] && model.headline.title == "Copied.")
         model.play(model.movies[0])
         #expect(bench.played.count == 1)
         model.trash(model.movies[0])
         await settle { model.movies.isEmpty }
-        model.play(bench.deck.urls[0])
+        model.play(CaptureItem(url: bench.deck.urls[0]))
         #expect(bench.played.count == 1 && model.headline == Headline(title: "That recording is gone.", detail: "The file was moved or deleted.", isAlert: true))
     }
 
@@ -995,7 +1074,7 @@ struct RecordingTests {
         await settle { model.isRecording }
         #expect(bench.deck.takes == [Take(.display(1), hasSound: true), Take(.display(2))])
         #expect(Set(bench.deck.urls.map(\.lastPathComponent)).count == 2 && bench.deck.urls[1].lastPathComponent.hasSuffix(" 2.mp4"))
-        #expect(context.notes.first == "Records 2 displays")
+        #expect(context.notes.first == "Records 2 displays" && model.subject == "2 displays")
         model.stopRecording()
         await settle { model.headline.title == "2 recordings saved." }
         #expect(bench.deck.stops == 2)
@@ -1012,7 +1091,7 @@ struct RecordingTests {
         await settle { model.isRecording }
         // Every display was frozen for the choice, and the stage was asked for a frame, not a picture.
         #expect(bench.uses == [.frame] && bench.stages[0].frozen == [1, 2] && bench.stages[0].start == .pick)
-        #expect(bench.deck.takes == [Take(.area(CGRect(x: 100, y: 200, width: 640, height: 360), on: 2))])
+        #expect(bench.deck.takes == [Take(.area(CGRect(x: 100, y: 200, width: 640, height: 360), on: 2))] && model.subject == "an area")
         model.stopRecording()
         await settle { !model.isBusy && model.headline.title == "Recording saved." }
         // Backing out of the stage records nothing.

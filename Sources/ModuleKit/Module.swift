@@ -92,12 +92,16 @@ public struct Headline: Equatable {
     /// Something did not go as asked.
     public var isAlert: Bool
     public var offer: Offer?
+    /// How long it stands when it is announced. Long enough to read it, and longer if something
+    /// went wrong or something is offered.
+    public var time: TimeInterval
 
-    public init(title: String, detail: String? = nil, isAlert: Bool = false, offer: Offer? = nil) {
+    public init(title: String, detail: String? = nil, isAlert: Bool = false, offer: Offer? = nil, time: TimeInterval? = nil) {
         self.title = title
         self.detail = detail
         self.isAlert = isAlert
         self.offer = offer
+        self.time = time ?? (isAlert || offer != nil ? 8 : detail == nil ? 3 : 4)
     }
 
     public static func == (lhs: Headline, rhs: Headline) -> Bool {

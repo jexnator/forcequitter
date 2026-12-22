@@ -100,8 +100,9 @@ public final class ModuleHost {
         onFlash()
     }
 
-    /// Says something in the header for a moment, whatever module is on screen. For results of
-    /// commands that have no screen of their own to report on.
+    /// Says something for a moment: in the header, whatever module is on screen, or below the
+    /// status item while the panel is closed. For results of commands that have no screen of
+    /// their own to report on, and of shortcuts pressed in another app.
     public func announce(_ title: String, detail: String? = nil, isAlert: Bool = false) {
         announce(Headline(title: title, detail: detail, isAlert: isAlert))
     }
