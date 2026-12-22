@@ -212,6 +212,8 @@ enum Preview {
     /// A shell around fixed modules, opened the way the panel opens it.
     static func shell(_ manifests: [ModuleManifest], root: RootAccess.State = .off) -> ShellModel {
         let host = ModuleHost(root: root), pulse = Pulse()
+        // A picture looks the same however long the ones before it took.
+        pulse.isResting = true
         // A folder of its own for every shell: none of them reads what another one left behind.
         let directory = FileManager.default.temporaryDirectory.appending(path: "forcequitter-preview-\(getpid())-\(UUID().uuidString)")
         let registry = Registry(manifests: manifests, defaults: manifests.map(\.id), host: host, pulse: pulse, directory: directory)
