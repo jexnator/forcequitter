@@ -30,21 +30,21 @@
 ██║     ╚█████╔╝██║  ██║╚██████╗███████╗╚██████╔╝╚█████╔╝██║   ██║      ██║   ███████╗██║  ██║
 ╚═╝      ╚════╝ ╚═╝  ╚═╝ ╚═════╝╚══════╝ ╚══▀▀═╝  ╚════╝ ╚═╝   ╚═╝      ╚═╝   ╚══════╝╚═╝  ╚═╝
 
-   [ the bouncer in your menu bar ]  it quits. it blocks. it stays quit.
+   [ the bouncer in your menu bar ]  hired for the door. runs the whole house.
 ```
 
 <p align="center">
   <strong>Some apps do not take the hint. This one shows them the door.</strong><br>
-  Forcequitter ends a program with everything that belongs to it, and with the job that would bring it back.<br>
-  Thirteen more modules look after the rest of your Mac. Whatever is switched off does not run at all.
+  Then it sees to the rest of your Mac: windows, displays, sound, screenshots, network, battery, fans, storage.<br>
+  Fourteen modules in one panel. Whatever is switched off does not run at all.
 </p>
 
 <p align="center">
   <a href="#why-a-bouncer">Why a bouncer</a>
   &nbsp;&middot;&nbsp;
-  <a href="#house-rules">House rules</a>
-  &nbsp;&middot;&nbsp;
   <a href="#the-crew">The crew</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#house-rules">House rules</a>
   &nbsp;&middot;&nbsp;
   <a href="#what-it-costs">What it costs</a>
   &nbsp;&middot;&nbsp;
@@ -74,28 +74,23 @@ forcequitter    nine processes, one updater, one launchd job. all out.
 launchd         ...
 ```
 
+That was the job it was hired for. The rest of the shift:
+
+```text
+"port 3000 is taken."          telemetry   names who holds it. one click, port free.
+"docked. windows everywhere."  windows     puts each one back where it was.
+"is anybody listening?"        sound       says who. one mute for every microphone.
+"look at this bit here."       capture     shot, arrow, copied. all on the spot.
+"what is that on my network?"  radar       says what it is. can shut it out of this Mac.
+"where did the disk go?"       storage     draws a map. clears what grows back anyway.
+"i am off."                    lockdown    screen locked, microphones mute, clipboard empty.
+```
+
 <p align="center">
   <img src="doc/img/demo.gif" width="49%" alt="An app is ticked and force quit, then two background agents are blocked for good">
   <img src="doc/img/tour.gif" width="49%" alt="A walk through the modules, from Processes to Tools">
 </p>
-<p align="center"><sub>Left: the job. Right: the rest of the crew.</sub></p>
-
-## House rules
-
-| When … | Forcequitter … |
-|---|---|
-| a program has nine helpers watching each other | ends them all, and again, until nobody is left to revive anybody |
-| launchd wants to let it back in | unloads the job; it stays gone until your next login, or until you start it |
-| you never want to see it again | **blocks** it: every later start is over within a fraction of a second, and counted |
-| you want it back after all | loads its services first, then the app, and names any that stayed out |
-| it runs as root | asks the [root helper](doc/root-access.md), if you allowed one |
-| security software vetoes the signal | says who, and stops trying. It works around nothing |
-| it is `launchd`, `WindowServer` or another one the session lives on | does not touch it |
-| you have not asked for anything | does nothing. Only your block list acts by itself |
-
-What macOS keeps for itself, and how each module deals with it: [Limits](doc/limits.md).
-
-<p align="right"><a href="#top">back to the door</a></p>
+<p align="center"><sub>Left: the door. Right: the house.</sub></p>
 
 ## The crew
 
@@ -129,6 +124,25 @@ Fourteen modules, one panel. Switch on what you need; Processes and the Launcher
 <p align="center">
   <picture><source media="(prefers-color-scheme: light)" srcset="doc/img/editor-light.png"><img src="doc/img/editor-dark.png" width="72%" alt="A screenshot with an arrow, steps, a note, a highlight and something hidden"></picture>
 </p>
+
+<p align="right"><a href="#top">back to the door</a></p>
+
+## House rules
+
+How **Processes** works the door:
+
+| When … | Forcequitter … |
+|---|---|
+| a program has nine helpers watching each other | ends them all, and again, until nobody is left to revive anybody |
+| launchd wants to let it back in | unloads the job; it stays gone until your next login, or until you start it |
+| you never want to see it again | **blocks** it: every later start is over within a fraction of a second, and counted |
+| you want it back after all | loads its services first, then the app, and names any that stayed out |
+| it runs as root | asks the [root helper](doc/root-access.md), if you allowed one |
+| security software vetoes the signal | says who, and stops trying. It works around nothing |
+| it is `launchd`, `WindowServer` or another one the session lives on | does not touch it |
+| you have not asked for anything | does nothing. Only your block list acts by itself |
+
+What macOS keeps for itself, and how each module deals with it: [Limits](doc/limits.md).
 
 <p align="right"><a href="#top">back to the door</a></p>
 
