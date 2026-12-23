@@ -176,8 +176,10 @@ struct TelemetryModelTests {
         model.attention(true)
         #expect(model.load.values.count == 2 && model.hasReadings)
         model.attention(false)
-        // Back after an hour: what was seen then says nothing about now.
-        for step in 0..<3 { model.take(reading(load: 0.3) { $0.at = now - 3600 + 2 * Double(step) }) }
+        // Back long after: what was seen then says nothing about now. No longer ago than needed, as
+        // a Mac that has just started has no hour to look back on.
+        let then = now - Telemetry.memory - 10
+        for step in 0..<3 { model.take(reading(load: 0.3) { $0.at = then + 2 * Double(step) }) }
         model.attention(true)
         #expect(model.load.values.isEmpty && !model.hasReadings && model.headline.title == "One moment, Ada.")
         model.attention(false)
