@@ -86,10 +86,12 @@ The rule is enforced by construction, then by tests, then by measurement.
 | Pulse        | One timer serves every sampler. It runs only while the panel shows the module that asked for it, and not while the list of modules or the palette covers it |
 | Lint test    | Module targets must not contain `Timer`, `asyncAfter`, `Task.sleep`, event taps or event monitors. Exceptions are listed with their reason |
 | Module test  | Every shipped module is idle with the panel closed, and gone with an empty ledger once switched off     |
-| Measurement  | `make footprint` reports memory, processor time and wakeups of the installed app                       |
+| Measurement  | `make footprint` reports memory, processor time, energy and wakeups of the installed app               |
 | Displays off | The pulse rests while every display sleeps, from the moment the app starts                              |
 
 The menu bar has a rule of its own. macOS draws a status item again for the menu bar of every display each time it changes, which costs about 45 ms whatever the picture is made of. So a module changes what it shows there only when it has something to say: readings follow at once what moves and after three looks what merely trembles, and a recording shows that it runs, not its seconds. For the same reason the name of an active state never holds a value that runs.
+
+So has the main thread. At a beat of the pulse it takes in what was read, and draws. The reading itself, and every question that macOS takes a frame or two to answer, such as how root access stands, happens in the background.
 
 ## Hardware and Versions
 

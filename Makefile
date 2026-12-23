@@ -11,6 +11,10 @@ INSTALL_DIR ?= /Applications
 ARCHS       ?= $(shell uname -m)
 ARCH_FLAGS  := $(foreach arch,$(ARCHS),--arch $(arch))
 
+# Small code before fast code: the app waits for macOS far more than for its own loops, and is a
+# seventh smaller for it.
+RELEASE     := swift build -c release $(ARCH_FLAGS) -Xswiftc -Osize
+
 # Signs with the first identity in the keychain and falls back to ad hoc ("-").
 # Root access only works with a real identity, see README. Override with `make IDENTITY="..."`.
 IDENTITY    ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk -F'"' 'NF > 2 { print $$2; exit }')
@@ -20,13 +24,13 @@ SIGN        := $(if $(IDENTITY),$(IDENTITY),-)
 
 ## Build, bundle and sign build/Forcequitter.app
 app:
-	swift build -c release $(ARCH_FLAGS) --product $(APP)
-	swift build -c release $(ARCH_FLAGS) --product $(APP)Helper
-	swift build -c release $(ARCH_FLAGS) --product $(APP)Widgets
+	$(RELEASE) --product $(APP)
+	$(RELEASE) --product $(APP)Helper
+	$(RELEASE) --product $(APP)Widgets
 	rm -rf $(BUNDLE)
 	mkdir -p $(CONTENTS)/MacOS $(CONTENTS)/Resources $(CONTENTS)/Library/LaunchDaemons $(WIDGETS)/Contents/MacOS
-	cp "$$(swift build -c release $(ARCH_FLAGS) --show-bin-path)"/{$(APP),$(APP)Helper} $(CONTENTS)/MacOS/
-	cp "$$(swift build -c release $(ARCH_FLAGS) --show-bin-path)"/$(APP)Widgets $(WIDGETS)/Contents/MacOS/
+	cp "$$($(RELEASE) --show-bin-path)"/{$(APP),$(APP)Helper} $(CONTENTS)/MacOS/
+	cp "$$($(RELEASE) --show-bin-path)"/$(APP)Widgets $(WIDGETS)/Contents/MacOS/
 	strip -x $(CONTENTS)/MacOS/* $(WIDGETS)/Contents/MacOS/*
 	cp Resources/Widgets-Info.plist $(WIDGETS)/Contents/Info.plist
 	cp Resources/Info.plist $(CONTENTS)/

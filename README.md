@@ -163,10 +163,10 @@ Switched on and off under _Modules and settings_. Processes and the Launcher are
 
 **Footprint**
 
-- 6.6 MB app bundle
-- About 18 MB of memory after launch, about 31 MB once the panel has been opened
-- No measurable processor use while the panel is closed: 2 ms and 5 wakeups per minute
-- With every module on and four readings in the menu bar: 0.6 to 0.9 s of processor time per minute, and nothing while the displays sleep
+- 8.3 MB app bundle
+- About 18 MB of memory after launch, about 35 MB once the panel has been opened
+- No measurable processor use while the panel is closed: 1 ms and 4 wakeups per minute
+- With every module on and four readings in the menu bar: 0.5 to 0.7 s of processor time per minute, and nothing while the displays sleep
 - Measured, not estimated: see [Footprint](doc/footprint.md)
 
 </details>
@@ -447,7 +447,7 @@ Fork the repository, create a feature branch with a descriptive name (`feature/v
 make test         # Unit and integration tests, they start and end throwaway processes
 make test-system  # Adds tests that load a throwaway job into your launchd session
 make assets       # Regenerates the icon and the README pictures from the real views
-make footprint    # Measures memory, processor time and wakeups of the installed app
+make footprint    # Measures memory, processor time, energy and wakeups of the installed app
 ```
 
 The installed app also says what it finds on the Mac it runs on. Each check reads only, unless its line says otherwise:

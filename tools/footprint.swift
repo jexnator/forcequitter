@@ -1,4 +1,4 @@
-// Measures what an installed Forcequitter costs: size on disk, memory, processor time and wakeups.
+// Measures what an installed Forcequitter costs: size on disk, memory, processor time, energy and wakeups.
 //
 //   swift tools/footprint.swift [/Applications/Forcequitter.app] [seconds per idle sample]
 //
@@ -25,13 +25,16 @@ struct Usage {
     let processor: Double
     let wakeups: UInt64
     let memory: Double
+    /// In millijoules. Says more than processor time: a slow core takes longer for the same work,
+    /// and less energy. Zero where the processor does not count it.
+    let energy: Double
 }
 
 /// Totals since the process started, straight from the kernel's accounting.
 func usage(of pid: pid_t) -> Usage? {
-    var info = rusage_info_v4()
+    var info = rusage_info_v6()
     let status = withUnsafeMutablePointer(to: &info) { pointer in
-        pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+        pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
     }
     guard status == 0 else { return nil }
     // Processor time is counted in Mach time units, which are not nanoseconds on Apple silicon.
@@ -39,18 +42,19 @@ func usage(of pid: pid_t) -> Usage? {
     mach_timebase_info(&timebase)
     let nanoseconds = Double(info.ri_user_time + info.ri_system_time) * Double(timebase.numer) / Double(timebase.denom)
     return Usage(processor: nanoseconds / 1e9, wakeups: info.ri_pkg_idle_wkups + info.ri_interrupt_wkups,
-                 memory: Double(info.ri_phys_footprint) / 1_048_576)
+                 memory: Double(info.ri_phys_footprint) / 1_048_576, energy: Double(info.ri_energy_nj) / 1e6)
 }
 
 /// What the process used over a stretch of time, and whether the Mac was left alone meanwhile.
-func sample(_ pid: pid_t, for seconds: Double) -> (milliseconds: Double, wakeups: UInt64, memory: Double, mark: String)? {
+func sample(_ pid: pid_t, for seconds: Double) -> (milliseconds: Double, energy: String, wakeups: UInt64, memory: Double, mark: String)? {
     guard let before = usage(of: pid) else { return nil }
     Thread.sleep(forTimeInterval: seconds)
     guard let after = usage(of: pid) else { return nil }
     let everything = CGEventType(rawValue: ~0)!
     let disturbed = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: everything) < seconds
     if disturbed { wasDisturbed = true }
-    return ((after.processor - before.processor) * 1000, after.wakeups - before.wakeups, after.memory, disturbed ? " *" : "")
+    return ((after.processor - before.processor) * 1000, after.energy > 0 ? String(format: "%.1f mJ", after.energy - before.energy) : "not counted",
+            after.wakeups - before.wakeups, after.memory, disturbed ? " *" : "")
 }
 
 /// Waits until the process has stopped working off its start, e.g. the first check of the block list.
@@ -110,26 +114,26 @@ func measure(_ label: String, pid: pid_t) -> [String] {
 
     settle(pid)
     if let idle = sample(pid, for: seconds) {
-        lines.append("| \(label), idle\(idle.mark) | \(number(idle.memory)) MB | \(number(idle.milliseconds)) ms in \(Int(seconds)) s | \(idle.wakeups) |")
+        lines.append("| \(label), idle\(idle.mark) | \(number(idle.memory)) MB | \(number(idle.milliseconds)) ms in \(Int(seconds)) s | \(idle.energy) | \(idle.wakeups) |")
     }
     // The link brings up the panel, like a click on the status item.
     run("/usr/bin/open", ["-g", "forcequitter://show"])?.waitUntilExit()
     Thread.sleep(forTimeInterval: 2)
     guard panelIsOpen(pid) else {
-        lines.append("| \(label), panel open | not measured: the panel did not open | | |")
+        lines.append("| \(label), panel open | not measured: the panel did not open | | | |")
         return lines
     }
     if let open = sample(pid, for: 15) {
-        lines.append("| \(label), panel open\(open.mark) | \(number(open.memory)) MB | \(number(open.milliseconds / 150, 2)) % of a core | \(open.wakeups) in 15 s |")
+        lines.append("| \(label), panel open\(open.mark) | \(number(open.memory)) MB | \(number(open.milliseconds / 150, 2)) % of a core | \(open.energy) in 15 s | \(open.wakeups) in 15 s |")
     }
     run("/usr/bin/open", ["-g", "forcequitter://hide"])?.waitUntilExit()
     Thread.sleep(forTimeInterval: 3)
     guard !panelIsOpen(pid) else {
-        lines.append("| \(label), idle after use | not measured: the panel stayed open | | |")
+        lines.append("| \(label), idle after use | not measured: the panel stayed open | | | |")
         return lines
     }
     if let after = sample(pid, for: seconds) {
-        lines.append("| \(label), idle after use\(after.mark) | \(number(after.memory)) MB | \(number(after.milliseconds)) ms in \(Int(seconds)) s | \(after.wakeups) |")
+        lines.append("| \(label), idle after use\(after.mark) | \(number(after.memory)) MB | \(number(after.milliseconds)) ms in \(Int(seconds)) s | \(after.energy) | \(after.wakeups) |")
     }
     return lines
 }
@@ -141,7 +145,7 @@ guard FileManager.default.isExecutableFile(atPath: executable) else {
 let info = NSDictionary(contentsOfFile: bundle + "/Contents/Info.plist")
 let version = info?["CFBundleShortVersionString"] as? String ?? "?"
 let wasRunning = !running().isEmpty
-var table = ["| State | Memory | Processor time | Wakeups |", "|---|---|---|---|"]
+var table = ["| State | Memory | Processor time | Energy | Wakeups |", "|---|---|---|---|---|"]
 
 // A sleeping display would keep the panel from opening.
 var awake: IOPMAssertionID = 0

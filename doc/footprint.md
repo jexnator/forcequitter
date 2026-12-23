@@ -7,7 +7,7 @@ make install
 make footprint
 ```
 
-`tools/footprint.swift` reads the kernel's own accounting of the process (`proc_pid_rusage`): memory footprint, processor time and wakeups. It measures twice: with a clean state in a folder of its own, and with the settings of the Mac it runs on. Leave the Mac alone meanwhile, because every process that starts wakes the block list watch.
+`tools/footprint.swift` reads the kernel's own accounting of the process (`proc_pid_rusage`): memory footprint, processor time, energy and wakeups. It measures twice: with a clean state in a folder of its own, and with the settings of the Mac it runs on. Leave the Mac alone meanwhile, because every process that starts wakes the block list watch.
 
 ## Latest Measurement
 
@@ -15,29 +15,29 @@ MacBook Pro (M1 Pro) with an external display, macOS 27.2, release build for arm
 
 Clean state: Processes and the Launcher on, nothing blocked.
 
-| State                       | Memory  | Processor time     | Wakeups    |
-| --------------------------- | ------- | ------------------ | ---------- |
-| Idle, panel never opened    | 17.7 MB | 1.7 ms in 60 s     | 5 in 60 s  |
-| Panel open on Processes     | 31.5 MB | 1.2 % of one core  | 12 in 15 s |
-| Idle after the panel closed | 30.6 MB | 6.7 ms in 60 s     | 4 in 60 s  |
+| State                       | Memory      | Processor time           | Energy               | Wakeups        |
+| --------------------------- | ----------- | ------------------------ | -------------------- | -------------- |
+| Idle, panel never opened    | 18 MB       | 0.3 to 1.2 ms in 60 s    | 0.0 mJ in 60 s       | 2 to 4 in 60 s |
+| Panel open on Processes     | 35 MB       | 1.4 to 1.5 % of one core | 125 mJ in 10 s       | 5 to 7 in 10 s |
+| Idle after the panel closed | 33 to 35 MB | 3 to 8 ms in 60 s        | Up to 1 mJ in 60 s   | 3 to 9 in 60 s |
 
 Every module on, four readings in the menu bar, the Mac's keys routed to the displays.
 
-| State                               | Memory  | Processor time     | Wakeups     |
-| ----------------------------------- | ------- | ------------------ | ----------- |
-| Idle, a display on                  | 37 to 40 MB | 580 to 870 ms in 60 s | 150 to 170 in 60 s |
-| Panel open on Processes             | 54 MB   | 1.6 to 1.9 % of one core | 22 to 32 in 15 s |
-| Idle, every display asleep          | 17.9 MB | 0.4 ms in 30 s     | 3 in 30 s   |
+| State                      | Memory      | Processor time           | Energy                | Wakeups            |
+| -------------------------- | ----------- | ------------------------ | --------------------- | ------------------ |
+| Idle, a display on         | 37 to 41 MB | 490 to 710 ms in 60 s    | 590 mJ in 60 s        | 100 to 170 in 60 s |
+| Panel open on Processes    | 59 MB       | 2.1 to 2.6 % of one core | 180 to 250 mJ in 10 s | 17 to 36 in 10 s   |
+| Idle, every display asleep | 19 MB       | 1.1 to 1.5 ms in 60 s    | 0.0 mJ in 60 s        | 4 in 60 s          |
 
-What is spent while idle is the readings in the menu bar: a look at the machine every four seconds and a new picture when something moved. How often that is depends on the machine, hence the range over three runs. Without readings in the menu bar the idle rows equal the clean state.
+What is spent while idle is the readings in the menu bar: a look at the machine every four seconds and a new picture when something moved. How often that is depends on the machine, hence the range over several runs. Without readings in the menu bar the idle rows equal the clean state.
 
-The displays were asleep while this was measured. The first two rows were taken with the clock kept running, which is what the app does while a display is on; whatever macOS itself adds for a menu bar that is visible is not in them.
+The displays were asleep while this was measured. The rows for an open panel and for a display that is on were taken from a copy whose clock keeps running, which is what the app does while a display is on. That copy has no root access, so every look also starts `ps`, which takes another 10 ms of its own; whatever macOS adds for a menu bar that is visible is not in them. The first time the panel opens after a start costs about 0.9 J once, for type and symbols.
 
 | Part                 | Size    |
 | -------------------- | ------- |
-| App bundle           | 6.6 MB  |
-| `Forcequitter`       | 4.7 MB  |
-| `ForcequitterHelper` | 1.1 MB  |
+| App bundle           | 8.3 MB  |
+| `Forcequitter`       | 6.0 MB  |
+| `ForcequitterHelper` | 1.2 MB  |
 
 ## What a Change in the Menu Bar Costs
 
@@ -53,6 +53,21 @@ The first measurement with readings in the menu bar showed 2.7 seconds of proces
 
 So the menu bar is changed less often, not drawn differently: see the rule in [Architecture](architecture.md#zero-idle-cost).
 
+## What a Look at the Processes Costs
+
+The list learned to show load, memory and who does not answer, and took 70 % more work for it. Taking it apart showed that the new readings were the small part. Most went into telling which program each of 900 processes belongs to:
+
+| Part of a look, in million instructions | Before | Now  | What changed                                                                       |
+| --------------------------------------- | ------ | ---- | ---------------------------------------------------------------------------------- |
+| Table of processes and their paths      | 14.5   | 14.5 | Nothing: that is the kernel                                                        |
+| Grouping into programs, sorted by name  | 99     | 19   | Paths are read by the byte. Names go through a cheap order before the one of the Finder, which leaves 800 comparisons of 10,000 |
+| The report of `ps`                      | 26     | 10   | Read by the byte                                                                   |
+| The whole look                          | 155    | 52   |                                                                                    |
+
+The main thread was held up for 283 ms in 14 seconds of an open list, 257 of them waiting for macOS to say how root access stands and what each running app is. With both asked in the background it is 24 ms.
+
+The list now takes a quarter less energy than before it knew any of this: 125 mJ in ten seconds against 171.
+
 ## How It Developed
 
 | Build                                              | Bundle | Idle                                  | Panel open        |
@@ -61,6 +76,8 @@ So the menu bar is changed less often, not drawn differently: see the rule in [A
 | Shell with Processes, Displays, Tools and Launcher | 2.2 MB | 18 MB, 1 ms and 4 wakeups per minute  | 32 MB, 1.3 %      |
 | Fourteen modules, two of them on                   | 6.6 MB | 18 MB, 2 ms and 5 wakeups per minute  | 32 MB, 1.2 %      |
 | Fourteen modules, all on, readings in the menu bar | 6.6 MB | 40 MB, 0.6 to 0.9 s per minute; nothing while the displays sleep | 54 MB, 1.9 % |
+| Every module gone through once more, two of them on | 8.3 MB | 18 MB, 1 ms and 4 wakeups per minute | 35 MB, 1.5 %      |
+| The same, all on, readings in the menu bar         | 8.3 MB | 41 MB, 0.5 to 0.7 s per minute; nothing while the displays sleep | 59 MB, 2.6 % |
 
 ## What the Numbers Rest On
 
@@ -74,3 +91,5 @@ So the menu bar is changed less often, not drawn differently: see the rule in [A
 | Nothing for dark displays       | The one clock rests while every display sleeps, also for an app started behind a dark screen |
 | The menu bar only for news      | Readings there change when something moved, a recording shows that it runs, not its seconds  |
 | A look is a look                | Radar knocks and listens for a few seconds, again every 30 s while on screen, else never     |
+| The main thread only draws      | At every beat the reading, and every question macOS takes its time with, runs in the background |
+| Small code before fast code     | The release build is made for size (`-Osize`): a seventh smaller, and no slower where it was measured |
