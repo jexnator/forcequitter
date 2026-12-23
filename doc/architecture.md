@@ -118,7 +118,7 @@ Modules decide what they can do by probing the machine at hand, never from a lis
 
 ## Files
 
-Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `FORCEQUITTER_HOME` to an absolute path moves it, which measurements and manual tests use to stay away from real settings.
+Everything is kept under `~/Library/Application Support/Forcequitter`. Setting `FORCEQUITTER_HOME` to an absolute path moves it, which measurements and manual tests use to stay away from real settings. A file that cannot be read counts as nothing stored and is kept as `<name>.json.unreadable`, because whatever is saved next takes its place.
 
 | File                                                                     | Holds                                                                                                         |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |

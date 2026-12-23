@@ -348,6 +348,12 @@ struct BoostModelTests {
         #expect(try JSONDecoder().decode(BoostSettings.self, from: JSONEncoder().encode(next)) == next)
     }
 
+    @Test func aStartWithNothingToClearUpWritesNothing() {
+        let (model, _) = model(Bench(), isLive: true)
+        model.start()
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "boost.json").path))
+    }
+
     @Test func whatIsHeldIsWrittenDownAndACrashIsCleanedUpByTheNextLaunch() async throws {
         let bench = Bench(), (model, _) = model(bench, isLive: true)
         let store = Store<BoostSettings>(file: directory.appending(path: "boost.json"))

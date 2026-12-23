@@ -17,6 +17,7 @@ import Testing
         let notes = [Note(text: "first", since: Date(timeIntervalSince1970: 1_800_000_000))]
         try store.save(notes)
         #expect(store.load() == notes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "nested").path) == ["notes.json"])
         // Meant to be read by a human: dates are spelled out, not counted in seconds.
         #expect(try String(contentsOf: store.file, encoding: .utf8).contains("2027-01-15T08:00:00Z"))
     }
@@ -28,10 +29,16 @@ import Testing
         #expect(Files.home(in: ["FORCEQUITTER_HOME": "elsewhere"]).path.hasSuffix("/Application Support/Forcequitter"))
     }
 
-    @Test func aDamagedFileReadsAsNothingStored() throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try Data("{ not json".utf8).write(to: file)
-        #expect(Store<[Note]>(file: file).load() == nil)
+    @Test func aFileThatCannotBeReadCountsAsNothingStoredAndIsKept() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "forcequitter-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = Store<[Note]>(file: root.appending(path: "notes.json"))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("{ not json".utf8).write(to: store.file)
+        #expect(store.load() == nil)
+
+        try store.save([])
+        #expect(store.load() == [])
+        #expect(try String(contentsOf: root.appending(path: "notes.json.unreadable"), encoding: .utf8) == "{ not json")
     }
 }

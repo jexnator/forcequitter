@@ -181,9 +181,11 @@ public final class BoostModel {
 
     /// Lets go of whatever a previous run did not get to release, e.g. because it crashed.
     public func start() {
-        settings.ledger.release()
-        settings.ledger = Ledger()
-        save()
+        if settings.ledger != Ledger() {
+            settings.ledger.release()
+            settings.ledger = Ledger()
+            save()
+        }
         restoreEnergy()
         context.shortcut("boost.toggle", "Boost on or off", icon: .symbol("bolt")) { [weak self] in self?.toggle() }
         context.sample(every: 2, "Reads who has the fast cores every 2 s") { [weak self] in self?.measure() }

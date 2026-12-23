@@ -15,8 +15,8 @@ public enum Files {
     }
 }
 
-/// One value kept as a small JSON file. Readable by a human, written atomically, and a damaged
-/// file reads as "nothing stored" instead of taking the app down.
+/// One value kept as a small JSON file. Readable by a human, written atomically, and a file that
+/// cannot be read counts as "nothing stored" instead of taking the app down.
 public struct Store<Value: Codable & Sendable>: Sendable {
     public let file: URL
 
@@ -28,7 +28,10 @@ public struct Store<Value: Codable & Sendable>: Sendable {
         guard let data = try? Data(contentsOf: file) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(Value.self, from: data)
+        if let value = try? decoder.decode(Value.self, from: data) { return value }
+        // Whatever is saved next takes its place. What somebody has set must not be gone with it.
+        try? data.write(to: file.appendingPathExtension("unreadable"), options: .atomic)
+        return nil
     }
 
     public func save(_ value: Value) throws {
