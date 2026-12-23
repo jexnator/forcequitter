@@ -99,11 +99,12 @@ public enum ProcessesPreview {
         let fresh = banned.map { BlockRule(target: $0.target, name: $0.name, bundleID: nil, since: Date(timeIntervalSince1970: 1_797_700_000)) }
         let greeting = ProcessesModel.Notice(title: "Who has to go, jexnator?")
         return [
-            (Scene("film", .init(programs: running)), 1.5),
-            (Scene("film", .init(programs: running, selection: [huddle.id])), 1.0),
-            (Scene("film", .init(programs: afterQuit, ended: [gone(huddle)], notice: .init(title: "Huddle is gone.", offer: .restart(huddle.id)))), 1.8),
-            (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, notice: greeting)), 1.0),
-            (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, selection: Set(banned.map(\.id)), notice: greeting)), 1.1),
+            (Scene("film", root: .on, .init(programs: running)), 1.2),
+            (Scene("film", root: .on, .init(programs: running, selection: [huddle.id])), 0.5),
+            (Scene("film", root: .on, .init(programs: afterQuit, ended: [gone(huddle)], notice: .init(title: "Huddle is gone.", offer: .restart(huddle.id)))), 1.8),
+            (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, notice: greeting)), 0.8),
+            (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, selection: [banned[0].id], notice: greeting)), 0.2),
+            (Scene("film", root: .on, .init(programs: afterQuit, tab: .background, selection: Set(banned.map(\.id)), notice: greeting)), 0.5),
             (Scene("film", root: .on, .init(programs: afterBlock, tab: .background, notice: .init(title: "2 programs stay out."))), 1.8),
             (Scene("film", root: .on, .init(programs: afterBlock, rules: (rules.filter { ["Adware Helper", "Stream Deck Lite"].contains($0.name) } + fresh).sorted { $0.name < $1.name },
                                             tab: .blocked)), 2.6),

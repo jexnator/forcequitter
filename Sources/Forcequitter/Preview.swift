@@ -35,67 +35,19 @@ enum Preview {
         func wanted(_ name: String) -> Bool { only.map(name.contains) ?? true }
         ProcessesPreview.seedIcons()
 
-        var scenes = ProcessesPreview.scenes.map { scene in (scene.name, shell([scene.manifest], root: scene.root)) }
-        scenes += DisplaysPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, scene.manifest])
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += TelemetryPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, scene.manifest, DisplaysPreview.scenes[0].manifest])
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += BatteryPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: .on)
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += FansPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: .on)
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += BoostPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: .on)
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += CapturePreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest])
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += WindowsPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest, scene.manifest])
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += SoundPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest, scene.manifest])
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += StoragePreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest])
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += RadarPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest])
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += LockdownPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, TelemetryPreview.scenes[0].manifest, scene.manifest], root: scene.hasRoot ? .on : .off)
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
-        scenes += ToolsPreview.scenes.map { scene in
-            let shell = shell([ProcessesPreview.scenes[0].manifest, DisplaysPreview.scenes[0].manifest, scene.manifest])
-            shell.open(scene.manifest.id)
-            return (scene.name, shell)
-        }
+        var scenes = ProcessesPreview.scenes.map { ($0.name, suite(around: $0.manifest, root: $0.root)) }
+        scenes += TelemetryPreview.scenes.map { ($0.name, suite(around: $0.manifest)) }
+        scenes += DisplaysPreview.scenes.map { ($0.name, suite(around: $0.manifest)) }
+        scenes += WindowsPreview.scenes.map { ($0.name, suite(around: $0.manifest)) }
+        scenes += SoundPreview.scenes.map { ($0.name, suite(around: $0.manifest)) }
+        scenes += BatteryPreview.scenes.map { ($0.name, suite(around: $0.manifest, root: .on)) }
+        scenes += FansPreview.scenes.map { ($0.name, suite(around: $0.manifest, root: .on)) }
+        scenes += BoostPreview.scenes.map { ($0.name, suite(around: $0.manifest, root: .on)) }
+        scenes += CapturePreview.scenes.map { ($0.name, suite(around: $0.manifest)) }
+        scenes += RadarPreview.scenes.map { ($0.name, suite(around: $0.manifest)) }
+        scenes += LockdownPreview.scenes.map { ($0.name, suite(around: $0.manifest, root: $0.hasRoot ? .on : .off)) }
+        scenes += StoragePreview.scenes.map { ($0.name, suite(around: $0.manifest)) }
+        scenes += ToolsPreview.scenes.map { ($0.name, suite(around: $0.manifest)) }
         scenes += shellScenes
         // The list of shortcuts with one that was changed, one that waits for keys and one without any.
         if let capture = CapturePreview.scenes.first {
@@ -194,11 +146,13 @@ enum Preview {
         if wanted("menubar") {
             write(render(MenuBarSample(), size: CGSize(width: 150, height: 24), appearance: .aqua), to: directory.appending(path: "menubar.png"))
         }
+        // Two short films for the README: one program is shown out, and then the rest of the suite.
+        if wanted("demo") { writeGIF(kick, to: directory.appending(path: "demo.gif")) }
+        if wanted("tour") {
+            let stops = ["apps", "telemetry", "displays-mixed", "windows-places", "sound", "battery", "fans-own", "boost-on", "capture", "radar-picked", "lockdown", "storage", "tools-active"]
+            writeGIF(stops.compactMap { stop in scenes.first { $0.0 == stop } }.map { (still($0.1), 1.6) }, to: directory.appending(path: "tour.gif"))
+        }
         guard only == nil else { return true }
-        // The same panel as a short film for the README.
-        writeGIF(ProcessesPreview.film.map { frame in
-            (render(Backdrop(panel: panel(of: shell([frame.scene.manifest], root: frame.scene.root))), size: Backdrop.size, appearance: .darkAqua), frame.seconds)
-        }, to: directory.appending(path: "demo.gif"))
         write(render(AppIcon(), size: CGSize(width: 512, height: 512), appearance: .darkAqua), to: directory.appending(path: "icon.png"))
         return true
     }
@@ -207,6 +161,46 @@ enum Preview {
     private static func panel(of shell: ShellModel) -> PanelView {
         shell.host.onWay = { _, _ in {} }
         return PanelView(shell: shell)
+    }
+
+    /// The panel as somebody has it who uses everything: one module with fixed content, open, and
+    /// every other one in the dock with nothing behind it.
+    private static func suite(around staged: ModuleManifest, root: RootAccess.State = .off) -> ShellModel {
+        let shell = shell(Roster.modules.map { $0.id == staged.id ? staged : hollow($0) }, root: root)
+        shell.open(staged.id)
+        return shell
+    }
+
+    /// A module by its real name, symbol and summary, with nothing behind it.
+    private static func hollow(_ real: ModuleManifest) -> ModuleManifest {
+        ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary, placement: real.placement) { _ in StandIn(title: real.title, chips: []) }
+    }
+
+    /// One frame of a film.
+    private static func still(_ shell: ShellModel, pointer: Pointer? = nil) -> NSBitmapImageRep? {
+        render(Backdrop(panel: panel(of: shell), pointer: pointer), size: Backdrop.size, appearance: .darkAqua)
+    }
+
+    /// Tick, quit, block: the pointer travels to what is pressed next, and presses it. Where that is
+    /// follows from the layout of the panel, so a change there asks for a look at the film.
+    private static var kick: [(NSBitmapImageRep?, Double)] {
+        let presses = [CGPoint(x: 448, y: 273), CGPoint(x: 435, y: 583), CGPoint(x: 214, y: 641),
+                       CGPoint(x: 448, y: 273), CGPoint(x: 448, y: 423), CGPoint(x: 391, y: 583), CGPoint(x: 361, y: 641)]
+        var pointer = CGPoint(x: 300, y: 480)
+        var frames: [(NSBitmapImageRep?, Double)] = []
+        for (index, frame) in ProcessesPreview.film.enumerated() {
+            let shell = suite(around: frame.scene.manifest, root: frame.scene.root)
+            frames.append((still(shell, pointer: Pointer(at: pointer)), frame.seconds))
+            guard presses.indices.contains(index), index + 1 < ProcessesPreview.film.count else { continue }
+            let start = pointer, end = presses[index], steps = 6
+            for step in 1...steps {
+                let way = Double(step) / Double(steps), eased = way * way * (3 - 2 * way)
+                pointer = CGPoint(x: start.x + (end.x - start.x) * eased, y: start.y + (end.y - start.y) * eased)
+                frames.append((still(shell, pointer: Pointer(at: pointer)), 0.05))
+            }
+            frames.append((still(shell, pointer: Pointer(at: pointer, isPressed: true)), 0.18))
+        }
+        return frames
     }
 
     /// A shell around fixed modules, opened the way the panel opens it.
@@ -258,11 +252,8 @@ enum Preview {
         sheet.toggleModules()
         let nothing = shell([processes])
         nothing.setEnabled(processes.id, false)
-        // Every module the app ships, by its real name, symbol and summary, with nothing behind it:
-        // how the dock and the list of modules hold all of them.
-        let everything = Roster.modules.map { real in
-            ModuleManifest(id: real.id, title: real.title, symbol: real.symbol, summary: real.summary, placement: real.placement) { _ in StandIn(title: real.title, chips: []) }
-        }
+        // How the dock and the list of modules hold every module the app ships.
+        let everything = Roster.modules.map(hollow)
         let roster = shell(everything)
         roster.open("displays")
         let rosterList = shell(everything)
@@ -369,6 +360,7 @@ private final class StandIn: ForcequitterModule {
 private struct Backdrop: View {
     static let size = CGSize(width: Theme.panelSize.width + 56, height: Theme.panelSize.height + 56)
     let panel: PanelView
+    var pointer: Pointer?
 
     var body: some View {
         panel
@@ -377,6 +369,23 @@ private struct Backdrop: View {
             .frame(width: Self.size.width, height: Self.size.height)
             .background(LinearGradient(colors: [Color(dark: 0x35214F, light: 0x35214F), Color(dark: 0x141414, light: 0x141414)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(alignment: .topLeading) { pointer }
+    }
+}
+
+/// The pointer in a film, with a ring around its tip while it presses.
+private struct Pointer: View {
+    let at: CGPoint
+    var isPressed = false
+
+    var body: some View {
+        let cursor = NSCursor.arrow
+        ZStack(alignment: .topLeading) {
+            if isPressed {
+                Circle().stroke(.white.opacity(0.7), lineWidth: 2).frame(width: 30, height: 30).offset(x: at.x - 15, y: at.y - 15)
+            }
+            Image(nsImage: cursor.image).offset(x: at.x - cursor.hotSpot.x, y: at.y - cursor.hotSpot.y)
+        }
     }
 }
 
