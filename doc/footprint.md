@@ -23,11 +23,12 @@ Clean state: Processes and the Launcher on, nothing blocked.
 
 Every module on, four readings in the menu bar, the Mac's keys routed to the displays.
 
-| State                      | Memory      | Processor time           | Energy                | Wakeups            |
-| -------------------------- | ----------- | ------------------------ | --------------------- | ------------------ |
-| Idle, a display on         | 37 to 41 MB | 490 to 710 ms in 60 s    | 590 mJ in 60 s        | 100 to 170 in 60 s |
-| Panel open on Processes    | 59 MB       | 2.1 to 2.6 % of one core | 180 to 250 mJ in 10 s | 17 to 36 in 10 s   |
-| Idle, every display asleep | 19 MB       | 1.1 to 1.5 ms in 60 s    | 0.0 mJ in 60 s        | 4 in 60 s          |
+| State                       | Memory      | Processor time           | Energy                | Wakeups            |
+| --------------------------- | ----------- | ------------------------ | --------------------- | ------------------ |
+| Idle, a display on          | 37 to 41 MB | 490 to 710 ms in 60 s    | 590 mJ in 60 s        | 100 to 170 in 60 s |
+| Panel open on Processes     | 59 MB       | 2.1 to 2.6 % of one core | 180 to 250 mJ in 10 s | 17 to 36 in 10 s   |
+| Idle after the panel closed | 52 to 55 MB | 760 ms in 60 s           | 550 mJ in 60 s        | 207 in 60 s        |
+| Idle, every display asleep  | 19 MB       | 1.1 to 1.5 ms in 60 s    | 0.0 mJ in 60 s        | 4 in 60 s          |
 
 What is spent while idle is the readings in the menu bar: a look at the machine every four seconds and a new picture when something moved. How often that is depends on the machine, hence the range over several runs. Without readings in the menu bar the idle rows equal the clean state.
 
@@ -77,7 +78,7 @@ The list now takes a quarter less energy than before it knew any of this: 125 mJ
 | Fourteen modules, two of them on                   | 6.6 MB | 18 MB, 2 ms and 5 wakeups per minute  | 32 MB, 1.2 %      |
 | Fourteen modules, all on, readings in the menu bar | 6.6 MB | 40 MB, 0.6 to 0.9 s per minute; nothing while the displays sleep | 54 MB, 1.9 % |
 | Every module gone through once more, two of them on | 8.3 MB | 18 MB, 1 ms and 4 wakeups per minute | 35 MB, 1.5 %      |
-| The same, all on, readings in the menu bar         | 8.3 MB | 41 MB, 0.5 to 0.7 s per minute; nothing while the displays sleep | 59 MB, 2.6 % |
+| The same, all on, readings in the menu bar         | 8.3 MB | 41 MB, 0.5 to 0.8 s per minute; nothing while the displays sleep | 59 MB, 2.6 % |
 
 ## What the Numbers Rest On
 
